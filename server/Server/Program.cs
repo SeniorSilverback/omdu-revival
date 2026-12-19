@@ -38,6 +38,7 @@ public static class Program
         Accounts.Load(Path.Combine(AppContext.BaseDirectory, "accounts.json"));
         if (ServerConfig.Current.SkipPrologue) Handlers.SkipPrologue();
         GameData.Load();
+        Chaos.Load();
         Progression.Load();
         Progression.InitHeroes();
         Consumables.Load();

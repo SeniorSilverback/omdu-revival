@@ -32,6 +32,8 @@ public static class PostGame
         public uint ParSeconds;       // the map's real par (0: use the game's own time bonus)
         public uint EndlessWaves;     // Endless: waves defeated
         public MatchScore Score;
+        public Chaos.Key FoundKey;    // a Chaos Key found after this match
+        public Chaos.Outcome Chaos;   // Chaos Trials: what happened to the key
     }
 
     // The game's own end-of-match score (RGameState.UpdatePVEScore), as the hook reports it:
@@ -114,7 +116,10 @@ public static class PostGame
             MinionKills = (uint)players.Sum(p => (long)p.MinionKills), PlayerKills = (uint)players.Sum(p => (long)p.PlayerKills),
             TeamTrapKills = (int)players.Sum(p => p.TrapKills), TeamBestCombo = (int)players.Select(p => p.PlayerBestCombo).DefaultIfEmpty(0u).Max(),
             TeamCombosEarned = (int)players.Sum(p => p.PlayerCombos),
-            TeamKeystoneInfo = new KeystoneDetailPacket(), TeamKeystoneAwards = new List<BaseAwardEntry>(),
+            // Chaos Trials: the results page reads the key's change from the first award entry.
+            IsKeystoneGame = m.Chaos != null && players.Count > 0,
+            TeamKeystoneInfo = (players.Count > 0 ? m.Chaos?.Before : null) ?? new KeystoneDetailPacket(),
+            TeamKeystoneAwards = players.Count > 0 && m.Chaos?.Entry != null ? new List<BaseAwardEntry> { m.Chaos.Entry } : new List<BaseAwardEntry>(),
         };
         return new DataGameResults
         {
@@ -125,8 +130,8 @@ public static class PostGame
             PVEScore = m.Score?.Total ?? 0,
             StartingRiftPoints = (uint)Math.Max(0, m.RiftStart),
             GameMapID = m.Map,
-            GameType = eGameType.PVEDirectSurvival,
-            DisplayStarResults = !m.Endless,
+            GameType = m.Chaos != null ? eGameType.PVEDirectKeystone : eGameType.PVEDirectSurvival,
+            DisplayStarResults = !m.Endless && m.Chaos == null,
             TeamStats = new List<DataTeamStats>
             {
                 Team(m.Won, (uint)Math.Max(0, m.RiftLeft), new List<DataPlayerStats> { player }),
@@ -154,12 +159,18 @@ public static class PostGame
                     GameStateID = Guid.Empty, GameMapID = m.Map, GameType = eGameType.PVEDirectSurvival,
                     BucketID = c.Bucket, EarnedStars = c.Stars, Awards = new List<BaseAwardEntry> { Chest(c.Bucket) },
                 });
+            else if (c.Kind == PlayerState.ChestKind.Chaos)
+                items.Add(new EventChestAward { EventChestGUID = c.ChestGuid, Awards = new List<BaseAwardEntry> { Chest(c.ChestGuid) } });
             else if (c.Kind == PlayerState.ChestKind.HeroWin)
                 items.Add(new HeroWinAward { HeroGUID = m.Hero, MapGUID = m.Map, Awards = new List<BaseAwardEntry> { Chest(200 + c.Bucket) } });
         }
 
         foreach (var q in m.Quests)
             items.Add(OMDU.Server.Quests.Award(q));
+
+        // A found Chaos Key: the results show it with its map and conditions.
+        if (m.FoundKey != null)
+            items.Add(new KeystoneAward { KeystoneDetailID = m.FoundKey.Id, Awards = new List<BaseAwardEntry> { OMDU.Server.Chaos.GrantEntry(m.FoundKey) } });
 
         if (m.LevelAfter > m.LevelBefore)
             items.Add(new LevelUpAward

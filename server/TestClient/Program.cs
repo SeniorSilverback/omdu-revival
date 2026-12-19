@@ -17,7 +17,7 @@ using var rsa = RSA.Create(); rsa.FromXmlString(xml);
 byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetBytes(16);
 var tcp = new TcpClient("127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
-ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
+ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
 
 void Send(BotNetMessage m) {
     byte[] d = m.SerializeMessage();
@@ -82,6 +82,10 @@ void Drain(int ms) {
         if (m is ResponseCreateChatRoom rcc) Console.WriteLine($"   create room: {rcc.Status} {rcc.RoomType} {rcc.ChatID}");
         if (m is BroadcastChatToRoom bc) Console.WriteLine($"   CHAT {bc.ChatID} [{bc.GuildTag}] {bc.SenderName} (lvl {bc.Level}): {bc.ChatString}");
         if (m is DataLobbyChat dlc) Console.WriteLine($"   LOBBY CHAT [{dlc.GuildTag}] {dlc.PlayerName}: {dlc.ChatLine}");
+        if (m is PushPlayerKeystone pk) { keys = pk.Keystones; Console.WriteLine($"   CHAOS KEYS: {string.Join(" | ", pk.Keystones.Select(k => $"#{k.ID & 0xffff} proto {k.ProtoGUID} tier {k.Level} map {k.MapGUID} lives {k.LivesRemaining}/{k.LivesStarting} score {k.RunningScore} mods {k.ModifierGUIDs.Count}"))}"); }
+        if (m is DataGameResults kgr && kgr.TeamStats.Count > 0 && kgr.TeamStats[0].IsKeystoneGame) { var kaw = kgr.TeamStats[0].TeamKeystoneAwards.FirstOrDefault(); Console.WriteLine($"   CHAOS RESULT: {kaw?.GetType().Name} " + (kaw is KeystoneUpgradeEntry kup ? $"tier {kup.Level} map {kup.MapGUID} +{kup.NewModifierGUIDs.Count} mods score {kup.Score}" : kaw is KeystoneDepleteEntry kdp ? $"lives {kdp.LivesRemaining}" : "")); }
+        if (m is ResponseKeystoneLeaderboardInfo kl) Console.WriteLine($"   CHAOS LEADERBOARD: {kl.Status} {string.Join(", ", kl.PlayerList.Select(x => $"#{x.Rank} {x.Username} tier {x.Level} {x.RunningScore}"))}");
+        if (m is PushPlayerMessages ppm2) foreach (var msgx in ppm2.Messages.OfType<NetworkKeystoneWinAwardMessage>()) Console.WriteLine($"   CHAOS CHEST MESSAGE {msgx.PlayerMessageID}: bucket {msgx.BucketID} tier {msgx.Level}");
         if (m is GuildPresenceChanged gpc) Console.WriteLine($"   guild presence: {gpc.PlayerName} {gpc.Presence}");
         if (m is ResponseCreateGuild rcg) Console.WriteLine($"   create guild: {rcg.Status}");
         if (m is ResponseDisbandGuild rdb) Console.WriteLine($"   disband: {rdb.Status}");
@@ -100,7 +104,12 @@ void Drain(int ms) {
         if (m is ResponseSendGuildInvite si) Console.WriteLine($"   invite: {si.Status}");
         if (m is ResponseGetPlayerProfile gp) Console.WriteLine($"   profile: {gp.Status} {gp.MemberDetail?.Name} level {gp.MemberDetail?.AccountLevel}");
         if (m is PushPlayerInventoryUpdate ci) { var hp = ci.Items.Find(x => x.InventoryProtoGUID == 100962); var lp = ci.Items.Find(x => x.InventoryProtoGUID == 100960); var ig = ci.Items.Find(x => x.InventoryProtoGUID == 102222); var kb = ci.Items.Find(x => x.InventoryProtoGUID == 101803); if (hp != null || lp != null || ig != null) Console.WriteLine($"   CONSUMABLES: health {hp?.Count}/{hp?.DoesOwn} luck {lp?.Count}/{lp?.DoesOwn} infGuardian {ig?.DoesOwn} koboldsBasic {kb?.DoesOwn}"); }
-        if (m is ResponseStoreData sd) Console.WriteLine($"   store: {sd.Offers.Count(o => o.Tags.Contains("CardType_Consumable"))} consumable offers");
+        if (m is ResponseStoreData sd) { Console.WriteLine($"   store: {sd.Offers.Count(o => o.Tags.Contains("CardType_Consumable"))} consumable offers"); foreach (var ko in sd.Offers.Where(o => o.Tags.Contains("CardType_Keystone"))) Console.WriteLine($"   KEY OFFER {ko.OfferID} {ko.Name.LocalizedString}: {ko.Prices[0].Amount} skulls, item {ko.SaleItems[0].ItemGUID} card {ko.SaleItems[0].CardGUID}, rerolls {string.Join("/", ko.KeystoneRerollData.Select(x => $"#{x.RerollCount}={x.Prices[0].Amount}"))}"); }
+        if (m is ResponseVirtualCurrencyTransaction kvt && kvt.Transactions[0].Notification.Items.OfType<StoreVirtualCurrencyPurchase>().FirstOrDefault()?.Awards.OfType<KeystoneGrantEntry>().FirstOrDefault() is KeystoneGrantEntry kg) { boughtKey = kg.KeystoneDetailID; Console.WriteLine($"   KEY GRANT {kg.KeystoneDetailID & 0xffff}: map {kg.MapGUID}, {kg.ModifierGUIDs.Count} mods, rerolls {kg.RerollsRemaining}"); }
+        if (m is ResponseKeystoneReroll krr) Console.WriteLine($"   REROLL: {krr.Status}");
+        if (m is ResponseAcceptKeystoneRollResult ar) Console.WriteLine($"   ACCEPT: {ar.ResultAccepted}");
+        if (m is PushPlayerAccount ppa) skulls = ppa.SoftCurrency;
+        if (m is PlayerAwardNotification pan0) foreach (var ka in pan0.Items.OfType<KeystoneAward>()) Console.WriteLine($"   FOUND KEY {ka.KeystoneDetailID & 0xffff}: {ka.Awards.OfType<KeystoneGrantEntry>().First().TemplateProtoGUID}");
         if (m is ResponseVirtualCurrencyTransaction vt) Console.WriteLine($"   purchase {vt.Transactions[0].OfferID}: {vt.Transactions[0].Status}");
         if (m is ResponseCreateFriendRequestByName fr) Console.WriteLine($"   friend request to {fr.PlayerName}: {fr.Status}");
         if (m is ResponseGetFriendRequests gfr) Console.WriteLine($"   friend requests: {string.Join(",", gfr.FriendRequests.Select(x => $"{x.PlayerName}({x.AccountSUID})"))}");
@@ -176,6 +185,54 @@ if (args.Length > 1 && args[1] == "--party-friend")
     // The friend's game ends first: its own report has no stats.
     using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=unknown").Result.Length);
     Drain(9000);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--chaos-store")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1200);
+    Send(new RequestStoreData()); Drain(800);
+    Console.WriteLine($"   skulls before: {skulls}");
+    Send(new RequestVirtualCurrencyTransaction { OfferID = 4_000_001, CurrencyType = ePriceCurrencyType.Skulls, Quantity = 1 }); Drain(1000);
+    Console.WriteLine($"   skulls after buying: {skulls}, keys now {keys.Count}");
+    foreach (decimal price in new decimal[] { 750, 1125, 1125 })
+    {
+        Send(new RequestKeystoneReroll { KeystoneInstanceID = boughtKey, OfferID = 4_000_001, Price = price, CurrencyType = ePriceCurrencyType.Skulls }); Drain(800);
+        var k = keys.FirstOrDefault(x => x.ID == boughtKey);
+        Console.WriteLine($"   after reroll ({price}): skulls {skulls}, map {k?.MapGUID}, mods {k?.ModifierGUIDs.Count}, rerolls left {k?.RerollsRemaining}");
+    }
+    Send(new RequestAcceptKeystoneRollResult { KeystoneID = boughtKey }); Drain(600);
+    // Found keys: the test server's drop chance is 100%.
+    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "Find", IsPrivate = true, GameType = eGameType.PVEDirectSurvival, MapGUID = 10001 }); Drain(800);
+    Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
+    Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1500);
+    using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=win&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,WaveCount:7,baseKillScore:4520,comboScore:2310.5,DeathScoreMultiplier:8,TimeScoreMultiplier:1,RiftPointScoreMultiplier:4,WaveScoreMultiplier:1,TotalDynamicScore:218592,ParTimeForStar:300").Wait();
+    Drain(2500);
+    Console.WriteLine($"   keys at the end: {keys.Count}");
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--chaos")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1200);
+    if (keys.Count == 0) { Console.WriteLine("NO KEYS"); return; }
+    var ckey = keys.OrderBy(k => k.ProtoGUID).First();
+    for (int round = 0; round < 3; round++)
+    {
+        string res = round == 1 ? "loss" : "win";
+        Console.WriteLine($"== chaos round {round}: key #{ckey.ID & 0xffff}, expecting {res}");
+        joinKey = 0;
+        Send(new RequestCreateLobbyKeystone { KeystoneID = ckey.ID, PlayerName = "Orc Slayer", LobbyName = "Chaos" }); Drain(800);
+        Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
+        Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1500);
+        using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={res}&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,WaveCount:7,baseKillScore:4520,comboScore:2310.5,DeathScoreMultiplier:8,TimeScoreMultiplier:1,RiftPointScoreMultiplier:4,WaveScoreMultiplier:1,TotalDynamicScore:218592,ParTimeForStar:300").Wait();
+        Drain(2500);
+        ckey = keys.FirstOrDefault(k => k.ID == ckey.ID) ?? ckey;
+        Send(new RequestLobbyLeave { LobbyID = lobbyId }); Drain(500);
+    }
+    Send(new RequestKeystoneLeaderboardInfo { BucketID = 1 }); Drain(600);
     tcp.Close();
     return;
 }

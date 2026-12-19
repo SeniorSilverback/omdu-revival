@@ -98,7 +98,14 @@ public sealed class PlayerState
         public bool New { get; set; }        // shown as new in the Dashboard until looked at
     }
 
-    public enum ChestKind { HeroWin, Stars, Store, Quest, Login, Achievement }
+    public enum ChestKind { HeroWin, Stars, Store, Quest, Login, Achievement, Chaos }
+
+    // Chaos Trials: the keys this account holds (active ones), and its best runs per difficulty.
+    public List<Chaos.Key> ChaosKeys { get; set; } = new();
+    public ulong LastChaosKeyId { get; set; }
+    public HashSet<uint> ChaosStarterGiven { get; set; } = new();   // difficulties a starter key was given for
+    public Dictionary<uint, Chaos.Best> ChaosBest { get; set; } = new();
+    public uint ChaosTrialsWon { get; set; }
     public sealed class PendingChest
     {
         public ulong Id { get; set; }
@@ -113,6 +120,7 @@ public sealed class PlayerState
         public ulong QuestSlot { get; set; }
         public uint LoginDay { get; set; }       // daily login rewards: which day
         public ulong AchievementId { get; set; } // achievement rewards: which achievement
+        public ulong KeyId { get; set; }         // Chaos chests: which key, tier in Stars
         public DateTime Created { get; set; }
     }
 

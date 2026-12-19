@@ -37,6 +37,7 @@ public static class Achievements
         StarterHeroWins, LoginDays, ChestsOpened,
         ChallengeWins, ChallengeStars,   // weekly challenges: wins, best stars added up
         EndlessWaves,                    // most waves defeated in one Endless match
+        ChaosWins,                       // Chaos Trial tiers won
         Lifetime,           // a lifetime in-match counter (Stat)
         BestInMatch,        // highest value of Stat in a single match (optionally as Hero)
         HeroLifetime,       // lifetime total of Stat in matches played as Hero
@@ -157,10 +158,10 @@ public static class Achievements
         new(1101, I, "ico_ach_Rift_Points_Saved", 50),
         new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500),
         new(1103, H, "ico_ach_Temper_Gain_Rage", 50),
-        new(1125, I, "ico_ach_win_one_chaos_trial", 1),
-        new(1126, I, "ico_ach_win_five_chaos_trialI", 5),
-        new(1127, I, "ico_ach_win_fifteen_chaos_trial", 15),
-        new(1128, I, "ico_ach_win_fifty_chaos_trial", 50, Title: TitleChaos),
+        new(1125, I, "ico_ach_win_one_chaos_trial", 1, Track.ChaosWins),
+        new(1126, I, "ico_ach_win_five_chaos_trialI", 5, Track.ChaosWins),
+        new(1127, I, "ico_ach_win_fifteen_chaos_trial", 15, Track.ChaosWins),
+        new(1128, I, "ico_ach_win_fifty_chaos_trial", 50, Track.ChaosWins, Title: TitleChaos),
         new(1130, H, "ico_ach_deadeye_bombA", 5_000),
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
         new(1132, H, "ico_ach_deadeye_use_dashA", 500),
@@ -240,6 +241,7 @@ public static class Achievements
             case Track.ChallengeStars:
                 return (ulong)p.MapResults.Where(r => Challenges.IsChallengeMap(r.Map)).GroupBy(r => r.Map).Sum(g => (long)g.Max(r => r.Stars));
             case Track.ChestsOpened: return p.ChestsOpened;
+            case Track.ChaosWins: return p.ChaosTrialsWon;
             case Track.Lifetime: return (ulong)Math.Max(0, Stat(d.Stat));
             case Track.BestInMatch:
             case Track.HeroLifetime: return (ulong)Math.Max(0, p.AchievementProgress.GetValueOrDefault(d.Id));

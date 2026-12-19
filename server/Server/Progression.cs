@@ -239,6 +239,7 @@ public static class Progression
         PlayerState.ChestKind.Stars => $"{c.Stars}-star chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Quest => $"quest {c.QuestId} chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Login => $"daily login day {c.LoginDay} chest ({TierNames[c.Bucket]})",
+        PlayerState.ChestKind.Chaos => $"Chaos Trial chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]} tier {c.Stars})",
         _ => ChestOffers().FirstOrDefault(o => o.Chest == c.ChestGuid).Name ?? $"chest {c.ChestGuid}",
     };
 
@@ -554,6 +555,8 @@ public static class Progression
         if (c.Kind == PlayerState.ChestKind.Quest) return Quests.ToMessage(c);
         if (c.Kind == PlayerState.ChestKind.Login) return DailyLogin.ToMessage(c);
         if (c.Kind == PlayerState.ChestKind.Achievement) return Achievements.ToMessage(c);
+        if (c.Kind == PlayerState.ChestKind.Chaos)
+            return Chaos.ToMessage(c, new List<BaseAwardEntry> { new ChestAward { EventChestGUID = c.ChestGuid, Quantity = 1, HardAwardType = HardAwardTypes.EventChest } });
         var chestEntry = new List<BaseAwardEntry> { new ChestAward { EventChestGUID = ChestGuidOf(c), Quantity = 1, HardAwardType = HardAwardTypes.EventChest } };
         if (c.Kind == PlayerState.ChestKind.Store)
             return new NetworkStoreAwardMessage
@@ -578,7 +581,7 @@ public static class Progression
     public static BaseAwardItem ToOpened(PlayerState.PendingChest c, List<BaseAwardEntry> contents) => c.Kind switch
     {
         PlayerState.ChestKind.HeroWin => HeroWinItem(c, contents),
-        PlayerState.ChestKind.Store => new EventChestAward { EventChestGUID = c.ChestGuid, Awards = contents },
+        PlayerState.ChestKind.Store or PlayerState.ChestKind.Chaos => new EventChestAward { EventChestGUID = c.ChestGuid, Awards = contents },
         PlayerState.ChestKind.Login => DailyLogin.AwardFor(c.LoginDay, contents, c.Bucket),
         PlayerState.ChestKind.Quest => Quests.ChestAward(c.QuestId, c.QuestSlot, c.Bucket, contents),
         _ => StarItem(c, contents),
@@ -588,7 +591,7 @@ public static class Progression
     public static ulong ChestGuidOf(PlayerState.PendingChest c) => c.Kind switch
     {
         PlayerState.ChestKind.HeroWin => 200 + c.Bucket,
-        PlayerState.ChestKind.Store => c.ChestGuid,
+        PlayerState.ChestKind.Store or PlayerState.ChestKind.Chaos => c.ChestGuid,
         _ => c.Bucket,
     };
 

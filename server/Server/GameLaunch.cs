@@ -40,6 +40,12 @@ public static class GameLaunch
         Running[joinKey] = s;
         Matches[joinKey] = (l.MapId, m.HeroGuid);
         if (m.Account != null) MatchAccounts[joinKey] = m.Account;
+        if (l.KeystoneId != 0 && (party ?? new List<Lobby.Member> { m }).FirstOrDefault()?.Account is Accounts.Account owner)
+        {
+            Chaos.Key key = Accounts.With(owner, () => Chaos.Find(l.KeystoneId));
+            if (key != null)
+                Chaos.Runs[joinKey] = new Chaos.Run { OwnerSuid = owner.Suid, KeyId = key.Id, Bucket = key.Bucket, Level = key.Level, IsOwner = m.Account?.Suid == owner.Suid };
+        }
     }
 
     // Map and hero of each launched match, for the results.
@@ -160,8 +166,18 @@ public static class GameLaunch
                 if (error != null) return $"{m.Account?.Name ?? "player"}: {error}";
             }
 
+            // Chaos Trials: the key's tier and lives for the game, its modifiers for the hook
+            // (omdu_chaos.txt next to SpitfireGame.exe; written empty for every other match).
+            Chaos.Key chaosKey = l.KeystoneId != 0 ? Accounts.With(members[0].Account, () => Chaos.Find(l.KeystoneId)) : null;
+            var (chaosIni, chaosPaths) = Chaos.MatchSettings(chaosKey);
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_chaos.txt"),
+                chaosPaths.Count > 0 ? string.Join("\r\n", chaosPaths) + "\r\n" : "# not a Chaos match\r\n", new UTF8Encoding(false));
+            if (chaosKey != null)
+                Log.Info($"Chaos Trial: {Chaos.BucketName(chaosKey.Bucket)} tier {chaosKey.Level}, {chaosKey.LivesRemaining}/{chaosKey.LivesStarting} lives, modifiers: {string.Join(", ", chaosPaths.Select(p => p.Split('.').Last()))}");
+
             string defaultGame = Path.Combine(config, "DefaultGame.ini");
             Backup(defaultGame);
+            if (chaosIni.Count > 0) Ini.SetKeys(defaultGame, ReplicationSection, chaosIni);
             Ini.SetKeys(defaultGame, ReplicationSection, new Dictionary<string, string>
             {
                 ["DefaultOfflineDifficulty"] = endless ? "5" : "1",
@@ -373,6 +389,8 @@ public static class GameLaunch
         }
         uint levelBefore = PlayerState.Current.Level;
         ulong xpBefore = PlayerState.Current.XP;
+        Chaos.Runs.TryRemove(joinKey, out Chaos.Run chaosRun);
+        Chaos.Outcome chaos = null;
         if (Matches.TryRemove(joinKey, out var match) && result is "win" or "loss" && match.Hero != 0)
         {
             GameMap map = GameData.FindMap(match.Map);
@@ -389,9 +407,11 @@ public static class GameLaunch
                 : won ? (waveSeconds > 0
                     ? SurvivalStars(riftLeft, riftStart, waveSeconds, par)
                     : SurvivalStars(riftLeft, riftStart, seconds, map?.NormalParTime ?? 0)) : 0;
-            bool firstHeroWin = won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
+            // Chaos Trials don't count for map stars, hero victories or the map's own records.
+            if (chaosRun != null) stars = 0;
+            bool firstHeroWin = chaosRun == null && won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
             uint oldBestStars = PlayerState.Current.MapResults.Where(r => r.Map == match.Map).Select(r => r.Stars).DefaultIfEmpty(0u).Max();
-            PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
+            if (chaosRun == null) PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
             Achievements.RecordMatch(match.Hero, stats);
             playedMap = match.Map;
             Log.Info($"Result recorded: {map?.MapDisplayName ?? match.Map.ToString()} with hero {match.Hero}: " +
@@ -422,7 +442,8 @@ public static class GameLaunch
                     Log.Info($"  +{milestone} skulls for new Endless star milestones");
                 }
             }
-            newChests = Progression.ChestsForResult(match.Hero, match.Map, bucket, won || (endless && stars > 0), stars, firstHeroWin);
+            newChests = chaosRun != null ? new List<PlayerState.PendingChest>()
+                : Progression.ChestsForResult(match.Hero, match.Map, bucket, won || (endless && stars > 0), stars, firstHeroWin);
             foreach (var c in newChests)
                 Log.Info($"  chest earned: {Progression.ChestName(c)}");
             questsDone = Quests.Add(new Quests.Progress
@@ -445,7 +466,16 @@ public static class GameLaunch
             if (summary.Score.FromGame)
                 Log.Info($"  score {summary.Score.Total:N0} = (kills {summary.Score.Kill:N0} + combos {summary.Score.Combo:N0}) x deaths {summary.Score.Deaths} x " +
                          (endless ? $"waves {summary.Score.Waves}" : $"time {summary.Score.Time} x rift {summary.Score.Rift}"));
-            if (challenge == null && summary.Score.FromGame && (won || endless))
+            if (chaosRun != null)
+            {
+                chaos = Chaos.Settle(chaosRun, won, summary.Score.Total);
+                newChests.AddRange(chaos.Chests);
+                summary.Chaos = chaos;
+                foreach (var c in chaos.Chests) Log.Info($"  chest earned: Chaos Trial chest ({Chaos.BucketName(c.Bucket)} tier {c.Stars})");
+            }
+            if (chaosRun == null && won && Chaos.MaybeDrop(match.Map) is Chaos.Key found)
+                summary.FoundKey = found;
+            if (chaosRun == null && challenge == null && summary.Score.FromGame && (won || endless))
                 Challenges.RecordMapScore(match.Map, summary.Score.Total, stars, endless ? wavesCleared : 0, match.Hero);
             if (challenge != null)
             {
@@ -453,6 +483,11 @@ public static class GameLaunch
                 bool best = won && Challenges.RecordScore(match.Map, summary.Score.Total, stars, match.Hero);
                 Log.Info($"  weekly challenge {challenge.name}: {(won ? $"{stars} stars" : "lost")}{(best ? ", new personal best" : "")}");
             }
+        }
+        if (chaosRun != null && chaos == null)
+        {
+            Log.Info("Chaos Trial left or not finished: counts as a loss");
+            chaos = Chaos.Settle(chaosRun, false, 0);
         }
         var cfg = ServerConfig.Current;
         uint gained = result == "win" ? cfg.XpPerWin : result == "loss" ? cfg.XpPerLoss : 0;
@@ -494,6 +529,8 @@ public static class GameLaunch
             Items = GameData.CurrentInventory().Where(i => i.InventoryProtoType == eInventoryProtoType.Consumable).ToList(),
         })).Wait();
         s.Connection.Send(Reply.Push(s, Handlers.BucketProgress())).Wait();
+        if (chaosRun != null || summary?.FoundKey != null)
+            s.Connection.Send(Reply.Push(s, Chaos.KeysPush())).Wait();
         if (newChests.Count > 0)
             s.Connection.Send(Reply.Push(s, Handlers.MessagesPush(newChests))).Wait();
         if (playedMap != 0)

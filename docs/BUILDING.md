@@ -39,6 +39,7 @@ Main parts of `server/Server`:
 | `Lobby.cs`, `GameLaunch.cs` | Lobbies and parties, writing each player's loadout into the game's ini, match results. |
 | `Social.cs`, `Chat.cs` | Friends, presence, chat rooms. |
 | `Guilds.cs`, `GuildMembership.cs` | Guilds, invites, applications, ranks. |
+| `Chaos.cs`, `ChaosStore.cs` | Chaos Trials: keys and their rolls (from the game's own rules), playing a key, chests, leaderboard, buying and rerolling keys, keys found after matches. |
 | `PostGame.cs`, `MatchStats.cs`, `Progression.cs` | Match rewards, XP and levels, the post-match stats page. |
 | `Quests.cs`, `DailyLogin.cs`, `Achievements.cs`, `Challenges.cs`, `Consumables.cs` | Daily quests, login rewards, achievements, weekly challenges and leaderboards, potions and scrolls. |
 | `GameData.cs` | Items, maps and other data read from the game itself. |
@@ -62,7 +63,8 @@ Start the server first. Its log then shows every step (purchases, chests, quests
 
 With a second argument it plays one side of a multiplayer test; run two at once against one server:
 `--friend` (new account), `--party-leader` + `--party-friend`, `--guild-leader` + `--guild-member`,
-`--chat-a` + `--chat-b`.
+`--chat-a` + `--chat-b`, `--chaos` (plays a key: win, loss, win), `--chaos-store` (buys and rerolls a key, then wins a
+Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config to see a key found).
 
 ## Launcher and hook (MinGW-w64)
 

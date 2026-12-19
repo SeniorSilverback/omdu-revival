@@ -42,6 +42,8 @@ public sealed class Lobby
     public eGameType GameType;
     public ulong MapId;
     public string Name = "";
+    public ulong KeystoneId;          // Chaos Trials: the leader's key (0 for other matches)
+    public List<ulong> KeystoneMods = new();
     public eLobbyState State = eLobbyState.LobbyState_Game_SelectTeam;
     public readonly List<Member> Members = new();
     public readonly HashSet<ulong> PendingInvites = new();   // account SUIDs
@@ -183,8 +185,39 @@ public sealed class Lobby
     {
         LobbyID = Id, Name = Name, GameType = GameType,
         OwnerSessionToken = Owner?.Session.SessionToken ?? s.SessionToken,
-        CurrentState = State, KeystoneModifierGUIDs = new List<ulong>(),
+        CurrentState = State, KeystoneModifierGUIDs = KeystoneMods.ToList(),
     };
+
+    // Chaos Trials: play one of your keys. The key decides the map; the match is hosted as usual.
+    public static IEnumerable<BotNetMessage> CreateKeystone(Session s, RequestCreateLobbyKeystone r)
+    {
+        Chaos.Key key = Chaos.Find(r.KeystoneID);
+        GameMap map = key != null ? GameData.FindMap(key.Map) : null;
+        if (key == null || map == null)
+        {
+            Log.Warn($"Chaos lobby requested for key {r.KeystoneID}, which {(key == null ? "this account does not have" : $"has unknown map {key.Map}")}");
+            yield return Reply.To(r, new ResponseLobbyRequest { Result = eLobbyRequestResult.LobbyRequest_Failed_NoCreate });
+            yield break;
+        }
+        if (s.Lobby != null) RemoveMember(s, "made a new lobby");
+        var lobby = new Lobby
+        {
+            Id = (ulong)System.Threading.Interlocked.Increment(ref _nextId),
+            GameType = eGameType.PVEDirectKeystone,
+            MapId = key.Map,
+            Name = r.LobbyName ?? "",
+            KeystoneId = key.Id,
+            KeystoneMods = key.Mods.ToList(),
+        };
+        lobby.AddMember(s, Decks.FirstId());
+        All[lobby.Id] = lobby;
+        Log.Info($"Lobby {lobby.Id}: Chaos Trial {Chaos.BucketName(key.Bucket)} tier {key.Level} on {map.MapDisplayName} ({key.Mods.Count} modifiers), leader {Accounts.CurrentName}");
+        if (s.Account != null) Social.PresenceChanged(s.Account, ePlayerPresence.PlayerPresence_InLobby);
+        yield return Reply.Push(s, lobby.Joined(s));
+        yield return Reply.To(r, lobby.Detail());
+        lobby.State = eLobbyState.LobbyState_Game_SelectCharacters;
+        yield return Reply.Push(s, lobby.Detail());
+    }
 
     public static IEnumerable<BotNetMessage> DeckList(Session s, RequestLobbyDeckList r)
     {

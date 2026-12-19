@@ -42,6 +42,7 @@ public static class Handlers
             RequestPlayerDeleteDeck r => Decks.Delete(s, r),
 
             RequestDirectLobbyCreate r => Lobby.Create(s, r),
+            RequestCreateLobbyKeystone r => Lobby.CreateKeystone(s, r),
             RequestLobbyDeckList r => Lobby.DeckList(s, r),
             RequestLobbySelectDeck r => Lobby.SelectDeck(s, r),
             RequestLobbySelectCharacter r => Lobby.SelectCharacter(s, r),
@@ -59,7 +60,7 @@ public static class Handlers
             RequestUpgradeTrap r => UpgradeTrap(s, r),
             RequestReplaceQuest r => Quests.Replace(s, r),
             RequestStarAwardsEarned r => One(r, StarsEarned()),
-            RequestStoreData r => One(r, new ResponseStoreData { Offers = Progression.StoreOffers().Concat(Progression.ChestStoreOffers()).Concat(Progression.SkinStoreOffers()).Concat(Consumables.StoreOffers()).ToList() }),
+            RequestStoreData r => One(r, new ResponseStoreData { Offers = Progression.StoreOffers().Concat(Progression.ChestStoreOffers()).Concat(Progression.SkinStoreOffers()).Concat(Consumables.StoreOffers()).Concat(Chaos.StoreOffers()).ToList() }),
             RequestVirtualCurrencyTransaction r => BuyWithSkulls(s, r),
 
             RequestStartCampaignMission r => StartCampaignMission(r),
@@ -69,6 +70,9 @@ public static class Handlers
             RequestPreviousChallengeLeaderboardInfo r => One(r, Challenges.PreviousLeaderboard()),
             RequestChallengeLeaderboardInfo r => One(r, Challenges.Leaderboard(r)),
             RequestLeaderboardInfo r => One(r, Challenges.MapLeaderboard(r)),
+            RequestKeystoneLeaderboardInfo r => One(r, Chaos.Leaderboard(r)),
+            RequestKeystoneReroll r => Chaos.Reroll(s, r),
+            RequestAcceptKeystoneRollResult r => One(r, Chaos.Accept(r)),
             CurrentWeeklyChallengeViewed => ChallengeViewed(s),
             _ when Guilds.Handles(msg) => Guilds.Handle(s, msg).ToList(),
             _ when Chat.Handles(msg) => Chat.Handle(s, msg).ToList(),
@@ -117,6 +121,7 @@ public static class Handlers
         list.AddRange(DailyLogin.LoginPackets(s));
         list.AddRange(Achievements.LoginPackets(s));
         list.AddRange(Challenges.LoginPackets(s));
+        list.AddRange(Chaos.LoginPackets(s));
         Chat.LoggedIn(s);
         return list;
     }
@@ -292,7 +297,7 @@ public static class Handlers
         }
         else
         {
-            var (draws, skulls) = Progression.ChestSize(chest.Kind, chest.Bucket);
+            var (draws, skulls) = chest.Kind == PlayerState.ChestKind.Chaos ? Chaos.ChestSize(chest) : Progression.ChestSize(chest.Kind, chest.Bucket);
             Log.Info($"Opening {Progression.ChestName(chest)}: {draws} draws{(skulls > 0 ? $" + {skulls} skulls" : "")}");
             contents = Progression.OpenChest(chest.Bucket, draws, skulls);
         }
@@ -315,6 +320,11 @@ public static class Handlers
     // Store purchase with skulls (heroes).
     private static IEnumerable<BotNetMessage> BuyWithSkulls(Session s, RequestVirtualCurrencyTransaction r)
     {
+        if (Chaos.IsKeyOffer(r.OfferID))
+        {
+            foreach (BotNetMessage m in Chaos.Buy(s, r)) yield return m;
+            yield break;
+        }
         if (Consumables.IsOffer(r.OfferID))
         {
             foreach (BotNetMessage m in BuyConsumable(s, r)) yield return m;
@@ -639,6 +649,11 @@ public static class Handlers
 
             case ResponseBattlegroundBuckets buckets:
                 buckets.Buckets = GameData.Buckets;
+                break;
+
+            // The account's real Chaos Keys instead of the old emulator's placeholder key.
+            case PushPlayerKeystone keys:
+                keys.Keystones = Chaos.KeysPush().Keystones;
                 break;
 
             case ResponseLevelCurve curve:

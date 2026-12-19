@@ -31,6 +31,21 @@ public sealed class ServerConfig
     // Players in one lobby (Survival was played by up to 3).
     public uint MaxPartySize { get; set; } = 3;
     public GuildSettings Guilds { get; set; } = new();
+    public ChaosSettings Chaos { get; set; } = new();
+
+    // Chaos Trials. The rules (budgets, modifier counts, weights, exclusions) come from the game's
+    // own data; these are the values the original servers decided that were not recovered.
+    public sealed class ChaosSettings
+    {
+        public bool StarterKeys { get; set; } = true;          // one key per unlocked difficulty, once
+        public uint Lives { get; set; } = 3;                    // wiki
+        public uint Rerolls { get; set; } = 2;                  // wiki: up to two rerolls after buying a key
+        public uint DropChancePercent { get; set; } = 10;       // key found after a won match in another mode (wiki: "occasionally")
+        public uint[] ChestSkullsPerTier { get; set; } = { 25, 50, 75, 100 };   // per difficulty, times the tier won
+        public uint[] ChestDraws { get; set; } = { 2, 3, 4, 5 };                // items per chest, per difficulty
+        public uint[] KeySkulls { get; set; } = { 1500, 2500, 4000, 5000 };     // wiki: Store price per difficulty
+        public double[] RerollPriceFractions { get; set; } = { 0.5, 0.75 };     // wiki: 50% then 75% of the key
+    }
 
     public sealed class GuildSettings
     {
