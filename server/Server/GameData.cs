@@ -83,6 +83,7 @@ public static class GameData
     // which the Dashboard has hardcoded. 1-6 are the Prologue missions from the campaign data.
     private const uint SurvivalIdBase = 10000;
     private const uint EndlessIdBase = 20000;
+    private const uint SabotageIdBase = 40000;   // 30000s are the weekly challenges
     public const uint SurvivalTutorialMapId = 444048;
 
     // DataMap.xml section -> how the Dashboard expects ownership to be reported.
@@ -247,6 +248,17 @@ public static class GameData
     private static readonly Dictionary<ulong, (int Lo, int Hi)> EndlessLevels = new();
     public static (int Lo, int Hi)? EndlessLevelRange(ulong map) => EndlessLevels.TryGetValue(map, out var r) ? r : null;
 
+    public static List<PacketSabotageBucket> SabotageBuckets { get; private set; } = new();
+    private static readonly string[][] SabotageGroups =
+    {
+        new[] { "PvE_Baths", "PvE_BanquetHall", "PvE_Sewers", "PvE_SUR_JungleTribe" },
+        new[] { "PvE_Towering", "PvE_ThroneRoom", "PvE_Gap" },
+        new[] { "PvE_ASN_CastleGates", "PvE_Corridors", "PvE_AcademyDungeon", "PvE_ASN_NightMarket", "PvE_TrainingGrounds" },
+        new[] { "PvE_Avalanche", "PvE_OrcVil_Temple", "PvE_RestrictedSection" },
+    };
+    private static readonly int[] SabotageLevels = { 5, 15, 30, 50 };
+    public static bool IsSabotageMap(ulong id) => id > SabotageIdBase && id <= SabotageIdBase + 100;
+
     private static void LoadMaps()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "Data", "battlegrounds.json");
@@ -276,6 +288,28 @@ public static class GameData
             // Survival maps by difficulty tier (account level); Endless maps by their wiki tier.
             ulong bucket = endless ? endlessTier : b.accountLevel < 11 ? 1UL : b.accountLevel < 26 ? 2UL : b.accountLevel < 46 ? 3UL : 4UL;
             bucketMaps[bucket].Add(id);
+        }
+
+        // Sabotage (map IDs 40001 and up): the 15 maps and their 4 groups as DK's OMDUWorld (GPLv3) recovered them from an
+        // archived OMDU map/mode table (the grouping is theirs: the original backend's isn't known).
+        // Each group's average level is the enemy level; coin and waves are the map's Survival ones.
+        SabotageBuckets = new List<PacketSabotageBucket>();
+        uint sabId = SabotageIdBase;
+        for (int g = 0; g < SabotageGroups.Length; g++)
+        {
+            var bucket = new PacketSabotageBucket { BucketID = (ulong)g + 1, AverageLevel = SabotageLevels[g], GameMaps = new List<ulong>() };
+            foreach (string umap in SabotageGroups[g])
+            {
+                Battleground first = file.battlegrounds.Where(b => b.mode == "Survival" && b.umap == umap + ".umap").OrderBy(b => b.accountLevel).FirstOrDefault();
+                if (first == null) continue;
+                uint id = ++sabId;
+                Difficulty[id] = (SabotageLevels[g], 1, first.trapTier, first.startingCoin);
+                maps.Add(NewMap(id, first.umap, first.name, eMapGameType.MapGameType_Sabotage,
+                    Splash.TryGetValue(umap, out string ss) ? $"customgame_map_{ss}_01" : "",
+                    SabotageLevels[g], (uint)first.waves, 0, false));
+                bucket.GameMaps.Add(id);
+            }
+            SabotageBuckets.Add(bucket);
         }
 
         // Survival tutorial (hardcoded ID in the Dashboard) and the Prologue maps (campaign mission maps 1-6).
@@ -315,7 +349,7 @@ public static class GameData
             SuggestedLevelRangeLocKey = "",
         }).ToList();
         Log.Info($"Maps: {maps.Count(m => m.GameType == eMapGameType.MapGameType_Survival)} Survival, " +
-                 $"{maps.Count(m => m.GameType == eMapGameType.MapGameType_Rift)} Endless, {Challenges.All.Count} weekly challenges, in {Buckets.Count} difficulty tiers");
+                 $"{maps.Count(m => m.GameType == eMapGameType.MapGameType_Rift)} Endless, {maps.Count(m => m.GameType == eMapGameType.MapGameType_Sabotage)} Sabotage, {Challenges.All.Count} weekly challenges, in {Buckets.Count} difficulty tiers");
     }
 
     private static GameMap NewMap(uint id, string file, string name, eMapGameType type, string splash,

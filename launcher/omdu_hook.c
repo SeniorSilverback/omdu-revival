@@ -14,6 +14,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -477,6 +478,137 @@ static void chaos_setup(void *gri)
     }
 }
 
+/* ---- Sabotage probe.
+ * In Sabotage each team plays on its own game server; the two servers of a match run on the same PC
+ * and share a block of memory (URCrossServerDataManager, set up by RSingletonManager.InitHeadToHead
+ * with a name both use). The official servers started it from RServerManager.HeadToHeadDataName,
+ * which this build never creates, so when omdu_sabotage.txt (next to SpitfireGame.exe) holds a name
+ * we call InitHeadToHead ourselves (as DK's OMDUWorld does, GPLv3) and log what the link reports.
+ * The game names the shared memory Global\..., which needs admin rights; we make it Local\...,
+ * which works for two programs of the same user. */
+#define RVA_PROCESS_EVENT          0x344130   /* UObject::ProcessEvent(func, parms, result) */
+#define RVA_STR_H2H_SEMA           0x1f41450  /* L"Global\\%ls_Sema" */
+#define RVA_STR_H2H_MAP            0x1f41438  /* L"Global\\%ls" */
+#define OFF_WORLDINFO_SINGLETONS   0x6b8      /* WorldInfo.GameSingletonManager (found by DK) */
+typedef void (*process_event_t)(void *obj, void *func, void *parms, void *result);
+static char g_sab_file[MAX_PATH];
+static int g_sab_done;
+static void *g_cdm;
+static int g_cdm_off[6];
+static const wchar_t *g_cdm_props[6] = { L"mInit", L"mRemoteConnected", L"mRemoteWave", L"mRemotePlayerCount", L"mRemoteTotalPlayerCount", L"mRemoteRiftPoints" };
+
+static void sabotage_local_names(void)
+{
+    static const wchar_t *want[2] = { L"Global\\%ls_Sema", L"Global\\%ls" };
+    static const wchar_t *repl[2] = { L"Local\\%ls_Sema", L"Local\\%ls" };
+    uintptr_t at[2] = { g_base + RVA_STR_H2H_SEMA, g_base + RVA_STR_H2H_MAP };
+    for (int i = 0; i < 2; i++)
+    {
+        if (wcscmp((const wchar_t *)at[i], want[i])) { logf_("sabotage: shared memory name %d not as expected, left alone", i); continue; }
+        size_t n = (wcslen(repl[i]) + 1) * sizeof(wchar_t);
+        logf_("sabotage: shared memory name %d -> Local %s", i, write_code(at[i], repl[i], n) ? "ok" : "FAILED");
+    }
+}
+
+static int find_prop(void *obj, const wchar_t *name)
+{
+    void *cls = *(void **)((uint8_t *)obj + 0x50);
+    for (int depth = 0; cls && depth < 16; depth++)
+    {
+        void *prop = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, name, 0);
+        if (prop) { int off = *(int32_t *)((uint8_t *)prop + 0x8c); return off > 0 && off < 0x100000 ? off : -1; }
+        cls = *(void **)((uint8_t *)cls + 0x78);
+    }
+    return -1;
+}
+
+static void *find_func(void *obj, const wchar_t *name)
+{
+    void *cls = *(void **)((uint8_t *)obj + 0x50);
+    for (int depth = 0; cls && depth < 16; depth++)
+    {
+        void *f = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, name, 0);
+        if (f) return f;
+        cls = *(void **)((uint8_t *)cls + 0x78);
+    }
+    return 0;
+}
+
+static DWORD WINAPI sabotage_watch(LPVOID arg)
+{
+    (void)arg;
+    char last[256] = "";
+    for (int i = 0; i < 600; i++)   /* 30 minutes */
+    {
+        char line[256]; int n = 0;
+        for (int k = 0; k < 6; k++)
+            n += snprintf(line + n, sizeof line - n, "%ls=%d ", g_cdm_props[k] + 1,
+                          g_cdm_off[k] > 0 ? *(int32_t *)((uint8_t *)g_cdm + g_cdm_off[k]) : -1);
+        if (strcmp(line, last)) { logf_("sabotage link: %s", line); strcpy(last, line); }
+        Sleep(3000);
+    }
+    return 0;
+}
+
+static void sabotage_setup(void *gri)
+{
+    if (g_sab_done) return;
+    g_sab_done = 1;
+    wchar_t name[64] = L"";
+    FILE *f = fopen(g_sab_file, "r");
+    if (!f) return;
+    char buf[128] = "";
+    if (fgets(buf, sizeof buf, f)) { buf[strcspn(buf, "\r\n")] = 0; }
+    /* The other lines: the Sabotage cards of this match (archetype names like Kobolds_Small.Kobolds_Small).
+     * The original servers loaded them at map start, so players who join are told to load them too;
+     * loaded only when the cards are dealt, they reach a joined player as None. */
+    static wchar_t cards[64][96];
+    int ncards = 0;
+    char line[128];
+    while (ncards < 64 && fgets(line, sizeof line, f))
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        char *dot = strchr(line, '.');
+        if (!line[0] || line[0] == '#' || !dot || dot - line > 80) continue;
+        int ok = 1;
+        for (char *c = line; c < dot; c++) if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) ok = 0;
+        if (!ok) continue;
+        swprintf(cards[ncards++], 96, L"%.*hs_SF", (int)(dot - line), line);
+    }
+    fclose(f);
+    if (!buf[0] || buf[0] == '#') return;
+    for (int i = 0; buf[i] && i < 63; i++) { char c = buf[i]; if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) { logf_("sabotage: bad name in omdu_sabotage.txt"); return; } name[i] = (wchar_t)c; name[i + 1] = 0; }
+
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info) { logf_("sabotage: no WorldInfo"); return; }
+    logf_("sabotage: net mode %d, link name %ls", info[OFF_WORLDINFO_NET_MODE], name);
+    if (info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* a joined player: the server does it */
+    int loaded = 0;
+    for (int i = 0; i < ncards; i++)
+        if (((load_package_t)(g_base + RVA_LOAD_PACKAGE))(0, cards[i], 0x2002)) loaded++;
+        else logf_("sabotage: card package %ls not found", cards[i]);
+    if (ncards) logf_("sabotage: %d of %d card packages loaded", loaded, ncards);
+    void *single = *(void **)(info + OFF_WORLDINFO_SINGLETONS);
+    if (!single) { logf_("sabotage: no singleton manager"); return; }
+    void *fn = find_func(single, L"InitHeadToHead");
+    int cdm_off = find_prop(single, L"mCrossServerDataManager");
+    if (!fn || cdm_off < 0) { logf_("sabotage: InitHeadToHead %p / mCrossServerDataManager %d not found", fn, cdm_off); return; }
+    if (*(void **)((uint8_t *)single + cdm_off)) logf_("sabotage: link already set up by the game");
+    else
+    {
+        fstring_t parm = { name, (int32_t)wcslen(name) + 1, (int32_t)wcslen(name) + 1 };
+        logf_("sabotage: calling InitHeadToHead");
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(single, fn, &parm, 0);
+    }
+    g_cdm = *(void **)((uint8_t *)single + cdm_off);
+    logf_("sabotage: link object %p", g_cdm);
+    if (!g_cdm) return;
+    for (int k = 0; k < 6; k++) g_cdm_off[k] = find_prop(g_cdm, g_cdm_props[k]);
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    if (glog) ((static_exec_t)(g_base + RVA_STATIC_EXEC))(L"SET SpitfireGameInfo HeadToHeadMode True", glog);
+    CreateThread(NULL, 0, sabotage_watch, NULL, 0, NULL);
+}
+
 static void gri_set_ending_wave(void *self, int value)
 {
     void **vt = *(void ***)self;
@@ -484,6 +616,7 @@ static void gri_set_ending_wave(void *self, int value)
     for (int i = 0; i < g_ending_nvts; i++) if (g_ending_vts[i].vt == vt) orig = g_ending_vts[i].orig;
     if (orig) orig(self, value);
     chaos_setup(self);
+    sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
     {
@@ -530,6 +663,73 @@ static void install_ending_wave_fix(void)
     logf_("final wave fix %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
 }
 
+/* ---- Dedicated server loop (for Sabotage's second team).
+ * In this retail build UServerCommandlet::Main is a stub that asks the engine to quit, so
+ * "SpitfireGame.exe server <map>" loads the map and exits. The full FEngineLoop::Tick is still in
+ * the exe; this loop calls it 30 times a second until the engine asks to quit (after a played match
+ * it keeps going 12 more seconds so players see the results). Addresses and the frame-pacing detail
+ * found by DK's OMDUWorld (GPLv3). */
+#define RVA_SERVER_COMMANDLET_MAIN 0x4a2750
+#define RVA_ENGINE_LOOP_TICK       0xd0c4f0
+#define RVA_ENGINE_LOOP            0x2697f70
+#define RVA_G_IS_RUNNING           0x2530678
+#define RVA_G_IS_REQUESTING_EXIT   0x253069c
+#define RVA_FRAME_PACING_ENABLED   0x2450118
+#define RVA_FRAME_PACING_YIELD     0x245011c
+typedef void (*engine_tick_t)(void *loop);
+
+static int dedicated_main(void *commandlet, void *params)
+{
+    (void)commandlet; (void)params;
+    volatile uint32_t *running = (uint32_t *)(g_base + RVA_G_IS_RUNNING);
+    volatile uint32_t *exiting = (uint32_t *)(g_base + RVA_G_IS_REQUESTING_EXIT);
+    uint32_t *pacing = (uint32_t *)(g_base + RVA_FRAME_PACING_ENABLED);
+    uint32_t *yield = (uint32_t *)(g_base + RVA_FRAME_PACING_YIELD);
+    uint32_t saved_pacing = *pacing, saved_yield = *yield;
+    *pacing = 0; *yield = 0;                  /* this loop sets the pace, not the engine's own wait */
+    timeBeginPeriod(1);
+    *exiting = 0; *running = 1;
+    logf_("dedicated server loop started");
+    LARGE_INTEGER freq, now, next; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&next);
+    const LONGLONG period = freq.QuadPart / 30;
+    uint64_t ticks = 0; LONGLONG hold_until = 0;
+    for (;;)
+    {
+        if (!*running) break;
+        if (*exiting)
+        {
+            QueryPerformanceCounter(&now);
+            if (ticks < 600) { logf_("dedicated server: quit requested at start-up (tick %llu)", (unsigned long long)ticks); break; }
+            if (!hold_until) { hold_until = now.QuadPart + 12 * freq.QuadPart; logf_("dedicated server: match over, closing in 12 s"); }
+            if (now.QuadPart >= hold_until) break;
+            *exiting = 0;
+        }
+        next.QuadPart += period;
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart < next.QuadPart) Sleep((DWORD)((next.QuadPart - now.QuadPart) * 1000 / freq.QuadPart));
+        else next = now;
+        ((engine_tick_t)(g_base + RVA_ENGINE_LOOP_TICK))((void *)(g_base + RVA_ENGINE_LOOP));
+        if (++ticks <= 3 || ticks % 1800 == 0) logf_("dedicated server: tick %llu", (unsigned long long)ticks);
+    }
+    *running = 0;
+    *pacing = saved_pacing; *yield = saved_yield;
+    timeEndPeriod(1);
+    logf_("dedicated server loop ended after %llu ticks", (unsigned long long)ticks);
+    return 0;
+}
+
+static void install_dedicated_loop(void)
+{
+    /* the stub: mov [GIsRequestingExit],1; mov [GIsRunning],0; xor eax,eax; ret */
+    static const uint8_t stub[] = { 0xC7, 0x05, 0x42, 0xDF, 0x08, 0x02, 0x01, 0x00, 0x00, 0x00, 0xC7, 0x05, 0x14, 0xDF, 0x08, 0x02, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_SERVER_COMMANDLET_MAIN);
+    if (memcmp(fn, stub, sizeof stub)) { logf_("dedicated server loop: unexpected code, not installed"); return; }
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&dedicated_main;
+    memcpy(j + 6, &t, 8);
+    logf_("dedicated server loop %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
+}
+
 static void install(void)
 {
     g_base = (uintptr_t)GetModuleHandleW(NULL);
@@ -571,6 +771,8 @@ static void install(void)
         install_ending_wave_fix();
         install_chaos_spawn_hook();
     }
+    sabotage_local_names();
+    if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
 }
 
 static void CALLBACK apc_init(ULONG_PTR arg) { (void)arg; install(); }
@@ -586,6 +788,10 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         if (slash) *slash = 0;
         snprintf(g_log, sizeof g_log, "%s\\omdu_hook.txt", exe);
         snprintf(g_chaos_file, sizeof g_chaos_file, "%s\\omdu_chaos.txt", exe);
+        snprintf(g_sab_file, sizeof g_sab_file, "%s\\omdu_sabotage.txt", exe);
+        /* A dedicated server (Sabotage's second team) logs to its own file. */
+        if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
+        else if (wcsstr(GetCommandLineW(), L" -omduclient")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe);
         /* Like the original: run once the main thread is idle, after the exe is fully loaded. */
         QueueUserAPC(apc_init, GetCurrentThread(), 0);
     }

@@ -96,6 +96,7 @@ public static partial class Guilds
     private static Guild ByName(string name) => _store.Guilds.FirstOrDefault(g => string.Equals(g.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase));
     public static string TagOf(ulong account) { lock (Gate) return Of(account)?.Tag ?? ""; }
     public static ulong IdOf(ulong account) { lock (Gate) return Of(account)?.Id ?? 0; }
+    public static List<(ulong Id, string Name, string Tag)> AllGuilds() { lock (Gate) return _store.Guilds.Select(g => (g.Id, g.Name, g.Tag)).ToList(); }
     public static List<ulong> MembersOf(ulong guildId) { lock (Gate) return ById(guildId)?.Members.Select(m => m.AccountSUID).ToList() ?? new List<ulong>(); }
     public static string NameOf(ulong account) { lock (Gate) return Of(account)?.Name ?? ""; }
     public static string MyTag => Mine()?.Tag ?? "";
@@ -152,7 +153,7 @@ public static partial class Guilds
     private static GuildDetail Detail(Guild g) => new()
     {
         ID = g.Id, Name = g.Name, Tag = g.Tag, ActivePoints = 0, LifetimePoints = 0,
-        AcceptingApplications = g.AcceptingApplications, GuildMMR = new List<MMREntry>(),
+        AcceptingApplications = g.AcceptingApplications, GuildMMR = Sabotage.GuildEntries(g.Id),
         MOTD = g.Motd, Description = g.Description, FoundedOn = g.FoundedOn,
         TransactionLog = g.Log.Select(e => Entry(g, e)).ToList(),
     };
@@ -213,7 +214,7 @@ public static partial class Guilds
     {
         Rank = rank, GuildID = g.Id, Name = g.Name, Tag = g.Tag, Description = g.Description,
         MemberCount = (ulong)g.Members.Count, ActiveGuildPoints = 0, BestSeasonID = 0, BestSeasonPoints = 0,
-        AcceptingApplications = g.AcceptingApplications, GuildMMR = new List<MMREntry>(),
+        AcceptingApplications = g.AcceptingApplications, GuildMMR = Sabotage.GuildEntries(g.Id),
     };
 
     // Pushes the player's account (skulls, guild) so the Dashboard's header and caches update.

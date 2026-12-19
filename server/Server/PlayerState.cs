@@ -106,6 +106,9 @@ public sealed class PlayerState
     public HashSet<uint> ChaosStarterGiven { get; set; } = new();   // difficulties a starter key was given for
     public Dictionary<uint, Chaos.Best> ChaosBest { get; set; } = new();
     public uint ChaosTrialsWon { get; set; }
+    public double SabotageMmr { get; set; } = -1;   // -1 = not ranked yet (no Sabotage match played)
+    public uint SabotageGames { get; set; }
+    public uint SabotageWins { get; set; }
     public sealed class PendingChest
     {
         public ulong Id { get; set; }

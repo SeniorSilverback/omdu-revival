@@ -36,7 +36,17 @@ public static class GameLaunch
 
     public static void Expect(int joinKey, Session s, Lobby l, Lobby.Member m, List<Lobby.Member> party = null)
     {
-        if (party != null && party.Count > 1) Parties[joinKey] = PartyOf(party);
+        if (party != null && party.Count > 1)
+        {
+            Party pt = PartyOf(party);
+            if (l.IsSabotage && !pt.Sabotage)
+            {
+                pt.Sabotage = true;
+                foreach (Lobby.Member x in party) pt.MmrBefore[x.JoinKey] = Sabotage.MmrOf(x.Account);
+            }
+            Parties[joinKey] = pt;
+        }
+        if (l.IsSabotage) SabotageMatches[joinKey] = (m.Team, OpponentsOf(l, m, party));
         Running[joinKey] = s;
         Matches[joinKey] = (l.MapId, m.HeroGuid);
         if (m.Account != null) MatchAccounts[joinKey] = m.Account;
@@ -46,6 +56,15 @@ public static class GameLaunch
             if (key != null)
                 Chaos.Runs[joinKey] = new Chaos.Run { OwnerSuid = owner.Suid, KeyId = key.Id, Bucket = key.Bucket, Level = key.Level, IsOwner = m.Account?.Suid == owner.Suid };
         }
+    }
+
+    // Sabotage: the player's team and the other team's average rating at the start (no other
+    // team, as when testing alone: the player's own rating, an even match).
+    private static readonly ConcurrentDictionary<int, (uint Team, double Opponents)> SabotageMatches = new();
+    private static double OpponentsOf(Lobby l, Lobby.Member m, List<Lobby.Member> party)
+    {
+        var others = (party ?? new List<Lobby.Member> { m }).Where(x => x.Team != m.Team).ToList();
+        return others.Count > 0 ? others.Average(x => Sabotage.MmrOf(x.Account)) : Sabotage.MmrOf(m.Account);
     }
 
     // Map and hero of each launched match, for the results.
@@ -61,6 +80,8 @@ public static class GameLaunch
     private sealed class Party
     {
         public List<Lobby.Member> Members;
+        public bool Sabotage;                                    // two teams; the host's result is its own team's
+        public readonly Dictionary<int, double> MmrBefore = new();   // Sabotage: each player's rating at the start
         public readonly ConcurrentDictionary<int, Share> Shares = new();
         public readonly System.Threading.ManualResetEventSlim HostReported = new(false);
     }
@@ -105,6 +126,8 @@ public static class GameLaunch
     }
 
     // ---------------------------------------------------------------- prepare
+
+    public const int SabotageSecondPort = 7787;
 
     public static string Prepare(Lobby l)
     {
@@ -175,6 +198,25 @@ public static class GameLaunch
             if (chaosKey != null)
                 Log.Info($"Chaos Trial: {Chaos.BucketName(chaosKey.Bucket)} tier {chaosKey.Level}, {chaosKey.LivesRemaining}/{chaosKey.LivesStarting} lives, modifiers: {string.Join(", ", chaosPaths.Select(p => p.Split('.').Last()))}");
 
+            // Sabotage: the leader's game hosts the leader's team, a dedicated server on the same PC the
+            // other team (port 7787); the two link up through shared memory named after the lobby. The
+            // hook loads every player's cards at map start (omdu_sabotage.txt next to SpitfireGame.exe).
+            string secondServer = "";
+            int hostTeamCount = members.Count;
+            if (l.IsSabotage)
+            {
+                uint hostTeam = members[0].Team;
+                hostTeamCount = members.Count(x => x.Team == hostTeam);
+                int otherCount = members.Count - hostTeamCount;
+                var allCards = members.SelectMany(m => Accounts.With(m.Account, () =>
+                    SabotageCards(m.LobbyDeckOverride ?? l.DeckOf(m)?.Cards ?? new List<Decks.Card>()))).Distinct().ToList();
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_sabotage.txt"),
+                    $"OMDUSab{l.Id}\r\n" + string.Join("\r\n", allCards) + "\r\n", new UTF8Encoding(false));
+                secondServer = $"server {map.MapName}?PlayerReadyCount={otherCount} -seekfreeloadingpcconsole -port={SabotageSecondPort} -log=SabotageServer.log";
+                Log.Info($"Sabotage: {hostTeamCount} vs {otherCount}, link OMDUSab{l.Id}, cards: {string.Join(", ", allCards)}");
+            }
+            else File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_sabotage.txt"), "# not a Sabotage match\r\n", new UTF8Encoding(false));
+
             string defaultGame = Path.Combine(config, "DefaultGame.ini");
             Backup(defaultGame);
             if (chaosIni.Count > 0) Ini.SetKeys(defaultGame, ReplicationSection, chaosIni);
@@ -185,15 +227,16 @@ public static class GameLaunch
                 ["DefaultOfflinePlayerLevel"] = (challenge != null ? enemyLevel : matchLevel).ToString(),
                 // Switches on the challenge's waves in the map scripts (empty for normal matches).
                 ["DefaultOfflineWeeklyChallenge"] = challenge?.waveCode ?? "",
-                ["PlayerCountOverride"] = members.Count.ToString(),
+                ["PlayerCountOverride"] = hostTeamCount.ToString(),
             });
 
             string url = ServerConfig.Current.LaunchUrl
                 .Replace("{map}", map.MapName)
                 .Replace("{guid}", PlayerGuid)
-                .Replace("PlayerReadyCount=1", $"PlayerReadyCount={members.Count}");
-            // Line 1: the URL to start with. Line 2: which SpitfireGame.exe to start.
-            File.WriteAllText(Path.Combine(binaries, "omdu_launch.txt"), url + "\r\n" + matchExe + "\r\n", new UTF8Encoding(false));
+                .Replace("PlayerReadyCount=1", $"PlayerReadyCount={hostTeamCount}");
+            // Line 1: the URL to start with. Line 2: which SpitfireGame.exe to start. Line 3 (Sabotage):
+            // the arguments for the other team's server, which the launcher starts next to the match.
+            File.WriteAllText(Path.Combine(binaries, "omdu_launch.txt"), url + "\r\n" + matchExe + "\r\n" + secondServer + "\r\n", new UTF8Encoding(false));
 
             if (challenge != null) Log.Info($"Weekly challenge: {challenge.name} (code {challenge.waveCode}, par {challenge.parSeconds / 60}:{challenge.parSeconds % 60:D2})");
             Log.Info($"Game prepared: {map.MapDisplayName} for {members.Count} player(s), enemy level {enemyLevel}, player level {(challenge != null ? enemyLevel : matchLevel)}, " +
@@ -213,6 +256,22 @@ public static class GameLaunch
 
     // The consumables in slots 0 and 1 of each account's match being prepared (none: nothing is used up).
     private static readonly ConcurrentDictionary<ulong, ulong[]> LastConsumables = new();
+
+    // A player's Sabotage cards: the ones in their deck, topped up to 6 with the basic cards every
+    // player had (the non-reward infinite ones), so the game always has 6 to deal from.
+    public static List<string> SabotageCards(List<Decks.Card> cards)
+    {
+        static string T(ulong g) => GameData.Items.TryGetValue(g, out var ci) && !string.IsNullOrEmpty(ci.Template) ? ci.Template : null;
+        var list = cards.Where(c => Consumables.All.TryGetValue(c.ItemGuid, out var cc) && cc.Sabotage)
+            .OrderBy(c => c.Slot).Select(c => T(c.ItemGuid)).Where(t => t != null).Distinct().ToList();
+        foreach (var basic in Consumables.All.Values.Where(c => c.Sabotage && c.Infinite).OrderBy(c => c.Guid))
+        {
+            if (list.Count >= 6) break;
+            string t = T(basic.Guid);
+            if (t != null && !t.StartsWith("Inf_") && !list.Contains(t)) list.Add(t);
+        }
+        return list;
+    }
 
     private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false)
     {
@@ -273,7 +332,8 @@ public static class GameLaunch
 
         // Consumables: at most the per-match limit, and no more than you have (fixed challenge decks
         // bring their own). Ones you have none of are left out. What is used comes off after the match.
-        var consumables = cards.Where(c => GameData.Items.TryGetValue(c.ItemGuid, out var ci) && ci.Kind == GameData.ItemKind.Consumable)
+        var consumables = cards.Where(c => GameData.Items.TryGetValue(c.ItemGuid, out var ci) && ci.Kind == GameData.ItemKind.Consumable
+                                            && !(Consumables.All.TryGetValue(c.ItemGuid, out var cc) && cc.Sabotage))   // Sabotage cards have their own list
             .OrderBy(c => c.Slot).Take(2)
             .Select(c => (c.ItemGuid, Info: GameData.Items[c.ItemGuid],
                           Uses: noParts ? GameData.Items[c.ItemGuid].UsageLimit : Consumables.UsesForMatch(c.ItemGuid, GameData.Items[c.ItemGuid].UsageLimit)))
@@ -284,6 +344,10 @@ public static class GameLaunch
             lines.Add("Consumables=" + (i < consumables.Count ? Item(consumables[i].Info.Template, useCount: consumables[i].Uses) : ""));
         if (consumables.Count > 0)
             Log.Info("  consumables: " + string.Join(", ", consumables.Select(c => $"{Consumables.Name(c.ItemGuid)} ({c.Uses} uses)")));
+
+        // Sabotage cards (used only in a Sabotage match; the game deals from this list).
+        foreach (string t in SabotageCards(cards))
+            lines.Add($"HeadToHeadConsumableList=(ItemTemplateName=\"{t}\", ItemCount=1, ItemUseCount=1, VIP=False)");
 
         // Traits 0-3 by deck slot, then the bonus traits for the green (A), blue (B) and
         // yellow (C) slots when the trait's type matches, then one unused entry.
@@ -344,9 +408,12 @@ public static class GameLaunch
                 {
                     MatchStats st = StatsFor(byPlayer, m) is MatchStats own ? MatchStats.Overlay(shared, own) : null;
                     if (m == me) { if (st != null) stats = st; continue; }
+                    // Sabotage: the other team played on the second server; its result is the opposite.
+                    string theirs = party.Sabotage && m.Team != me.Team
+                        ? (result == "win" ? "loss" : result == "loss" ? "win" : result) : result;
                     party.Shares[m.JoinKey] = new Share
                     {
-                        Stats = st ?? new MatchStats(), Result = result, RiftLeft = riftLeft, RiftStart = riftStart,
+                        Stats = st ?? new MatchStats(), Result = theirs, RiftLeft = riftLeft, RiftStart = riftStart,
                         Seconds = seconds, WaveSeconds = waveSeconds,
                     };
                 }
@@ -391,6 +458,8 @@ public static class GameLaunch
         ulong xpBefore = PlayerState.Current.XP;
         Chaos.Runs.TryRemove(joinKey, out Chaos.Run chaosRun);
         Chaos.Outcome chaos = null;
+        bool sabotage = SabotageMatches.TryRemove(joinKey, out var sabotageInfo);
+        Sabotage.Outcome sabotageResult = null;
         if (Matches.TryRemove(joinKey, out var match) && result is "win" or "loss" && match.Hero != 0)
         {
             GameMap map = GameData.FindMap(match.Map);
@@ -407,11 +476,13 @@ public static class GameLaunch
                 : won ? (waveSeconds > 0
                     ? SurvivalStars(riftLeft, riftStart, waveSeconds, par)
                     : SurvivalStars(riftLeft, riftStart, seconds, map?.NormalParTime ?? 0)) : 0;
-            // Chaos Trials don't count for map stars, hero victories or the map's own records.
-            if (chaosRun != null) stars = 0;
-            bool firstHeroWin = chaosRun == null && won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
+            // Chaos Trials and Sabotage don't count for map stars, hero victories or the map's own records.
+            bool ownRecords = chaosRun == null && !sabotage;
+            if (!ownRecords) stars = 0;
+            bool firstHeroWin = ownRecords && won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
             uint oldBestStars = PlayerState.Current.MapResults.Where(r => r.Map == match.Map).Select(r => r.Stars).DefaultIfEmpty(0u).Max();
-            if (chaosRun == null) PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
+            if (sabotage) sabotageResult = Sabotage.Settle(won, sabotageInfo.Opponents);
+            if (ownRecords) PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
             Achievements.RecordMatch(match.Hero, stats);
             playedMap = match.Map;
             Log.Info($"Result recorded: {map?.MapDisplayName ?? match.Map.ToString()} with hero {match.Hero}: " +
@@ -428,6 +499,12 @@ public static class GameLaunch
                 PlayerState.Mutate(p => p.Skulls += skullsEarned);
                 Log.Info($"  +{skullsEarned} skulls (now {PlayerState.Current.Skulls})");
             }
+            if (sabotage)
+            {
+                skullsEarned = Sabotage.SkullsFor(match.Map, won);
+                PlayerState.Mutate(p => p.Skulls += skullsEarned);
+                Log.Info($"  +{skullsEarned} skulls for Sabotage (now {PlayerState.Current.Skulls})");
+            }
             if (endless)
             {
                 // First time each star milestone is reached: 1 star 50, 2 stars 100, 4 stars 200 skulls (wiki);
@@ -442,7 +519,7 @@ public static class GameLaunch
                     Log.Info($"  +{milestone} skulls for new Endless star milestones");
                 }
             }
-            newChests = chaosRun != null ? new List<PlayerState.PendingChest>()
+            newChests = chaosRun != null || sabotage ? new List<PlayerState.PendingChest>()
                 : Progression.ChestsForResult(match.Hero, match.Map, bucket, won || (endless && stars > 0), stars, firstHeroWin);
             foreach (var c in newChests)
                 Log.Info($"  chest earned: {Progression.ChestName(c)}");
@@ -462,7 +539,10 @@ public static class GameLaunch
                 ParSeconds = challenge != null ? challenge.parSeconds : 0,
                 EndlessWaves = wavesCleared,
             };
-            summary.Score = PostGame.ScoreOf(stats, won, endless, waveSeconds > 0 ? waveSeconds : seconds, summary.ParSeconds);
+            // Sabotage has no score of its own (the game's is the Survival time formula).
+            summary.Score = sabotage ? PostGame.ScoreOf(new MatchStats(), won, false, 0, 0)
+                : PostGame.ScoreOf(stats, won, endless, waveSeconds > 0 ? waveSeconds : seconds, summary.ParSeconds);
+            summary.Sabotage = sabotageResult;
             if (summary.Score.FromGame)
                 Log.Info($"  score {summary.Score.Total:N0} = (kills {summary.Score.Kill:N0} + combos {summary.Score.Combo:N0}) x deaths {summary.Score.Deaths} x " +
                          (endless ? $"waves {summary.Score.Waves}" : $"time {summary.Score.Time} x rift {summary.Score.Rift}"));
@@ -475,7 +555,7 @@ public static class GameLaunch
             }
             if (chaosRun == null && won && Chaos.MaybeDrop(match.Map) is Chaos.Key found)
                 summary.FoundKey = found;
-            if (chaosRun == null && challenge == null && summary.Score.FromGame && (won || endless))
+            if (chaosRun == null && !sabotage && challenge == null && summary.Score.FromGame && (won || endless))
                 Challenges.RecordMapScore(match.Map, summary.Score.Total, stars, endless ? wavesCleared : 0, match.Hero);
             if (challenge != null)
             {
@@ -488,6 +568,12 @@ public static class GameLaunch
         {
             Log.Info("Chaos Trial left or not finished: counts as a loss");
             chaos = Chaos.Settle(chaosRun, false, 0);
+        }
+        if (sabotage && sabotageResult == null)
+        {
+            // Left or not finished (no result from the game): a loss for the rating, as for Chaos keys.
+            Log.Info("Sabotage match left or not finished: counts as a loss");
+            sabotageResult = Sabotage.Settle(false, sabotageInfo.Opponents);
         }
         var cfg = ServerConfig.Current;
         uint gained = result == "win" ? cfg.XpPerWin : result == "loss" ? cfg.XpPerLoss : 0;
@@ -531,6 +617,8 @@ public static class GameLaunch
         s.Connection.Send(Reply.Push(s, Handlers.BucketProgress())).Wait();
         if (chaosRun != null || summary?.FoundKey != null)
             s.Connection.Send(Reply.Push(s, Chaos.KeysPush())).Wait();
+        if (sabotageResult != null)
+            s.Connection.Send(Reply.Push(s, Sabotage.MmrPush())).Wait();
         if (newChests.Count > 0)
             s.Connection.Send(Reply.Push(s, Handlers.MessagesPush(newChests))).Wait();
         if (playedMap != 0)

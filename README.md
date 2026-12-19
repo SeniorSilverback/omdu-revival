@@ -24,8 +24,10 @@ Download `OMDU-Revival.zip` from the [Releases](../../releases) page, extract it
 - Multiplayer: accounts, friends, parties of up to 3, guilds, chat
 - Chaos Trials (solo): keys with the game's own random maps and conditions, tiers, lives, Chaos
   chests, the Chaos leaderboard, keys from the Store with rerolls, and keys found after matches
+- Sabotage (in testing): teams, both teams' servers on the leader's PC, Sabotage cards in the deck,
+  results per team, ranks from Bronze 5 to Diamond 1, player and guild leaderboards
 
-Not done yet: Sabotage, and Chaos Trials with friends.
+Not done yet: Chaos Trials with friends. Sabotage has only been tested on one PC so far.
 
 ## Building
 

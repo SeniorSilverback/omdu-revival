@@ -28,6 +28,7 @@
 #include "upk_unpack.h"
 
 static wchar_t g_logPath[MAX_PATH];
+static wchar_t g_secondArgs[4096];   /* Sabotage: arguments for the other team's server */
 
 static void logw(const wchar_t *fmt, ...)
 {
@@ -348,6 +349,37 @@ static const char *game_result(FILETIME started)
     return result;
 }
 
+/* Sabotage: the other team played on the second server, whose log (-log=SabotageServer.log) has
+   its players' end-of-match stats. Their entries are added to g_players so the server can give
+   every player of both teams their own results; the host's own numbers (g_stats) stay. */
+static void add_second_server_players(FILETIME started)
+{
+    wchar_t docs[MAX_PATH], path[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, docs))) return;
+    swprintf(path, MAX_PATH, L"%ls\\My Games\\Orcs Must Die Unchained\\SpitfireGame\\Logs\\SabotageServer.log", docs);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) { logw(L"Sabotage: no log from the other team's server"); return; }
+    FILETIME written;
+    GetFileTime(h, NULL, NULL, &written);
+    DWORD size = GetFileSize(h, NULL), got = 0;
+    char *buf = (char *)malloc(size + 1);
+    if (buf && CompareFileTime(&written, &started) >= 0 && ReadFile(h, buf, size, &got, NULL))
+    {
+        buf[got] = 0;
+        static char hostStats[sizeof g_stats], hostPlayers[sizeof g_players];
+        memcpy(hostStats, g_stats, sizeof g_stats);
+        memcpy(hostPlayers, g_players, sizeof g_players);
+        read_stats_block(buf);
+        size_t used = strlen(hostPlayers);
+        if (used + strlen(g_players) < sizeof hostPlayers) strcat(hostPlayers, g_players);
+        logw(L"Sabotage: other team's stats %hs", g_players[0] ? "added" : "not found");
+        memcpy(g_stats, hostStats, sizeof g_stats);
+        memcpy(g_players, hostPlayers, sizeof g_players);
+    }
+    free(buf);
+    CloseHandle(h);
+}
+
 static void notify_game_ended(long key, const char *result)
 {
     static char path[12000];
@@ -544,10 +576,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
         {
             fgetws(url, 4096, f);           /* line 1: URL */
             fgetws(exe, MAX_PATH, f);       /* line 2 (optional): SpitfireGame.exe of the install that runs matches */
+            fgetws(g_secondArgs, 4096, f);  /* line 3 (optional): Sabotage, the other team's dedicated server */
             fclose(f);
         }
         url[wcscspn(url, L"\r\n")] = 0;
         exe[wcscspn(exe, L"\r\n")] = 0;
+        g_secondArgs[wcscspn(g_secondArgs, L"\r\n")] = 0;
         if (exe[0])
         {
             if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES)
@@ -618,7 +652,34 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
         if (haveKey) notify_game_ended(joinKey, "unknown");
         return 1;
     }
+    /* Sabotage: the other team plays on a second copy of the game, a dedicated server on this PC,
+       linked to ours through shared memory. Started after ours (the first one becomes side 0);
+       closed when ours exits (a dedicated server doesn't quit by itself). */
+    PROCESS_INFORMATION second = { 0 };
+    if (g_secondArgs[0])
+    {
+        static wchar_t cmd2[8192];
+        swprintf(cmd2, 8192, L"\"%ls\" %ls", realExe, g_secondArgs);
+        logw(L"Sabotage: starting the other team's server: %ls", cmd2);
+        STARTUPINFOW si2 = { sizeof si2 };
+        if (!CreateProcessW(realExe, cmd2, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, dir, &si2, &second))
+        {
+            logw(L"Sabotage: could not start the other team's server (error %lu)", GetLastError());
+            second.hProcess = NULL;
+        }
+    }
     WaitForSingleObject(pi.hProcess, INFINITE);
+    if (second.hProcess)
+    {
+        if (WaitForSingleObject(second.hProcess, 15000) == WAIT_TIMEOUT)
+        {
+            TerminateProcess(second.hProcess, 0);
+            logw(L"Sabotage: closed the other team's server");
+        }
+        else logw(L"Sabotage: the other team's server had already exited");
+        CloseHandle(second.hThread);
+        CloseHandle(second.hProcess);
+    }
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
@@ -626,6 +687,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
     logw(L"game exited with code %lu", code);
 
     const char *result = game_result(started);
+    if (second.hProcess || g_secondArgs[0]) add_second_server_players(started);
     if (haveKey) notify_game_ended(joinKey, result);
     else
     {

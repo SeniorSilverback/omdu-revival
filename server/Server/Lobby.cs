@@ -34,6 +34,7 @@ public sealed class Lobby
         public ulong SkinGuid;
         public ulong DyeId;
         public bool Ready;
+        public uint Team = 1;           // Sabotage: 1 or 2 (other matches: always 1)
         public int JoinKey;
         public List<Decks.Card> LobbyDeckOverride;   // deck edits made inside the lobby
     }
@@ -49,6 +50,9 @@ public sealed class Lobby
     public readonly HashSet<ulong> PendingInvites = new();   // account SUIDs
     public Member Owner => Members.FirstOrDefault();
     public bool InGame => State == eLobbyState.LobbyState_Game_InGame;
+    public bool IsSabotage => GameType is eGameType.DirectSabotage or eGameType.MatchmadeSabotage;
+    public const int SabotageTeamSize = 3;
+    public int Capacity => IsSabotage ? 2 * SabotageTeamSize : MaxMembers;
     public Challenges.Challenge Challenge => Challenges.ByMap(MapId);
 
     // The member of a session, and its deck (a weekly challenge brings its own).
@@ -74,7 +78,7 @@ public sealed class Lobby
             Name = Accounts.CurrentName,
             GuildID = Guilds.MyId, GuildTag = Guilds.MyTag, GuildName = Guilds.MyName,
             Ready = m.Ready,
-            Team = 1,
+            Team = m.Team,
             SelectedCharacter = m.HeroGuid,
             IsCharacterSelected = m.HeroSelected,
             GameSessionPlayerGUID = m.JoinKey,
@@ -105,8 +109,23 @@ public sealed class Lobby
             GameMapGUID = MapId,
             Description = "",
             IsPublicLobby = false,
-            Members = members.Select(MemberEntry).ToList(),
+            Members = members.Select(MemberEntry).Concat(TestPlaceholder(members)).ToList(),
         };
+    }
+
+    // Testing Sabotage alone (Sabotage.AllowEmptyTeam): the Dashboard only enables the team page's
+    // Launch with someone on each team, so an empty team shows a placeholder there.
+    private IEnumerable<GameLobbyMember> TestPlaceholder(List<Member> members)
+    {
+        if (!IsSabotage || !ServerConfig.Current.Sabotage.AllowEmptyTeam || State != eLobbyState.LobbyState_Game_SelectTeam) yield break;
+        foreach (uint team in new[] { 1u, 2u })
+            if (!members.Any(m => m.Team == team))
+                yield return new GameLobbyMember
+                {
+                    MemberID = 900000 + team, Name = "Empty slot (test)", Team = team,
+                    GuildName = "", GuildTag = "", Ready = false, Level = 1,
+                    SelectedDeck = new DeckEntry(), PlayerBoosts = new List<PlayerBoostStatus>(),
+                };
     }
 
     // The lobby's state for the requester (as the reply) and for everyone else (pushed).
@@ -146,7 +165,13 @@ public sealed class Lobby
             JoinKey = Rng.Next(100000, int.MaxValue),
             DeckId = deckId,
         };
-        lock (Members) Members.Add(m);
+        lock (Members)
+        {
+            // Sabotage: the leader starts on team 1, everyone else on the smaller team.
+            if (IsSabotage && Members.Count > 0)
+                m.Team = Members.Count(x => x.Team == 1) <= Members.Count(x => x.Team == 2) ? 1u : 2u;
+            Members.Add(m);
+        }
         s.Lobby = this;
         return m;
     }
@@ -177,8 +202,65 @@ public sealed class Lobby
 
         yield return Reply.Push(s, lobby.Joined(s));
         yield return Reply.To(r, lobby.Detail());
+        if (lobby.IsSabotage) yield break;   // Sabotage: the team page first; the leader's Launch locks the teams
         lobby.State = eLobbyState.LobbyState_Game_SelectCharacters;   // -> hero select page
         yield return Reply.Push(s, lobby.Detail());
+    }
+
+    // ---------------------------------------------------------------- Sabotage team page
+
+    public static IEnumerable<BotNetMessage> SelectTeam(Session s, RequestLobbySelectTeam r)
+    {
+        Lobby l = Current(s, r.LobbyID, r, out Member m, out BotNetMessage error);
+        if (error != null) { yield return error; yield break; }
+        eLobbyRequestResult result =
+            !l.IsSabotage || l.State != eLobbyState.LobbyState_Game_SelectTeam ? eLobbyRequestResult.LobbyRequest_Failed_InvalidState
+            : r.Team is not (1 or 2) ? eLobbyRequestResult.LobbyRequest_Failed_InvalidTeam
+            : m.Team != r.Team && l.Members.Count(x => x.Team == r.Team) >= SabotageTeamSize ? eLobbyRequestResult.LobbyRequest_Failed_TeamFull
+            : eLobbyRequestResult.LobbyRequest_Succeeded;
+        if (result != eLobbyRequestResult.LobbyRequest_Succeeded)
+        {
+            yield return Reply.To(r, new ResponseLobbyRequest { LobbyID = l.Id, Result = result });
+            yield break;
+        }
+        m.Team = r.Team;
+        Log.Info($"Lobby {l.Id}: {Accounts.CurrentName} moved to team {r.Team}");
+        foreach (BotNetMessage x in l.Broadcast(s, r)) yield return x;
+    }
+
+    public static IEnumerable<BotNetMessage> SelectMap(Session s, RequestLobbyMap r)
+    {
+        Lobby l = Current(s, r.LobbyID, r, out Member m, out BotNetMessage error);
+        if (error != null) { yield return error; yield break; }
+        GameMap map = GameData.FindMap(r.MapID);
+        if (m != l.Owner || l.State != eLobbyState.LobbyState_Game_SelectTeam || map == null || (l.IsSabotage && !GameData.IsSabotageMap(r.MapID)))
+        {
+            yield return Reply.To(r, new ResponseLobbyRequest { LobbyID = l.Id, Result = eLobbyRequestResult.LobbyRequest_Failed_InvalidState });
+            yield break;
+        }
+        l.MapId = r.MapID;
+        Log.Info($"Lobby {l.Id}: map changed to {map.MapDisplayName}");
+        foreach (BotNetMessage x in l.Broadcast(s, r)) yield return x;
+    }
+
+    // The leader's Launch on the team page: both teams need someone, then everyone picks heroes.
+    public static IEnumerable<BotNetMessage> LockTeams(Session s, RequestLobbyLockTeams r)
+    {
+        Lobby l = Current(s, r.LobbyID, r, out Member m, out BotNetMessage error);
+        if (error != null) { yield return error; yield break; }
+        eLobbyRequestResult result =
+            m != l.Owner || l.State != eLobbyState.LobbyState_Game_SelectTeam ? eLobbyRequestResult.LobbyRequest_Failed_InvalidState
+            : l.IsSabotage && !ServerConfig.Current.Sabotage.AllowEmptyTeam && (!l.Members.Any(x => x.Team == 1) || !l.Members.Any(x => x.Team == 2)) ? eLobbyRequestResult.LobbyRequest_Failed_NotAllPlayersOnTeam
+            : eLobbyRequestResult.LobbyRequest_Succeeded;
+        if (result != eLobbyRequestResult.LobbyRequest_Succeeded)
+        {
+            Log.Info($"Lobby {l.Id}: teams not locked ({result})");
+            yield return Reply.To(r, new ResponseLobbyRequest { LobbyID = l.Id, Result = result });
+            yield break;
+        }
+        l.State = eLobbyState.LobbyState_Game_SelectCharacters;
+        Log.Info($"Lobby {l.Id}: teams locked ({string.Join(" vs ", new[] { 1u, 2u }.Select(t => l.Members.Count(x => x.Team == t)))}), picking heroes");
+        foreach (BotNetMessage x in l.Broadcast(s, r)) yield return x;
     }
 
     private PushLobbyJoined Joined(Session s) => new()
@@ -330,14 +412,16 @@ public sealed class Lobby
         foreach (Member x in members)
         {
             uint ip = x == l.Owner ? 0x0100007Fu : HostAddressFor(l.Owner.Session, x.Session);
+            // Sabotage: the other team plays on the second server on the leader's PC.
+            int port = l.IsSabotage && x.Team != l.Owner.Team ? GameLaunch.SabotageSecondPort : 7777;
             var start = new DataStartGame
             {
-                TargetIP = ip, Port = 7777, PlayerJoinKey = x.JoinKey,
+                TargetIP = ip, Port = (uint)port, PlayerJoinKey = x.JoinKey,
                 GameStateID = Guid.NewGuid(), AdditionaGameLaunchParams = "",
             };
             if (x.Session == s) yield return Reply.Push(s, start);
             else _ = x.Session.Connection.Send(Reply.Push(x.Session, start));
-            if (x != l.Owner) Log.Info($"Lobby {l.Id}: {x.Account?.Name} joins the host at {new IPAddress(ip)}:7777");
+            if (x != l.Owner) Log.Info($"Lobby {l.Id}: {x.Account?.Name} joins the host at {new IPAddress(ip)}:{port}{(port != 7777 ? " (other Sabotage team)" : "")}");
         }
         Log.Info($"Lobby {l.Id}: game starting ({members.Count} player{(members.Count == 1 ? "" : "s")})");
     }
@@ -423,7 +507,7 @@ public sealed class Lobby
             : target == null || target.Suid == s.AccountSUID ? eLobbyRequestResult.LobbyRequest_Failed_PlayerDNE
             : !Accounts.IsOnline(target.Suid) ? eLobbyRequestResult.LobbyRequest_Failed_PlayerOffline
             : l.InGame || l.State == eLobbyState.LobbyState_Game_Launching ? eLobbyRequestResult.LobbyRequest_Failed_InvalidState
-            : l.Members.Count + l.PendingInvites.Count >= MaxMembers ? eLobbyRequestResult.LobbyRequest_Failed_LobbyFull
+            : l.Members.Count + l.PendingInvites.Count >= l.Capacity ? eLobbyRequestResult.LobbyRequest_Failed_LobbyFull
             : l.PendingInvites.Contains(target.Suid) ? eLobbyRequestResult.LobbyRequest_Failed_InvitePending
             : eLobbyRequestResult.LobbyRequest_Succeeded;
         if (st == eLobbyRequestResult.LobbyRequest_Succeeded)
@@ -463,7 +547,7 @@ public sealed class Lobby
             l == null || leader == null ? eLobbyRequestResult.LobbyRequest_Failed_LobbyDNE
             : !wasInvited ? eLobbyRequestResult.LobbyRequest_Failed
             : l.InGame || l.State == eLobbyState.LobbyState_Game_Launching ? eLobbyRequestResult.LobbyRequest_Failed_InvalidState
-            : l.Members.Count >= MaxMembers ? eLobbyRequestResult.LobbyRequest_Failed_LobbyFull
+            : l.Members.Count >= l.Capacity ? eLobbyRequestResult.LobbyRequest_Failed_LobbyFull
             : eLobbyRequestResult.LobbyRequest_Succeeded;
         if (st != eLobbyRequestResult.LobbyRequest_Succeeded)
         {

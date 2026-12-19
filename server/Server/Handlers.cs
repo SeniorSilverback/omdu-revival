@@ -49,6 +49,9 @@ public static class Handlers
             RequestLobbySelectPlayerSkin r => Lobby.SelectSkin(s, r),
             RequestLobbyUpdateDeck r => Lobby.UpdateDeck(s, r),
             RequestLobbySelectReady r => Lobby.SelectReady(s, r),
+            RequestLobbySelectTeam r => Lobby.SelectTeam(s, r),
+            RequestLobbyMap r => Lobby.SelectMap(s, r),
+            RequestLobbyLockTeams r => Lobby.LockTeams(s, r),
             RequestLobbyLeave r => Lobby.Leave(s, r),
 
             RequestUpdateNameplate r => PlayerState.UpdateNameplate(r),
@@ -71,6 +74,8 @@ public static class Handlers
             RequestChallengeLeaderboardInfo r => One(r, Challenges.Leaderboard(r)),
             RequestLeaderboardInfo r => One(r, Challenges.MapLeaderboard(r)),
             RequestKeystoneLeaderboardInfo r => One(r, Chaos.Leaderboard(r)),
+            RequestSabotagePlayerInfo r => One(r, Sabotage.Leaderboard(r)),
+            RequestSabotageGuildInfo r => One(r, Sabotage.GuildLeaderboard(r)),
             RequestKeystoneReroll r => Chaos.Reroll(s, r),
             RequestAcceptKeystoneRollResult r => One(r, Chaos.Accept(r)),
             CurrentWeeklyChallengeViewed => ChallengeViewed(s),
@@ -270,7 +275,7 @@ public static class Handlers
             yield return Reply.To(r, new ResponseClaimMessageItems { PlayerMessageID = r.PlayerMessageID, Status = eClaimMessageItemsStatus.MessageDoesNotExist });
             yield break;
         }
-        if (chest.Kind == PlayerState.ChestKind.Achievement)
+        if (chest.Kind == PlayerState.ChestKind.Achievement && !Achievements.HasChest(chest))
         {
             Achievements.Claim(chest);
             yield return Reply.To(r, new ResponseClaimMessageItems { PlayerMessageID = r.PlayerMessageID, Status = eClaimMessageItemsStatus.Success });
@@ -645,10 +650,14 @@ public static class Handlers
         {
             case ResponseDashboardConfigs configs:
                 configs.TrapTiers = GameData.TrapTiers();
+                configs.SabotageUnlockAchievementGUID = Achievements.SabotageUnlockId;
                 break;
 
             case ResponseBattlegroundBuckets buckets:
                 buckets.Buckets = GameData.Buckets;
+                break;
+            case ResponseSabotageBuckets sabotage:
+                sabotage.Buckets = GameData.SabotageBuckets;
                 break;
 
             // The account's real Chaos Keys instead of the old emulator's placeholder key.
@@ -691,6 +700,12 @@ public static class Handlers
                 acct.Background = PlayerState.Current.Background;
                 acct.Title = PlayerState.Current.Title;
                 acct.GuildID = Guilds.MyId; acct.GuildName = Guilds.MyName; acct.GuildTag = Guilds.MyTag;
+                acct.PlayerMMR = new List<MMREntry> { Sabotage.Entry(PlayerState.Current) };
+                break;
+
+            // The Sabotage rank table (the old emulator's was empty).
+            case PushSabotageRankingDefinition ranking:
+                ranking.SabotageTierRankingDefinitions = Sabotage.Ranking().SabotageTierRankingDefinitions;
                 break;
 
             case PushPlayerInventoryUpdate inv:

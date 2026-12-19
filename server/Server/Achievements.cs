@@ -3,8 +3,8 @@
 //
 // Achievements. Names and descriptions come from the Dashboard's own text
 // (Achievements.Achievement_<id>_Name/_Desc), so an achievement's GUID is its id there, and the icons
-// are the sprites of the Dashboard's AchievementIcons atlas. Sabotage achievements are left out
-// (the mode isn't in the game any more).
+// are the sprites of the Dashboard's AchievementIcons atlas. Of the Sabotage achievements only
+// "Sabotage 101" (unlocks the Sabotage tab) is in so far; the rest come with Sabotage results.
 //
 // Progress is worked out from what the server knows: the player's records (stars, traps, parts,
 // heroes, logins, chests) and the in-match counters the game reports at the end of each match
@@ -27,6 +27,7 @@ namespace OMDU.Server;
 public static class Achievements
 {
     public const uint TaskId = 1;
+    public const ulong SabotageUnlockId = 1121;
 
     public enum Track
     {
@@ -38,13 +39,17 @@ public static class Achievements
         ChallengeWins, ChallengeStars,   // weekly challenges: wins, best stars added up
         EndlessWaves,                    // most waves defeated in one Endless match
         ChaosWins,                       // Chaos Trial tiers won
+        AccountLevel,                    // account level reached (Arg)
+        SabotageWins,                    // Sabotage matches won
+        SabotageRank,                    // Sabotage rank reached (Arg: 0 = Bronze 5 ... 24 = Diamond 1)
         Lifetime,           // a lifetime in-match counter (Stat)
         BestInMatch,        // highest value of Stat in a single match (optionally as Hero)
         HeroLifetime,       // lifetime total of Stat in matches played as Hero
     }
 
     public sealed record Def(ulong Id, eAchievementCategory Category, string Icon, ulong Target,
-                             Track Track = Track.None, string Stat = null, string Hero = null, uint Arg = 0, ulong Title = 0);
+                             Track Track = Track.None, string Stat = null, string Hero = null, uint Arg = 0, ulong Title = 0,
+                             uint Chest = 0);   // Chest: a tier chest reward (1 Apprentice .. 4 Rift Lord)
 
     private const eAchievementCategory G = eAchievementCategory.General, H = eAchievementCategory.Hero,
         S = eAchievementCategory.Stars, D = eAchievementCategory.Dashboard, I = eAchievementCategory.InGame,
@@ -162,6 +167,31 @@ public static class Achievements
         new(1126, I, "ico_ach_win_five_chaos_trialI", 5, Track.ChaosWins),
         new(1127, I, "ico_ach_win_fifteen_chaos_trial", 15, Track.ChaosWins),
         new(1128, I, "ico_ach_win_fifty_chaos_trial", 50, Track.ChaosWins, Title: TitleChaos),
+        // Sabotage 101: reaching account level 5 unlocks the Sabotage tab (DashboardConfigs points at it).
+        new(SabotageUnlockId, D, "ico_ach_Sabotage_Unlock", 1, Track.AccountLevel, Arg: 5),
+        // Sabotage ranks (rank 5 is the bottom of a tier, rank 1 the top) and wins. The first wins give
+        // tier chests; the other rewards (cards that are already yours, avatars) aren't given yet. The
+        // card-use ones need counts the game doesn't report, so they stay at 0.
+        new(1104, G, "ico_ach_Reach_Gold", 1, Track.SabotageRank, Arg: 10),
+        new(1105, G, "ico_ach_Reach_Plat", 1, Track.SabotageRank, Arg: 15),
+        new(1106, G, "ico_ach_Reach_Diamond", 1, Track.SabotageRank, Arg: 20),
+        new(1111, G, "ico_ach_Reach_Gold_1", 1, Track.SabotageRank, Arg: 14),
+        new(1112, G, "ico_ach_Reach_Plat_1", 1, Track.SabotageRank, Arg: 19),
+        new(1113, G, "ico_ach_Reach_Diamond_1", 1, Track.SabotageRank, Arg: 24),
+        new(1122, G, "ico_ach_win_one_sabotage", 1, Track.SabotageWins, Chest: 1),
+        new(1123, G, "ico_ach_win_two_sabotage", 2, Track.SabotageWins, Chest: 2),
+        new(1124, G, "ico_ach_win_four_sabotage", 4, Track.SabotageWins, Chest: 2),
+        new(1107, G, "ico_ach_win_five_sabotage", 5, Track.SabotageWins),
+        new(1108, G, "ico_ach_win_ten_sabotage", 10, Track.SabotageWins),
+        new(1109, G, "ico_ach_win_twentyfive_sabotage", 25, Track.SabotageWins),
+        new(1110, G, "ico_ach_win_hundred_sabotage", 100, Track.SabotageWins),
+        new(1114, G, "ico_ach_use_unchained_scrollE", 150),
+        new(1115, G, "ico_ach_use_tubiforeE", 50),
+        new(1116, G, "ico_ach_use_swifty", 75),
+        new(1117, G, "ico_ach_use_bomb", 50),
+        new(1118, G, "ico_ach_use_unstable_rift", 35),
+        new(1119, G, "ico_ach_use_kobold_pups", 25),
+        new(1120, G, "ico_ach_use_hire_merc", 75),
         new(1130, H, "ico_ach_deadeye_bombA", 5_000),
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
         new(1132, H, "ico_ach_deadeye_use_dashA", 500),
@@ -189,9 +219,15 @@ public static class Achievements
     private static AchievementAward RewardOf(Def d) => new()
     {
         AchievementGUID = d.Id, GameStateID = Guid.Empty,
-        Awards = d.Title == 0 ? new List<BaseAwardEntry>()
-            : new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } },
+        Awards = d.Title != 0 ? new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } }
+            : d.Chest != 0 ? new List<BaseAwardEntry> { new ChestAward { EventChestGUID = d.Chest, Quantity = 1, HardAwardType = HardAwardTypes.EventChest } }
+            : new List<BaseAwardEntry>(),
     };
+
+    public static bool HasChest(PlayerState.PendingChest c) => c.Kind == PlayerState.ChestKind.Achievement && c.Bucket != 0;
+    // The opened chest of an achievement reward, for PlayerAwardNotification.
+    public static AchievementAward Opened(PlayerState.PendingChest c, List<BaseAwardEntry> contents) =>
+        new() { AchievementGUID = c.AchievementId, GameStateID = Guid.Empty, Awards = contents };
 
     public static ResponseAchievementsProto Definitions() => new()
     {
@@ -242,6 +278,9 @@ public static class Achievements
                 return (ulong)p.MapResults.Where(r => Challenges.IsChallengeMap(r.Map)).GroupBy(r => r.Map).Sum(g => (long)g.Max(r => r.Stars));
             case Track.ChestsOpened: return p.ChestsOpened;
             case Track.ChaosWins: return p.ChaosTrialsWon;
+            case Track.AccountLevel: return p.Level >= d.Arg ? 1u : 0u;
+            case Track.SabotageWins: return p.SabotageWins;
+            case Track.SabotageRank: return p.SabotageMmr >= 0 && Sabotage.RankIndex(p.SabotageMmr) >= d.Arg ? 1u : 0u;
             case Track.Lifetime: return (ulong)Math.Max(0, Stat(d.Stat));
             case Track.BestInMatch:
             case Track.HeroLifetime: return (ulong)Math.Max(0, p.AchievementProgress.GetValueOrDefault(d.Id));
@@ -292,15 +331,15 @@ public static class Achievements
                 if (p.AchievementsDone.Contains(d.Id) || d.Track == Track.None || Value(d, p) < Target(d)) continue;
                 p.AchievementsDone.Add(d.Id);
                 newly.Add(d);
-                if (d.Title != 0)
+                if (d.Title != 0 || d.Chest != 0)
                     p.PendingChests.Add(new PlayerState.PendingChest
                     {
-                        Id = ++p.LastMessageId, Kind = PlayerState.ChestKind.Achievement, AchievementId = d.Id, Created = DateTime.UtcNow,
+                        Id = ++p.LastMessageId, Kind = PlayerState.ChestKind.Achievement, AchievementId = d.Id, Bucket = d.Chest, Created = DateTime.UtcNow,
                     });
             }
         });
         foreach (Def d in newly)
-            Log.Info($"Achievement complete: {d.Id}{(d.Title != 0 ? " (title reward waiting in the inbox)" : "")}");
+            Log.Info($"Achievement complete: {d.Id}{(d.Title != 0 ? " (title reward waiting in the inbox)" : d.Chest != 0 ? " (chest reward waiting in the inbox)" : "")}");
         return newly;
     }
 

@@ -32,6 +32,21 @@ public sealed class ServerConfig
     public uint MaxPartySize { get; set; } = 3;
     public GuildSettings Guilds { get; set; } = new();
     public ChaosSettings Chaos { get; set; } = new();
+    public SabotageSettings Sabotage { get; set; } = new();
+
+    public sealed class SabotageSettings
+    {
+        // Testing alone: lets the team page's Launch go ahead with an empty team (the other team's
+        // server then waits for players; join it with "Sabotage Probe Join.bat").
+        public bool AllowEmptyTeam { get; set; } = false;
+        // Ranks: 25 of MmrPerRank each, Bronze 5 (from 0) up to Diamond 1. The original servers'
+        // numbers aren't known; these are ours. A player starts unranked at StartMmr; each match moves
+        // the rating Elo-style against the other team's average (K = how far one even match moves it).
+        public double StartMmr { get; set; } = 250;
+        public double MmrPerRank { get; set; } = 100;
+        public double K { get; set; } = 40;
+        public uint[] SkullsPerWin { get; set; } = { 100, 200, 300, 400 };   // by map group (loss: half)
+    }
 
     // Chaos Trials. The rules (budgets, modifier counts, weights, exclusions) come from the game's
     // own data; these are the values the original servers decided that were not recovered.

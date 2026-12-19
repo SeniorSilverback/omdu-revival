@@ -33,7 +33,8 @@ public static class PostGame
         public uint EndlessWaves;     // Endless: waves defeated
         public MatchScore Score;
         public Chaos.Key FoundKey;    // a Chaos Key found after this match
-        public Chaos.Outcome Chaos;   // Chaos Trials: what happened to the key
+        public Chaos.Outcome Chaos;
+        public Sabotage.Outcome Sabotage;   // Sabotage: rating before and after   // Chaos Trials: what happened to the key
     }
 
     // The game's own end-of-match score (RGameState.UpdatePVEScore), as the hook reports it:
@@ -130,8 +131,8 @@ public static class PostGame
             PVEScore = m.Score?.Total ?? 0,
             StartingRiftPoints = (uint)Math.Max(0, m.RiftStart),
             GameMapID = m.Map,
-            GameType = m.Chaos != null ? eGameType.PVEDirectKeystone : eGameType.PVEDirectSurvival,
-            DisplayStarResults = !m.Endless && m.Chaos == null,
+            GameType = m.Chaos != null ? eGameType.PVEDirectKeystone : m.Sabotage != null ? eGameType.DirectSabotage : eGameType.PVEDirectSurvival,
+            DisplayStarResults = !m.Endless && m.Chaos == null && m.Sabotage == null,
             TeamStats = new List<DataTeamStats>
             {
                 Team(m.Won, (uint)Math.Max(0, m.RiftLeft), new List<DataPlayerStats> { player }),

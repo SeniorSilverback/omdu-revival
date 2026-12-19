@@ -40,6 +40,7 @@ Main parts of `server/Server`:
 | `Social.cs`, `Chat.cs` | Friends, presence, chat rooms. |
 | `Guilds.cs`, `GuildMembership.cs` | Guilds, invites, applications, ranks. |
 | `Chaos.cs`, `ChaosStore.cs` | Chaos Trials: keys and their rolls (from the game's own rules), playing a key, chests, leaderboard, buying and rerolling keys, keys found after matches. |
+| `Sabotage.cs` | Sabotage ranks (MMR, 25 ranks), results per team, skulls, the player and guild leaderboards. Maps and groups are in `GameData.cs`, teams in `Lobby.cs`, launching both servers in `GameLaunch.cs`. |
 | `PostGame.cs`, `MatchStats.cs`, `Progression.cs` | Match rewards, XP and levels, the post-match stats page. |
 | `Quests.cs`, `DailyLogin.cs`, `Achievements.cs`, `Challenges.cs`, `Consumables.cs` | Daily quests, login rewards, achievements, weekly challenges and leaderboards, potions and scrolls. |
 | `GameData.cs` | Items, maps and other data read from the game itself. |
@@ -64,7 +65,9 @@ Start the server first. Its log then shows every step (purchases, chests, quests
 With a second argument it plays one side of a multiplayer test; run two at once against one server:
 `--friend` (new account), `--party-leader` + `--party-friend`, `--guild-leader` + `--guild-member`,
 `--chat-a` + `--chat-b`, `--chaos` (plays a key: win, loss, win), `--chaos-store` (buys and rerolls a key, then wins a
-Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config to see a key found).
+Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config to see a key found), `--sabotage`
+(a win and a loss alone; needs `Sabotage.AllowEmptyTeam` set to true), `--party-leader sabotage` + `--party-friend`
+(one player on each team).
 
 ## Launcher and hook (MinGW-w64)
 
@@ -74,6 +77,26 @@ Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config
 
 The hook checks the game's code at every address before patching, and does nothing on an unknown
 build. The addresses are for the final Steam build.
+
+## How a Sabotage match runs
+
+Each team plays on its own game server, both on the leader's PC, linked through shared memory
+(the game's `RSingletonManager.InitHeadToHead`, named after the lobby):
+
+- The server writes `Binaries\omdu_launch.txt` with a third line: the arguments for the other
+  team's server (`server <map> -port=7787 -log=SabotageServer.log`). The launcher starts it next to
+  the leader's game and closes it when that game exits, then adds the other team's stats from
+  `SabotageServer.log` to the report.
+- `Binaries\Win64\omdu_sabotage.txt` holds the link name and every player's Sabotage cards. The hook
+  sets up the link at map start on both servers and loads the cards there, so joining players get
+  them too. It also renames the shared memory from `Global\` (needs admin rights) to `Local\`.
+- The retail game's dedicated server loop is a stub; the hook runs the engine's own tick in its place.
+- The other team's players are sent to port 7787 of the leader's PC; their result is the opposite of
+  the leader's team.
+
+Testing alone: set `Sabotage.AllowEmptyTeam` to true in `server\config.json` (an empty team then
+shows a placeholder on the team page), start a Sabotage game, and join the other team with a second
+copy of the game: `SpitfireGame.exe 127.0.0.1:7787?PlayerGUID=OMDU -seekfreeloadingpcconsole -windowed`.
 
 ## Logs
 

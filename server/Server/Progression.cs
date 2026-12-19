@@ -239,6 +239,7 @@ public static class Progression
         PlayerState.ChestKind.Stars => $"{c.Stars}-star chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Quest => $"quest {c.QuestId} chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Login => $"daily login day {c.LoginDay} chest ({TierNames[c.Bucket]})",
+        PlayerState.ChestKind.Achievement => $"achievement {c.AchievementId} chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]})",
         PlayerState.ChestKind.Chaos => $"Chaos Trial chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]} tier {c.Stars})",
         _ => ChestOffers().FirstOrDefault(o => o.Chest == c.ChestGuid).Name ?? $"chest {c.ChestGuid}",
     };
@@ -584,6 +585,7 @@ public static class Progression
         PlayerState.ChestKind.Store or PlayerState.ChestKind.Chaos => new EventChestAward { EventChestGUID = c.ChestGuid, Awards = contents },
         PlayerState.ChestKind.Login => DailyLogin.AwardFor(c.LoginDay, contents, c.Bucket),
         PlayerState.ChestKind.Quest => Quests.ChestAward(c.QuestId, c.QuestSlot, c.Bucket, contents),
+        PlayerState.ChestKind.Achievement => Achievements.Opened(c, contents),
         _ => StarItem(c, contents),
     };
 

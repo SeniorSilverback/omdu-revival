@@ -17,7 +17,7 @@ using var rsa = RSA.Create(); rsa.FromXmlString(xml);
 byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetBytes(16);
 var tcp = new TcpClient("127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
-ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
+ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
 
 void Send(BotNetMessage m) {
     byte[] d = m.SerializeMessage();
@@ -86,6 +86,15 @@ void Drain(int ms) {
         if (m is DataGameResults kgr && kgr.TeamStats.Count > 0 && kgr.TeamStats[0].IsKeystoneGame) { var kaw = kgr.TeamStats[0].TeamKeystoneAwards.FirstOrDefault(); Console.WriteLine($"   CHAOS RESULT: {kaw?.GetType().Name} " + (kaw is KeystoneUpgradeEntry kup ? $"tier {kup.Level} map {kup.MapGUID} +{kup.NewModifierGUIDs.Count} mods score {kup.Score}" : kaw is KeystoneDepleteEntry kdp ? $"lives {kdp.LivesRemaining}" : "")); }
         if (m is ResponseKeystoneLeaderboardInfo kl) Console.WriteLine($"   CHAOS LEADERBOARD: {kl.Status} {string.Join(", ", kl.PlayerList.Select(x => $"#{x.Rank} {x.Username} tier {x.Level} {x.RunningScore}"))}");
         if (m is PushPlayerMessages ppm2) foreach (var msgx in ppm2.Messages.OfType<NetworkKeystoneWinAwardMessage>()) Console.WriteLine($"   CHAOS CHEST MESSAGE {msgx.PlayerMessageID}: bucket {msgx.BucketID} tier {msgx.Level}");
+        if (m is PushSabotageRankingDefinition srd) Console.WriteLine($"   SABOTAGE RANKS: {srd.SabotageTierRankingDefinitions.Count}, first {srd.SabotageTierRankingDefinitions[0].TierName} {srd.SabotageTierRankingDefinitions[0].PlayerMinMMR}-{srd.SabotageTierRankingDefinitions[0].PlayerMaxMMR}, last {srd.SabotageTierRankingDefinitions[^1].TierName}");
+        if (m is PushPlayerMMR pmm) Console.WriteLine($"   SABOTAGE MMR: {pmm.PlayerMMR[0].MMR} ranked={pmm.PlayerMMR[0].IsRanked}");
+        if (m is DataStartGame dsg) Console.WriteLine($"   START: port {dsg.Port}, key {dsg.PlayerJoinKey}");
+        if (m is ResponseSabotageBuckets sbk) Console.WriteLine($"   SABOTAGE BUCKETS: {string.Join(" | ", sbk.Buckets.Select(b => $"{b.BucketID}: {string.Join(",", b.GameMaps)}"))}");
+        if (m is ResponseSabotageGuildInfo sgx) Console.WriteLine($"   SABOTAGE GUILDS: {sgx.Status} {string.Join(", ", sgx.GuildList.Select(x => $"[{x.GuildTag}] {x.GuildName} {x.MMRValue}"))}");
+        if (m is PushPlayerMessages spm) foreach (var am in spm.Messages.OfType<NetworkAchievementAwardMessage>()) { achMsgs.Add(am.PlayerMessageID); Console.WriteLine($"   ACHIEVEMENT MESSAGE {am.AchievementGUID}: {string.Join(",", am.Items.OfType<AchievementAward>().SelectMany(i => i.Awards).Select(w => w.GetType().Name))}"); }
+        if (m is PlayerAwardNotification pan1) foreach (var aa in pan1.Items.OfType<AchievementAward>()) Console.WriteLine($"   OPENED ACHIEVEMENT {aa.AchievementGUID} CHEST: {aa.Awards.Count} items");
+        if (m is ResponseSabotagePlayerInfo spi) Console.WriteLine($"   SABOTAGE LEADERBOARD: {spi.Status} {string.Join(", ", spi.PlayerList.Select(x => $"{x.PlayerName} {x.MMRValue}"))}");
+        if (m is DataGameResults sgr && sgr.GameType == eGameType.DirectSabotage) Console.WriteLine($"   SABOTAGE RESULT SCREEN: stars shown={sgr.DisplayStarResults}, winner={sgr.TeamStats[0].IsWinner}, score {sgr.PVEScore}");
         if (m is GuildPresenceChanged gpc) Console.WriteLine($"   guild presence: {gpc.PlayerName} {gpc.Presence}");
         if (m is ResponseCreateGuild rcg) Console.WriteLine($"   create guild: {rcg.Status}");
         if (m is ResponseDisbandGuild rdb) Console.WriteLine($"   disband: {rdb.Status}");
@@ -158,9 +167,11 @@ if (args.Length > 1 && args[1] == "--party-leader")
 {
     Send(new SteamLoginRequest()); Drain(800);
     Send(new RequestPostLoginPackets()); Drain(800);
-    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "Party", IsPrivate = true, GameType = eGameType.PVEDirectSurvival, MapGUID = 10001 }); Drain(800);
+    bool sab = args.Length > 2 && args[2] == "sabotage";
+    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "Party", IsPrivate = true, GameType = sab ? eGameType.DirectSabotage : eGameType.PVEDirectSurvival, MapGUID = sab ? 40001UL : 10001UL }); Drain(800);
     Thread.Sleep(2500);                                   // the friend logs in
     Send(new ServerInviteToLobby { AccountSUID = 2, PlayerName = "Friend One" }); Drain(4000);
+    if (sab) { Send(new RequestLobbyLockTeams { LobbyID = lobbyId }); Drain(1500); }
     Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(600);
     Thread.Sleep(1500);
     Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(3000);
@@ -185,6 +196,31 @@ if (args.Length > 1 && args[1] == "--party-friend")
     // The friend's game ends first: its own report has no stats.
     using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=unknown").Result.Length);
     Drain(9000);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--sabotage")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1200);
+    foreach (string res in new[] { "win", "loss" })
+    {
+        joinKey = 0;
+        Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "DIRECT SABOTAGE", IsPrivate = false, GameType = eGameType.DirectSabotage, MapGUID = 40001 }); Drain(800);
+        Send(new RequestLobbySelectTeam { LobbyID = lobbyId, Team = 2 }); Drain(400);
+        Send(new RequestLobbySelectTeam { LobbyID = lobbyId, Team = 1 }); Drain(400);
+        Send(new RequestLobbyLockTeams { LobbyID = lobbyId }); Drain(600);
+        Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
+        Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1500);
+        Console.WriteLine($"== sabotage {res}, join key {joinKey}");
+        using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={res}&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,WaveCount:7,baseKillScore:4520,comboScore:2310.5,DeathScoreMultiplier:8,TimeScoreMultiplier:444,RiftPointScoreMultiplier:4,WaveScoreMultiplier:0,TotalDynamicScore:6969603,ParTimeForStar:300").Wait();
+        Drain(2500);
+        Send(new RequestLobbyLeave { LobbyID = lobbyId }); Drain(500);
+    }
+    Send(new RequestSabotagePlayerInfo { SearchType = eLeaderboardSearchType.Top, Filter = eLeaderboardFilter.None }); Drain(600);
+    Send(new RequestSabotageGuildInfo { SearchType = eLeaderboardSearchType.Top }); Drain(600);
+    foreach (string id in (Environment.GetEnvironmentVariable("CLAIM") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) achMsgs.Add(ulong.Parse(id));
+    foreach (ulong id in achMsgs.ToList()) { Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(800); }
     tcp.Close();
     return;
 }
