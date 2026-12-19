@@ -1,0 +1,194 @@
+OMDU REVIVAL
+============
+
+Brings back Orcs Must Die! Unchained with its full Dashboard (menus, Store, Workshop, loadouts,
+heroes, chests, quests, daily rewards, guilds, chat) after the official servers closed on
+8 April 2019. A small server plays the part of the old official one. One player runs it (the
+host), alone or with friends connecting to it, and the host's PC also hosts the matches.
+
+This package contains only our own code. It changes your own Steam copy of the game, backs up
+every game file it touches, and can be undone completely.
+
+
+CONTENTS
+  1. What you need
+  2. Install and play alone
+  3. Playing with friends
+  4. Windows Defender
+  5. Where things are saved
+  6. Uninstall
+  7. Troubleshooting
+  8. What works, and known limits
+  9. Licence
+
+
+1. WHAT YOU NEED
+----------------
+
+- Windows and Steam.
+- Orcs Must Die! Unchained. It is no longer in the Steam store and has no install button, but
+  Steam still installs it for free: if Install.bat can't find the game, it opens Steam's install
+  window for it (the same as opening steam://install/427270) and waits for the download (6 GB).
+- Only on the PC that runs the server (the host): the .NET 10 Runtime (x64),
+  https://dotnet.microsoft.com/download/dotnet/10.0 -> ".NET Runtime 10", Windows x64.
+- Not together with Project Rechained. If you used it before, run Steam's
+  "Verify integrity of game files" for the game first.
+
+
+2. INSTALL AND PLAY ALONE
+-------------------------
+
+1. Extract this folder somewhere you will keep it (for example your Desktop). The server runs
+   from this folder, so don't delete it after installing.
+2. Run Install.bat.
+   - It finds the game in your Steam libraries (any drive), or installs it through Steam, or
+     lets you paste the game folder.
+   - "How will you play?" -> type 1 (on this PC).
+   - "Let friends connect?" -> n if you only play alone (you can run Install.bat again later).
+   - The original game files are backed up to OrcsMustDieUnchained\OMDU-Revival-backup.
+3. If Windows Defender complains about x3daudio1_7.dll, see section 4.
+4. Run Play OMDU.bat. It opens the server window, then starts the game through Steam. Keep the
+   server window open while you play.
+
+The first match takes a little longer to start: the launcher unpacks the game's main package
+(about 338 MB) once and keeps the original as a backup.
+
+
+3. PLAYING WITH FRIENDS
+-----------------------
+
+One player is the host: their PC runs the server and hosts the matches. Everyone keeps their own
+account, progress and loadouts on the host's server. Up to 3 players per match.
+
+The easiest way to connect over the internet is Tailscale (free, https://tailscale.com). It puts
+your PCs on a private network, so no router settings are needed.
+
+The host:
+  1. Installs Tailscale, signs in, and shares the PC with each friend: in the Tailscale admin
+     console, Machines -> your PC -> "..." -> Share, then send the friend the invite link.
+     (Or invite the friend to your tailnet.)
+  2. Notes the PC's Tailscale address. It starts with 100. (Tailscale icon -> your PC).
+  3. Runs Install.bat, types 1 (on this PC), and answers y to "Let friends connect".
+  4. Runs Play OMDU.bat. When Windows Firewall asks about dotnet and SpitfireGame.exe, allows
+     them (tick both private and public networks).
+
+Each friend:
+  1. Installs Tailscale, signs in, and accepts the host's share invite.
+  2. Runs Install.bat, types 2 (join a friend), and enters the host's Tailscale address.
+     Friends don't need .NET.
+  3. Runs Play OMDU.bat while the host's server is running. The first time, the Dashboard asks
+     for a name for your account.
+
+In the game:
+  - Add each other as friends: Friends panel -> add by name.
+  - The lobby leader invites friends from the friends list. When everyone is ready, the match
+    starts on the host's PC and the friends' games connect to it.
+  - Guilds, whispers, party chat and guild chat work between all players on the server.
+
+Ports on the host (only needed without Tailscale): TCP 2302 and 8302, UDP 7777.
+
+
+4. WINDOWS DEFENDER
+-------------------
+
+x3daudio1_7.dll (put in the game's Binaries\Win64 folder) changes the game in memory so it can
+host matches and send match results to the server. Antivirus programs sometimes flag files that
+do that. Our source code is included (source\launcher\omdu_hook.c).
+
+Don't turn Defender off. If it flags the file, allow only this one file:
+
+  1. Check that the file is ours. Open PowerShell in the folder where the file is and run:
+         Get-FileHash x3daudio1_7.dll
+     The result must be exactly the fingerprint listed below. If it's different, don't allow it.
+  2. Windows Security -> Virus & threat protection -> Protection history -> click the entry for
+     x3daudio1_7.dll -> Actions -> Allow on device (or Restore).
+  3. If it was removed, run Install.bat again to put it back.
+
+SHA-256 fingerprints of the files in this package:
+  x3daudio1_7.dll      4B3D01C53A3138093EFF9554219F0E51EE8FCF30D48F8E161D672131B484813A
+  SpitfireOMDU64.exe   05AD03D8A2BC3F6D3787F4D84695AF2897270E6460BDBB0C2426FBBB0504FFCC
+  SpitfireOMDU32.exe   6E286FC611989F46CB67BAB32975820ED54E657E4AB0EA95DBEA663767369642
+(Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
+
+
+5. WHERE THINGS ARE SAVED
+-------------------------
+
+Everything is in the server folder of the host:
+  - accounts.json       the accounts (one per Steam account), friends
+  - player.json, decks.json    the first account's progress and loadouts
+  - players\<number>\   every other account's progress and loadouts
+  - guilds.json         guilds, invites and applications
+  - config.json         settings: rewards, prices, drop chances, party size, and so on.
+                        Created on the first start; the server writes every setting into it.
+  - logs\               one log per server start
+
+Back up the server folder to keep your progress.
+
+
+6. UNINSTALL
+------------
+
+Run Uninstall.bat. It puts back every original game file and removes the launcher and hook.
+Your progress in the server folder is kept. Steam's "Verify integrity of game files" also
+restores the game.
+
+
+7. TROUBLESHOOTING
+------------------
+
+- The Dashboard can't connect: the server window must be open (on the host). A friend can check
+  the connection by opening http://<host's Tailscale address>:8302/ in a browser.
+- A friend can't connect: both PCs must show as connected in Tailscale, the host must have
+  answered y to "Let friends connect" (server\config.json: "ListenAddress": "0.0.0.0"), and
+  Windows Firewall must allow dotnet on the host.
+- The match doesn't start or ends at once: look at the files below and send them to whoever
+  helps you.
+- To change your answers (host/join, friend's address), run Install.bat again.
+
+Logs:
+  - Server:     server\logs\server-<date>.log
+  - Launcher:   OrcsMustDieUnchained\Binaries\omdu_launcher.log
+  - Hook:       OrcsMustDieUnchained\Binaries\Win64\omdu_hook.txt
+  - Game:       Documents\My Games\Orcs Must Die Unchained\SpitfireGame\Logs\Launch.log
+
+
+8. WHAT WORKS, AND KNOWN LIMITS
+-------------------------------
+
+Works:
+  - Dashboard login, home page, profile, Workshop and loadouts.
+  - Survival and Endless matches with your loadout, trap tiers and parts, alone or with friends.
+  - Account XP and levels, map stars, best times, hero victories, level-up skulls.
+  - Chests from matches, quests and daily logins, opened with the original animations.
+  - The Store: heroes, tier chests, skins, vanity chests, Traps and Parts chests, consumables.
+  - Trap upgrades, parts and gibs.
+  - Daily quests and the daily login calendar.
+  - Endless mode with wave stars and milestone rewards; the weekly challenges in rotation.
+  - Achievements, title rewards, the post-match stats page and map leaderboards.
+  - Consumables: potions and scrolls are bought in packs with skulls and used up in matches.
+    New accounts start with 50 Health and 25 Mana Potions.
+  - Multiplayer: accounts, friends, parties of up to 3, results for every player.
+  - Guilds: found one for 1000 skulls, message of the day, description, invites, applications,
+    officers, removing members, handing over leadership.
+  - Chat: Global, Guild, Party, whispers, and the lobby chat. Chat isn't saved: only players
+    online see it.
+
+Known limits:
+  - Chaos Trials and Sabotage don't work yet (Sabotage cards other than the free basic ones come
+    with Sabotage).
+  - Map leaderboards show only your own best score.
+  - Skin and dye preview videos are gone (they were streamed from the closed servers).
+  - Values the original servers decided but we couldn't find (some prices, drop odds, quest
+    rewards) are our best guesses. They can be changed in server\config.json.
+  - Playing with friends over the internet is new and has had little testing.
+
+
+9. LICENCE
+----------
+
+OMDU Revival is free software under the GNU General Public License v3 (LICENSE.txt): anyone may
+use, study, change and share it, as long as what they share stays under the same licence with
+its source. It is free to use and always will be.
+
+Credits and other licences: NOTICES.md. For contributors: source\BUILDING.md.

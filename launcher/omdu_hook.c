@@ -1,0 +1,414 @@
+/*
+ * x3daudio1_7.dll for Orcs Must Die! Unchained: makes the game able to host a match itself
+ * ("listen server"), which is what makes it apply the loadout from DefaultCharacterData.ini.
+ *
+ * A C port of trumank's omdu-hook (https://github.com/trumank/omdu-hook, MIT licence,
+ * Copyright (c) 2024 Truman Kilen). The game loads x3daudio1_7.dll from its own folder; this one
+ * exports the two X3DAudio functions as no-ops (as the original hook does) and, once loaded:
+ *   - makes the "is this a valid player GUID" check always pass, and
+ *   - replaces the stubbed-out UWorld::Listen with the listen-server setup it is missing.
+ * Addresses are for the final Steam build (depot manifest 4932913164832566208); the hook
+ * checks the code at each address first and does nothing if the game is a different build.
+ *
+ * Log: Binaries\Win64\omdu_hook.txt
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <wchar.h>
+
+/* ---- addresses (offsets from the exe's base) */
+#define RVA_IS_PLAYER_GUID_VALID  0xf216c0
+#define RVA_UWORLD_LISTEN         0x7f6540
+#define RVA_LISTEN_STUB_CALL      0x1a3900   /* what the original stub calls with the URL */
+#define RVA_GENGINE               0x26761e0
+#define RVA_USE_SEEKFREE_MAP      0x2539738
+#define RVA_ADD_ITEM              0x677860
+#define RVA_NET_OBJECT_NOTIFIES   0x2559850
+#define RVA_GET_WORLD_INFO        0x7f8cf0
+/* End-of-match stats: WorldInfo.flushNetworkLog() is called once when the match ends (RGameState
+   PostMatch). Its native body only forwards three fixed arguments to another function; we replace
+   it, print the player counters with the engine's own GETALL command into the log, then make the
+   same call. */
+#define RVA_FLUSH_NETWORK_LOG     0x6aa190
+#define RVA_FLUSH_TARGET          0x291120
+#define RVA_FLUSH_ARG1            0x26693c0
+#define RVA_FLUSH_ARG3_PTR        0x267d058
+#define RVA_STATIC_EXEC           0xf1bb0    /* UObject::StaticExec(const TCHAR *Cmd, FOutputDevice &Ar) */
+#define RVA_GLOG_PTR              0x243f018  /* FOutputDevice *GLog */
+#define RVA_LOGF                  0xc3140    /* FOutputDevice::Logf(const TCHAR *Fmt, ...) */
+
+/* ---- object layout offsets */
+#define OFF_WORLD_NETWORK_NOTIFY   0x60
+#define OFF_WORLD_NET_DRIVER       0x120
+#define OFF_WORLDINFO_NET_MODE     0x638
+#define OFF_ENGINE_CLIENT          0x6e0
+#define VT_ENGINE_SPAWN_SERVER     0x310
+#define VT_ENGINE_CONSTRUCT_DRIVER 0x318
+#define VT_DRIVER_INIT_LISTEN      0x298
+#define OFF_DRIVER_OBJECT_NOTIFY   0x68
+#define OFF_DRIVER_MASTER_MAP      0x90
+#define VT_MAP_ADD_NET_PACKAGES    0x290
+
+typedef struct { void *data; int32_t num, max; } TArray;
+
+static uintptr_t g_base;
+static char g_log[MAX_PATH];
+
+static void logf_(const char *fmt, ...)
+{
+    FILE *f = fopen(g_log, "a");
+    if (!f) return;
+    SYSTEMTIME t; GetLocalTime(&t);
+    fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d.%03d  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a);
+    fputc('\n', f);
+    fclose(f);
+}
+
+/* The game links X3DAudio; the original hook leaves these empty too. */
+__declspec(dllexport) void WINAPI X3DAudioCalculate(void) {}
+__declspec(dllexport) void WINAPI X3DAudioInitialize(void) {}
+
+#define AT(type, ptr, off) (*(type *)((uint8_t *)(ptr) + (off)))
+#define VFUNC(obj, off)    AT(void *, AT(void *, obj, 0), off)
+
+typedef void *(*FnConstructNetDriver)(void *engine);
+typedef void (*FnSpawnServerActors)(void *engine);
+typedef uint8_t (*FnInitListen)(void *driver, void *notify, void *url, TArray *error);
+typedef uint8_t (*FnAddNetPackages)(void *map);
+typedef void (*FnAddItem)(TArray *array, void *const *item);
+typedef uint8_t *(*FnGetWorldInfo)(void *world, uint8_t checkStreaming);
+typedef void (*FnStubCall)(void *url);
+
+static uint8_t hooked_listen(void *world, void *url, void *error)
+{
+    (void)error;
+    logf_("UWorld::Listen called");
+    void *engine = *(void **)(g_base + RVA_GENGINE);
+    void *driver = ((FnConstructNetDriver)VFUNC(engine, VT_ENGINE_CONSTRUCT_DRIVER))(engine);
+    if (driver)
+    {
+        AT(void *, world, OFF_WORLD_NET_DRIVER) = driver;
+        void *notify = (uint8_t *)world + OFF_WORLD_NETWORK_NOTIFY;
+        TArray err = { 0 };
+        uint8_t ok = ((FnInitListen)VFUNC(driver, VT_DRIVER_INIT_LISTEN))(driver, notify, url, &err);
+        logf_("  net driver %p, listen %s", driver, ok ? "ok" : "FAILED");
+
+        if (*(uint32_t *)(g_base + RVA_USE_SEEKFREE_MAP) == 0)
+        {
+            void *map = AT(void *, driver, OFF_DRIVER_MASTER_MAP);
+            ((FnAddNetPackages)VFUNC(map, VT_MAP_ADD_NET_PACKAGES))(map);
+        }
+        void *objNotify = (uint8_t *)driver + OFF_DRIVER_OBJECT_NOTIFY;
+        ((FnAddItem)(g_base + RVA_ADD_ITEM))((TArray *)(g_base + RVA_NET_OBJECT_NOTIFIES), &objNotify);
+
+        ((FnSpawnServerActors)VFUNC(engine, VT_ENGINE_SPAWN_SERVER))(engine);
+
+        uint8_t *info = ((FnGetWorldInfo)(g_base + RVA_GET_WORLD_INFO))(world, 0);
+        uint8_t mode = AT(void *, engine, OFF_ENGINE_CLIENT) ? 2 : 1;   /* 2 = ListenServer, 1 = DedicatedServer */
+        info[OFF_WORLDINFO_NET_MODE] = mode;
+        logf_("  net mode set to %s", mode == 2 ? "ListenServer" : "DedicatedServer");
+    }
+    else logf_("  could not create a net driver");
+
+    ((FnStubCall)(g_base + RVA_LISTEN_STUB_CALL))(url);   /* what the original stub did */
+    return 1;
+}
+
+static int write_code(uintptr_t at, const void *code, size_t len)
+{
+    DWORD old;
+    if (!VirtualProtect((void *)at, len, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    memcpy((void *)at, code, len);
+    VirtualProtect((void *)at, len, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void *)at, len);
+    return 1;
+}
+
+/* ---- end-of-match stats */
+
+typedef int (*static_exec_t)(const wchar_t *cmd, void *ar);
+typedef void (*logf_t)(void *ar, const wchar_t *fmt, ...);
+typedef void (*flush_target_t)(void *a, int b, void *c);
+
+/* RPlayerReplicationInfo counters (the same ones the official stats report copied) and the wave. */
+static const wchar_t *g_stats[] = {
+    L"RPlayerReplicationInfo PlayerName", L"RPlayerReplicationInfo Kills", L"RPlayerReplicationInfo Deaths",
+    L"RPlayerReplicationInfo Assists", L"RPlayerReplicationInfo MinionKills", L"RPlayerReplicationInfo NumSmallMinionKills",
+    L"RPlayerReplicationInfo NumLargeMinionKills", L"RPlayerReplicationInfo NumBossKills", L"RPlayerReplicationInfo TrapKills",
+    L"RPlayerReplicationInfo TrapsBuilt", L"RPlayerReplicationInfo TrapsSold", L"RPlayerReplicationInfo TotalCoin",
+    L"RPlayerReplicationInfo ComboCoinEarned", L"RPlayerReplicationInfo CombosEarned", L"RPlayerReplicationInfo BestCombo",
+    L"RPlayerReplicationInfo PrimaryAbilityUseCount", L"RPlayerReplicationInfo SecondaryAbilityUseCount",
+    L"RPlayerReplicationInfo TertiaryAbilityUseCount", L"RPlayerReplicationInfo PlayerDamageDealt",
+    L"RPlayerReplicationInfo MobDamageDealt", L"RPlayerReplicationInfo TrapDamageDealt", L"RPlayerReplicationInfo HealingDone",
+    L"RPlayerReplicationInfo DamageTaken", L"RPlayerReplicationInfo DamageMitigated", L"RPlayerReplicationInfo BattleLevel",
+    L"RPlayerReplicationInfo PickupCoinEarned", L"RPlayerReplicationInfo TrapCoinSpent", L"RGameReplicationInfo WaveCount",
+    /* the game's own score (RGameState.UpdatePVEScore, final values set just before this runs) */
+    L"RGameReplicationInfo baseKillScore", L"RGameReplicationInfo comboScore", L"RGameReplicationInfo DeathScoreMultiplier",
+    L"RGameReplicationInfo TimeScoreMultiplier", L"RGameReplicationInfo RiftPointScoreMultiplier",
+    L"RGameReplicationInfo WaveScoreMultiplier", L"RGameReplicationInfo TotalDynamicScore", L"RGameReplicationInfo ParTimeForStar",
+    L"RGameReplicationInfo GameEndingWave", L"RGameReplicationInfo WeeklyChallenge",
+    /* consumables used: low byte of the pawn's state words 25 and 26 (the two consumable slots) */
+    L"RPawnPlayer UseableState", L"RPawnPlayer PlayerReplicationInfo", L"RPlayerReplicationInfo AccountSUID",
+};
+
+static void hooked_flush_network_log(void *world_info)
+{
+    (void)world_info;
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    static_exec_t exec = (static_exec_t)(g_base + RVA_STATIC_EXEC);
+    logf_t logf = (logf_t)(g_base + RVA_LOGF);
+    if (glog)
+    {
+        logf(glog, L"OMDU-STATS-BEGIN");
+        for (size_t i = 0; i < sizeof g_stats / sizeof g_stats[0]; i++)
+        {
+            wchar_t cmd[128] = L"GETALL ";
+            wcsncat(cmd, g_stats[i], 100);
+            exec(cmd, glog);
+        }
+        logf(glog, L"OMDU-STATS-END");
+        logf_("end of match: player stats written to the game log");
+    }
+    /* what the original function does */
+    ((flush_target_t)(g_base + RVA_FLUSH_TARGET))((void *)(g_base + RVA_FLUSH_ARG1), 1,
+        *(char **)(g_base + RVA_FLUSH_ARG3_PTR) + 0x128);
+}
+
+/* ---- Unchained meter: keep the HUD's threshold in step with the game.
+ * When Unchained ends, the game raises the player's threshold (x2.25) and calls
+ * RPawnPlayer.UpdateSpazJuiceThreshold(new), but the HUD meter only re-reads the threshold when
+ * Unchained starts (online, replication refreshed it). Offline the bar then shows "full" against the
+ * old, lower threshold. We wrap the native: exec -> pawn vtable slot +0x11a0 (float), and after the
+ * original runs we SET the HUD meter's cached threshold to the new value. */
+#define RVA_EXEC_UPDATE_SPAZ_THRESHOLD 0x10822c0
+#define VT_UPDATE_SPAZ_THRESHOLD       (0x11a0 / 8)
+typedef void (*exec_fn_t)(void *self, void *stack, void *result);
+typedef void (*set_thresh_t)(void *self, float value);
+static uint8_t *g_spaz_tramp;                       /* first 14 bytes of the exec + jmp back */
+static struct { void **vt; set_thresh_t orig; } g_spaz_vts[16];
+static int g_spaz_nvts;
+
+static void spaz_set_threshold(void *self, float value)
+{
+    void **vt = *(void ***)self;
+    set_thresh_t orig = 0;
+    for (int i = 0; i < g_spaz_nvts; i++) if (g_spaz_vts[i].vt == vt) orig = g_spaz_vts[i].orig;
+    if (orig) orig(self, value);
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    if (glog && value > 0)
+    {
+        wchar_t cmd[128];
+        _snwprintf(cmd, 127, L"SET RGFxHUD_UnchainedMeter mCachedSpazJuiceThreshold %f", (double)value); cmd[127] = 0;
+        ((static_exec_t)(g_base + RVA_STATIC_EXEC))(cmd, glog);
+    }
+}
+
+static void hooked_exec_update_spaz(void *self, void *stack, void *result)
+{
+    void **vt = *(void ***)self;
+    int known = 0;
+    for (int i = 0; i < g_spaz_nvts; i++) if (g_spaz_vts[i].vt == vt) known = 1;
+    if (!known && g_spaz_nvts < 16)
+    {
+        set_thresh_t orig = (set_thresh_t)vt[VT_UPDATE_SPAZ_THRESHOLD];
+        void *mine = (void *)&spaz_set_threshold;
+        if (orig != (set_thresh_t)mine && write_code((uintptr_t)&vt[VT_UPDATE_SPAZ_THRESHOLD], &mine, sizeof mine))
+        {
+            g_spaz_vts[g_spaz_nvts].vt = vt; g_spaz_vts[g_spaz_nvts].orig = orig; g_spaz_nvts++;
+            logf_("unchained meter fix: hooked pawn vtable %p", (void *)vt);
+        }
+    }
+    ((exec_fn_t)g_spaz_tramp)(self, stack, result);
+}
+
+static void install_spaz_fix(void)
+{
+    static const uint8_t head[14] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x42, 0x24 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_EXEC_UPDATE_SPAZ_THRESHOLD);
+    if (memcmp(fn, head, sizeof head)) { logf_("unchained meter fix: unexpected code, not installed"); return; }
+    g_spaz_tramp = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_spaz_tramp) { logf_("unchained meter fix: no memory"); return; }
+    memcpy(g_spaz_tramp, head, sizeof head);                       /* the 14 bytes we overwrite */
+    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t ret = (uint64_t)(uintptr_t)(fn + sizeof head);
+    memcpy(back + 6, &ret, 8);
+    memcpy(g_spaz_tramp + sizeof head, back, sizeof back);
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&hooked_exec_update_spaz;
+    memcpy(j + 6, &t, 8);
+    logf_("unchained meter fix %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
+}
+
+/* ---- Consumables used: the hero's state words count uses per slot (consumables are slots 25
+ * and 26), but each respawn makes a new hero whose counters start at zero. So when a hero dies we
+ * write its state to the game log (between OMDU-DEATH-BEGIN/END) before it is gone; the launcher
+ * adds up every hero of the match. NativePlayDying runs once per death, on the dying hero. */
+#define RVA_EXEC_NATIVE_PLAY_DYING 0x1081f40
+static uint8_t *g_dying_tramp;
+
+static void hooked_native_play_dying(void *self, void *stack, void *result)
+{
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    if (glog)
+    {
+        logf_t logf = (logf_t)(g_base + RVA_LOGF);
+        logf(glog, L"OMDU-DEATH-BEGIN");
+        ((static_exec_t)(g_base + RVA_STATIC_EXEC))(L"GETALL RPawnPlayer UseableState", glog);
+        ((static_exec_t)(g_base + RVA_STATIC_EXEC))(L"GETALL RPawnPlayer PlayerReplicationInfo", glog);
+        logf(glog, L"OMDU-DEATH-END");
+    }
+    ((exec_fn_t)g_dying_tramp)(self, stack, result);
+}
+
+static void install_dying_hook(void)
+{
+    static const uint8_t head[14] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xFF, 0x42, 0x24, 0x48, 0x8B, 0x42, 0x24 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_EXEC_NATIVE_PLAY_DYING);
+    if (memcmp(fn, head, sizeof head)) { logf_("death hook: unexpected code, not installed"); return; }
+    g_dying_tramp = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_dying_tramp) { logf_("death hook: no memory"); return; }
+    memcpy(g_dying_tramp, head, sizeof head);
+    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t ret = (uint64_t)(uintptr_t)(fn + sizeof head);
+    memcpy(back + 6, &ret, 8);
+    memcpy(g_dying_tramp + sizeof head, back, sizeof back);
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&hooked_native_play_dying;
+    memcpy(j + 6, &t, 8);
+    logf_("death hook %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
+}
+
+/* ---- Final wave on the score bar.
+ * RGameReplicationInfo.SetGameEndingWave(n) stores the value and, only in standalone games, calls
+ * ReplicatedEvent('GameEndingWave') so the HUD's score bar re-reads it. Our matches run as a
+ * listen server; online that event arrived on the clients through replication. Without it the
+ * host's bar keeps the default 30 it read at startup (Endless showed "x/30" instead of just the
+ * wave number). We wrap the setter: exec -> GRI vtable slot +0x928, and send the event after it. */
+#define RVA_EXEC_SET_GAME_ENDING_WAVE 0x1041d00
+#define VT_SET_GAME_ENDING_WAVE       (0x928 / 8)
+#define OFF_ACTOR_WORLDINFO           0x140
+#define RVA_FNAME_CTOR                0xe31c0   /* FName(FName *out, const TCHAR *name, find, split) */
+#define VT_REPLICATED_EVENT           (0x2a0 / 8)
+typedef void *(*fname_ctor_t)(void *out, const wchar_t *name, int find, int split);
+typedef void (*replicated_event_t)(void *self, uint64_t name, void *unused);
+typedef void (*set_ending_t)(void *self, int value);
+static uint8_t *g_ending_tramp;
+static struct { void **vt; set_ending_t orig; } g_ending_vts[8];
+static int g_ending_nvts;
+
+static void gri_set_ending_wave(void *self, int value)
+{
+    void **vt = *(void ***)self;
+    set_ending_t orig = 0;
+    for (int i = 0; i < g_ending_nvts; i++) if (g_ending_vts[i].vt == vt) orig = g_ending_vts[i].orig;
+    if (orig) orig(self, value);
+    uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
+    if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
+    {
+        uint64_t name = 0;
+        ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&name, L"GameEndingWave", 1, 1);
+        ((replicated_event_t)vt[VT_REPLICATED_EVENT])(self, name, 0);
+        logf_("final wave %d: HUD told", value);
+    }
+}
+
+static void hooked_exec_set_ending_wave(void *self, void *stack, void *result)
+{
+    void **vt = *(void ***)self;
+    int known = 0;
+    for (int i = 0; i < g_ending_nvts; i++) if (g_ending_vts[i].vt == vt) known = 1;
+    if (!known && g_ending_nvts < 8)
+    {
+        set_ending_t orig = (set_ending_t)vt[VT_SET_GAME_ENDING_WAVE];
+        void *mine = (void *)&gri_set_ending_wave;
+        if (orig != (set_ending_t)mine && write_code((uintptr_t)&vt[VT_SET_GAME_ENDING_WAVE], &mine, sizeof mine))
+        {
+            g_ending_vts[g_ending_nvts].vt = vt; g_ending_vts[g_ending_nvts].orig = orig; g_ending_nvts++;
+            logf_("final wave fix: hooked GRI vtable %p", (void *)vt);
+        }
+    }
+    ((exec_fn_t)g_ending_tramp)(self, stack, result);
+}
+
+static void install_ending_wave_fix(void)
+{
+    static const uint8_t head[14] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x42, 0x24 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_EXEC_SET_GAME_ENDING_WAVE);
+    if (memcmp(fn, head, sizeof head)) { logf_("final wave fix: unexpected code, not installed"); return; }
+    g_ending_tramp = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_ending_tramp) { logf_("final wave fix: no memory"); return; }
+    memcpy(g_ending_tramp, head, sizeof head);
+    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t ret = (uint64_t)(uintptr_t)(fn + sizeof head);
+    memcpy(back + 6, &ret, 8);
+    memcpy(g_ending_tramp + sizeof head, back, sizeof back);
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&hooked_exec_set_ending_wave;
+    memcpy(j + 6, &t, 8);
+    logf_("final wave fix %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
+}
+
+static void install(void)
+{
+    g_base = (uintptr_t)GetModuleHandleW(NULL);
+
+    /* Only patch the build we know: check the first bytes at both addresses. */
+    static const uint8_t listen_stub[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0xCA, 0xE8 };   /* sub rsp,28h; mov rcx,rdx; call */
+    static const uint8_t guid_check[] = { 0x48, 0x8B, 0xC4, 0x55, 0x48, 0x8B, 0xEC };         /* mov rax,rsp; push rbp; mov rbp,rsp */
+    uint8_t *listen = (uint8_t *)(g_base + RVA_UWORLD_LISTEN);
+    uint8_t *guid = (uint8_t *)(g_base + RVA_IS_PLAYER_GUID_VALID);
+    if (memcmp(listen, listen_stub, sizeof listen_stub) || memcmp(guid, guid_check, sizeof guid_check))
+    {
+        logf_("unknown game build (code at the hook addresses differs), nothing patched");
+        return;
+    }
+
+    static const uint8_t ret_true[] = { 0xB0, 0x01, 0xC3 };   /* mov al,1; ret */
+    uint8_t jmp[14] = { 0xFF, 0x25, 0, 0, 0, 0 };            /* jmp [rip+0]; dq target */
+    uint64_t target = (uint64_t)(uintptr_t)&hooked_listen;
+    memcpy(jmp + 6, &target, 8);
+    int a = write_code((uintptr_t)guid, ret_true, sizeof ret_true);
+    int b = write_code((uintptr_t)listen, jmp, sizeof jmp);   /* the stub plus its int3 padding is 32 bytes */
+    logf_("hooks installed (base %p): player GUID check %s, UWorld::Listen %s",
+          (void *)g_base, a ? "ok" : "FAILED", b ? "ok" : "FAILED");
+
+    /* End-of-match stats, only if the function is exactly what we expect. */
+    static const uint8_t flush_code[] = { 0x4C, 0x8B, 0x05, 0xC1, 0x2E, 0xFD, 0x01, 0x48, 0x8D, 0x0D, 0x22, 0xF2, 0xFB, 0x01, 0xBA, 0x01, 0x00, 0x00, 0x00 };
+    static const uint8_t exec_code[] = { 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
+    uint8_t *flush = (uint8_t *)(g_base + RVA_FLUSH_NETWORK_LOG);
+    if (memcmp(flush, flush_code, sizeof flush_code) || memcmp((void *)(g_base + RVA_STATIC_EXEC), exec_code, sizeof exec_code))
+        logf_("stats hook: unexpected code, not installed");
+    else
+    {
+        uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+        uint64_t t = (uint64_t)(uintptr_t)&hooked_flush_network_log;
+        memcpy(j + 6, &t, 8);
+        logf_("stats hook %s", write_code((uintptr_t)flush, j, sizeof j) ? "installed" : "FAILED");
+        install_spaz_fix();
+        install_dying_hook();
+        install_ending_wave_fix();
+    }
+}
+
+static void CALLBACK apc_init(ULONG_PTR arg) { (void)arg; install(); }
+
+BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
+{
+    (void)dll; (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        char exe[MAX_PATH];
+        GetModuleFileNameA(NULL, exe, MAX_PATH);
+        char *slash = strrchr(exe, '\\');
+        if (slash) *slash = 0;
+        snprintf(g_log, sizeof g_log, "%s\\omdu_hook.txt", exe);
+        /* Like the original: run once the main thread is idle, after the exe is fully loaded. */
+        QueueUserAPC(apc_init, GetCurrentThread(), 0);
+    }
+    return TRUE;
+}

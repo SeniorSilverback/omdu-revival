@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings>
+    <GameManaged Condition="'$(GameManaged)' == ''">$(MSBuildThisFileDirectory)../game-ref</GameManaged></PropertyGroup>
+  <ItemGroup>
+    <!-- The game's own Dashboard files (not shipped): set GameManaged to the game's
+         Dashboard\Bin\SpitfireDashboard_Data\Managed folder, e.g.
+         dotnet build -p:GameManaged="D:\Steam\steamapps\common\OrcsMustDieUnchained\Dashboard\Bin\SpitfireDashboard_Data\Managed" -->
+    <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net"><HintPath>$(GameManaged)/protobuf-net.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

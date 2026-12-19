@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of OMDU Revival. Free software: see LICENSE.txt.
+//
+// The post-game results screens. After a match the Dashboard (on the hero select page) waits for
+// DataGameResults and a PlayerAwardNotification with ShowPostGameRewards, then shows:
+//   - Battleground Summary: stars (rift points, par time), star and hero victory rewards
+//   - Quest Progress: quests completed in this match
+//   - Game Summary: XP bar, skulls, chests awarded, level up
+//   - Tier unlocked, when the account level reached a new tier
+// and the stats page. Its Continue button leaves the lobby itself.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NetworkProtocols;
+
+namespace OMDU.Server;
+
+public static class PostGame
+{
+    public sealed class Summary
+    {
+        public ulong Map, Hero;
+        public bool Won, Endless;
+        public uint Stars, Coin, Traps, Seconds;
+        public int RiftLeft, RiftStart;
+        public uint XpBase, XpWin, Skulls;
+        public uint LevelBefore, LevelAfter;
+        public ulong XpBefore, XpAfter;
+        public List<PlayerState.PendingChest> Chests = new();
+        public List<PlayerState.ActiveQuest> Quests = new();
+        public MatchStats Stats = new();
+        public uint ParSeconds;       // the map's real par (0: use the game's own time bonus)
+        public uint EndlessWaves;     // Endless: waves defeated
+        public MatchScore Score;
+    }
+
+    // The game's own end-of-match score (RGameState.UpdatePVEScore), as the hook reports it:
+    //   survival: (kill + combo) x deaths x time x rift points;  endless: (kill + combo) x deaths x waves.
+    // Offline the game rates time against a fixed 5-minute par, so when the map's real par differs
+    // (weekly challenges) the time bonus is worked out again the same way: ((par x 1.26) / time)^3, at least 1.
+    public sealed class MatchScore
+    {
+        public double Kill, Combo, Deaths = 1, Time = 1, Rift = 1, Waves = 1;
+        public uint Total;
+        public bool FromGame;
+    }
+
+    private static double Trunc2(double v) => Math.Floor(v * 100) / 100;
+
+    public static MatchScore ScoreOf(MatchStats st, bool won, bool endless, uint secondsFromFirstWave, uint par)
+    {
+        var s = new MatchScore();
+        if (st == null || !st.Has("baseKillScore")) return s;
+        s.FromGame = true;
+        s.Kill = Math.Floor(st.Get("baseKillScore"));
+        s.Combo = Math.Floor(st.Get("comboScore"));
+        s.Deaths = st.Get("DeathScoreMultiplier");
+        s.Time = st.Has("TimeScoreMultiplier") ? st.Get("TimeScoreMultiplier") : 1;
+        s.Rift = st.Get("RiftPointScoreMultiplier");
+        s.Waves = st.Get("WaveScoreMultiplier");
+        double gamePar = st.Get("ParTimeForStar");
+        if (!endless && par > 0 && Math.Abs(gamePar - par) > 0.5)
+            s.Time = won && secondsFromFirstWave > 0 ? Trunc2(Math.Max(Math.Pow(par * 1.26 / secondsFromFirstWave, 3), 1)) : 1;
+        double total = endless ? (s.Kill + s.Combo) * s.Deaths * s.Waves
+                               : (s.Kill + s.Combo) * s.Deaths * s.Time * s.Rift;
+        // The game's own total when its time bonus stands (exactly what it showed in the match).
+        if (st.Has("TotalDynamicScore") && (endless || par == 0 || Math.Abs(gamePar - par) <= 0.5))
+            total = st.Get("TotalDynamicScore");
+        s.Total = (uint)Math.Max(0, Math.Min(uint.MaxValue, total));
+        return s;
+    }
+
+    public static DataGameResults Results(Summary m)
+    {
+        GameMap map = GameData.FindMap(m.Map);
+        var cfg = ServerConfig.Current;
+        var player = new DataPlayerStats
+        {
+            Name = Accounts.CurrentName, GuildTag = Guilds.MyTag, GuildName = Guilds.MyName, Class = "", ComputerName = "",
+            CharacterGUID = m.Hero, PlayerLevel = m.LevelAfter,
+            TrapsBuilt = m.Traps, CoinEarned = m.Coin,
+            ExperiencePointsGained = m.XpBase + m.XpWin, SoftCurrencyWon = m.Skulls,
+            SelectedAvatar = PlayerState.Current.Avatar, SelectedBackground = PlayerState.Current.Background,
+            SelectedBadge = PlayerState.Current.Badge, SelectedTitle = PlayerState.Current.Title,
+            PlayerBoosts = new List<PlayerBoostStatus>(),
+        };
+        var st = m.Stats;
+        player.PlayerKills = st.U("Kills"); player.PlayerDeaths = st.U("Deaths"); player.Assists = st.U("Assists");
+        player.MinionKills = st.U("MinionKills"); player.TrapKills = st.U("TrapKills");
+        player.TrapsSold = st.U("TrapsSold");
+        if (st.Has("TrapsBuilt")) player.TrapsBuilt = st.U("TrapsBuilt");
+        if (st.Has("TotalCoin")) player.CoinEarned = st.U("TotalCoin");
+        player.ComboCoinEarned = st.U("ComboCoinEarned"); player.PlayerCombos = st.U("CombosEarned"); player.PlayerBestCombo = st.U("BestCombo");
+        player.PrimaryAbilityUsed = st.U("PrimaryAbilityUseCount"); player.SecondaryAbilityUsed = st.U("SecondaryAbilityUseCount");
+        player.DamageDealtMobs = st.U("MobDamageDealt"); player.DamageDealtPlayers = st.U("PlayerDamageDealt");
+        player.TotalDamageDealt = st.U("MobDamageDealt") + st.U("PlayerDamageDealt");
+        player.ActualDamageDealtMobs = player.DamageDealtMobs; player.ActualTotalDamageDealt = player.TotalDamageDealt;
+        player.PlayerTrapDamage = st.U("TrapDamageDealt"); player.PlayerHealingDone = st.U("HealingDone");
+        player.PlayerDamageTaken = st.U("DamageTaken"); player.PlayerDamageTakenActual = st.U("DamageTaken"); player.CoinSpent = st.U("TrapCoinSpent"); player.DamageMitigated = st.U("DamageMitigated");
+        player.PlayerBattleLevel = st.U("BattleLevel");
+        if (m.Score?.FromGame == true)
+        {
+            var sc = m.Score;
+            player.Score = sc.Total; player.KillScore = sc.Kill; player.ComboBonusScore = sc.Combo;
+            player.HeroSurvivalBonusScoreMultiplier = sc.Deaths;
+            player.TimeBonusScoreMultiplier = m.Endless ? 0 : sc.Time;
+            player.RiftPointBonusScoreMultiplier = m.Endless ? 0 : sc.Rift;
+            player.WaveBonusScoreMultiplier = m.Endless ? sc.Waves : 0;
+        }
+        DataTeamStats Team(bool winner, uint rift, List<DataPlayerStats> players) => new()
+        {
+            IsWinner = winner, RemainingRiftPoints = rift, PlayerStats = players,
+            TrapMoneyEarned = players.Count > 0 ? m.Coin : 0, TeamCoinEarned = players.Count > 0 ? (int)m.Coin : 0,
+            MinionKills = (uint)players.Sum(p => (long)p.MinionKills), PlayerKills = (uint)players.Sum(p => (long)p.PlayerKills),
+            TeamTrapKills = (int)players.Sum(p => p.TrapKills), TeamBestCombo = (int)players.Select(p => p.PlayerBestCombo).DefaultIfEmpty(0u).Max(),
+            TeamCombosEarned = (int)players.Sum(p => p.PlayerCombos),
+            TeamKeystoneInfo = new KeystoneDetailPacket(), TeamKeystoneAwards = new List<BaseAwardEntry>(),
+        };
+        return new DataGameResults
+        {
+            Winner = m.Won,
+            GameLengthInSeconds = m.Seconds,
+            PVEMaxWaveReached = m.Endless ? m.EndlessWaves : m.Won ? map?.NumWaves ?? 0 : 0,
+            StarsEarned = m.Stars,
+            PVEScore = m.Score?.Total ?? 0,
+            StartingRiftPoints = (uint)Math.Max(0, m.RiftStart),
+            GameMapID = m.Map,
+            GameType = eGameType.PVEDirectSurvival,
+            DisplayStarResults = !m.Endless,
+            TeamStats = new List<DataTeamStats>
+            {
+                Team(m.Won, (uint)Math.Max(0, m.RiftLeft), new List<DataPlayerStats> { player }),
+                Team(!m.Won, 0, new List<DataPlayerStats>()),
+            },
+        };
+    }
+
+    public static PlayerAwardNotification Awards(Summary m)
+    {
+        static ChestAward Chest(ulong guid) => new() { EventChestGUID = guid, Quantity = 1, HardAwardType = HardAwardTypes.EventChest };
+        var items = new List<BaseAwardItem>();
+
+        var match = new List<BaseAwardEntry>();
+        if (m.XpBase > 0) match.Add(new BaseXP { Quantity = m.XpBase, HardAwardType = HardAwardTypes.XP });
+        if (m.XpWin > 0) match.Add(new WinningXP { Quantity = m.XpWin, HardAwardType = HardAwardTypes.XP });
+        if (m.Skulls > 0) match.Add(new SkullsCredit { Quantity = m.Skulls, HardAwardType = HardAwardTypes.Skulls });
+        items.Add(new GameResultsAward { Awards = match });
+
+        foreach (var c in m.Chests)
+        {
+            if (c.Kind == PlayerState.ChestKind.Stars)
+                items.Add(new StarAwards
+                {
+                    GameStateID = Guid.Empty, GameMapID = m.Map, GameType = eGameType.PVEDirectSurvival,
+                    BucketID = c.Bucket, EarnedStars = c.Stars, Awards = new List<BaseAwardEntry> { Chest(c.Bucket) },
+                });
+            else if (c.Kind == PlayerState.ChestKind.HeroWin)
+                items.Add(new HeroWinAward { HeroGUID = m.Hero, MapGUID = m.Map, Awards = new List<BaseAwardEntry> { Chest(200 + c.Bucket) } });
+        }
+
+        foreach (var q in m.Quests)
+            items.Add(OMDU.Server.Quests.Award(q));
+
+        if (m.LevelAfter > m.LevelBefore)
+            items.Add(new LevelUpAward
+            {
+                Level = m.LevelAfter,
+                Awards = new List<BaseAwardEntry>
+                {
+                    new SkullsCredit { Quantity = ServerConfig.Current.Progression.SkullsPerLevelUp * (m.LevelAfter - m.LevelBefore), HardAwardType = HardAwardTypes.Skulls },
+                },
+            });
+
+        // A new tier (bucket) reached with this level.
+        foreach (var b in GameData.Buckets.Where(b => b.LevelRequired > 0 && m.LevelBefore < b.LevelRequired && m.LevelAfter >= b.LevelRequired))
+            items.Add(new BucketUnlockAward
+            {
+                BucketID = (uint)b.BucketID,
+                Awards = new List<BaseAwardEntry> { new BucketUnlockAwardEntry { Quantity = 1, HardAwardType = HardAwardTypes.NoHardAward } },
+            });
+
+        return new PlayerAwardNotification
+        {
+            Items = items,
+            RewardPercentage = 100,
+            StartingLevel = m.LevelBefore, EndingLevel = m.LevelAfter,
+            StartingXP = (uint)m.XpBefore, EndingXP = (uint)m.XpAfter,
+            GameStateID = Guid.Empty, ShowPostGameRewards = true,
+        };
+    }
+}

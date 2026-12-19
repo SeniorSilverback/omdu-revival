@@ -1,0 +1,584 @@
+// Turns a ready lobby into a local game:
+//  * the loadout goes into SpitfireGame\Config\DefaultCharacterData.ini as [RCharacterData_<guid>],
+//    the per-player loadout feature built into the game (the URL's ?PlayerGUID= picks the section)
+//  * difficulty goes into DefaultGame.ini ([SpitfireGame.RGameReplicationInfo] DefaultOffline*)
+//  * the map URL goes into Binaries\omdu_launch.txt for SpitfireOMDU.exe, which swaps it in for
+//    the "<ip>:<port>?PlayerGUID=..." address the Dashboard starts the game with
+// The ini layout follows what Project Rechained writes (keys, item strings, slot order).
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using NetworkProtocols;
+
+namespace OMDU.Server;
+
+public static class GameLaunch
+{
+    private const string PlayerGuid = "OMDU";
+    private const string ReplicationSection = "SpitfireGame.RGameReplicationInfo";
+
+    // Deck slot layout of the PvE deck template (RProtoDeckPvE): gear 0-1, guardians 2-3,
+    // traps 4-10, traits 11-14, consumables 15-16.
+    private const int TraitSlotStart = 11;
+
+    // The install the Dashboard runs from (where SpitfireOMDU.exe and omdu_launch.txt live).
+    public static string GameRoot =>
+        Path.GetFullPath(Path.Combine(ServerConfig.Current.DashboardDataPath, "..", "..", ".."));
+
+    // The install that runs matches (gets the loadout and is started by SpitfireOMDU.exe).
+    public static string MatchRoot =>
+        string.IsNullOrWhiteSpace(ServerConfig.Current.MatchGameRoot) ? GameRoot : ServerConfig.Current.MatchGameRoot;
+
+    private static readonly ConcurrentDictionary<int, Session> Running = new();
+
+    public static void Expect(int joinKey, Session s, Lobby l, Lobby.Member m, List<Lobby.Member> party = null)
+    {
+        if (party != null && party.Count > 1) Parties[joinKey] = PartyOf(party);
+        Running[joinKey] = s;
+        Matches[joinKey] = (l.MapId, m.HeroGuid);
+        if (m.Account != null) MatchAccounts[joinKey] = m.Account;
+    }
+
+    // Map and hero of each launched match, for the results.
+    private static readonly ConcurrentDictionary<int, (ulong Map, ulong Hero)> Matches = new();
+    private static readonly ConcurrentDictionary<int, Accounts.Account> MatchAccounts = new();
+
+    private static readonly ConcurrentDictionary<int, Party> PartyByHost = new();
+    private static Party PartyOf(List<Lobby.Member> members) =>
+        PartyByHost.GetOrAdd(members[0].JoinKey, _ => new Party { Members = members.ToList() });
+
+    // The players of one party match: the host first. Friends' results wait for the host's report.
+    private sealed class Share { public MatchStats Stats; public string Result; public int RiftLeft, RiftStart; public uint Seconds, WaveSeconds; }
+    private sealed class Party
+    {
+        public List<Lobby.Member> Members;
+        public readonly ConcurrentDictionary<int, Share> Shares = new();
+        public readonly System.Threading.ManualResetEventSlim HostReported = new(false);
+    }
+    private static readonly ConcurrentDictionary<int, Party> Parties = new();
+
+    // "S<account>~Kills:1,...;N<name>~...;" from the host's launcher.
+    private static Dictionary<string, MatchStats> ParsePlayers(string players)
+    {
+        var d = new Dictionary<string, MatchStats>(StringComparer.OrdinalIgnoreCase);
+        foreach (string entry in (players ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int t = entry.IndexOf('~');
+            if (t <= 1) continue;
+            d[Uri.UnescapeDataString(entry[..t])] = MatchStats.Parse(entry[(t + 1)..]);
+        }
+        return d;
+    }
+
+    private static MatchStats StatsFor(Dictionary<string, MatchStats> byPlayer, Lobby.Member m)
+    {
+        if (m.Account == null) return null;
+        if (byPlayer.TryGetValue("S" + m.Account.Suid, out MatchStats s)) return s;
+        if (byPlayer.TryGetValue("N" + m.Account.Name, out s)) return s;
+        return null;
+    }
+
+    // Survival stars, as the game counts them (RGameReplicationInfo.GetSurvivalStarRating):
+    // one per rift-point threshold reached (any left, 40%, 75%, 100%) plus one for finishing
+    // within par time. The game times par from the first wave; the log only has the total
+    // game time, so a run that only just beats par can miss the time star here.
+    public static readonly uint[] EndlessStarWaves = { 5, 10, 15, 20, 25 };
+    public static uint EndlessStars(uint wavesCleared) => (uint)EndlessStarWaves.Count(w => wavesCleared >= w);
+
+    public static uint SurvivalStars(int riftLeft, int riftStart, uint seconds, ulong parSeconds)
+    {
+        if (riftLeft <= 0 || riftStart <= 0) return 0;
+        double frac = (double)riftLeft / riftStart;
+        uint stars = 1;
+        foreach (double t in new[] { 0.40, 0.75, 1.0 }) if (frac >= t) stars++;
+        if (parSeconds > 0 && seconds <= parSeconds) stars++;
+        return stars;
+    }
+
+    // ---------------------------------------------------------------- prepare
+
+    public static string Prepare(Lobby l)
+    {
+        string config = Path.Combine(MatchRoot, "SpitfireGame", "Config");
+        string matchExe = Path.Combine(MatchRoot, "Binaries", "Win64", "SpitfireGame.exe");
+        string binaries = Path.Combine(GameRoot, "Binaries");
+        if (!Directory.Exists(binaries))
+            return $"game folder not found at {GameRoot} (check DashboardDataPath in config.json)";
+        if (!Directory.Exists(config) || !File.Exists(matchExe))
+            return $"match game not found at {MatchRoot} (check MatchGameRoot in config.json)";
+
+        GameMap map = GameData.FindMap(l.MapId);
+        if (map == null) return $"unknown map {l.MapId}";
+        List<Lobby.Member> members;
+        lock (l.Members) members = l.Members.ToList();
+        if (members.Count == 0) return "nobody in the lobby";
+
+        // Difficulty follows the leader's account (the original matched by the party).
+        var (enemyLevel, accountLevel, trapTier, _) = GameData.MapDifficulty(l.MapId);
+        int matchLevel = Accounts.With(members[0].Account, MatchLevel);
+        if (GameData.EndlessLevelRange(l.MapId) is var (lo, hi))
+            enemyLevel = Math.Clamp(matchLevel, lo, hi);
+        bool endless = map.GameType == eMapGameType.MapGameType_Rift;
+        Challenges.Challenge challenge = l.Challenge;
+        // Weekly challenges: everything at base tier, no parts (a level playing field).
+        int? tierOverride = challenge != null ? 1 : ServerConfig.Current.UseBattlegroundTrapTier ? trapTier : null;
+        int tier = tierOverride ?? 0;
+
+        try
+        {
+            // One loadout per player, in the host's game config. The leader hosts with PlayerGUID=OMDU;
+            // everyone else joins with their own join key as PlayerGUID.
+            string charData = Path.Combine(config, "DefaultCharacterData.ini");
+            Backup(charData);
+            foreach (Lobby.Member m in members)
+            {
+                string error = Accounts.With(m.Account, () =>
+                {
+                    if (!GameData.Items.TryGetValue(m.HeroGuid, out GameData.ItemInfo hero) || hero.Kind != GameData.ItemKind.Hero)
+                        return $"unknown hero {m.HeroGuid}";
+                    Decks.Deck deck = l.DeckOf(m);
+                    List<Decks.Card> cards = challenge != null ? Challenges.Cards(challenge) : m.LobbyDeckOverride ?? deck?.Cards ?? new List<Decks.Card>();
+                    if (challenge == null)
+                    {
+                        // Items you don't own (yet) are left out of the match.
+                        int dropped = cards.Count(c => !Progression.Owns(c.ItemGuid));
+                        if (dropped > 0) Log.Warn($"{Accounts.CurrentName}: {dropped} deck item(s) not owned yet, left out of the match");
+                        cards = cards.Where(c => Progression.Owns(c.ItemGuid)).ToList();
+                    }
+                    else if (!challenge.heroes.Contains(m.HeroGuid))
+                        return $"{hero.Name} is not one of this challenge's heroes";
+                    List<string> loadout = LoadoutLines(hero, cards, tierOverride, m.SkinGuid, m.DyeId, noParts: challenge != null);
+                    string guid = m == members[0] ? PlayerGuid : m.JoinKey.ToString();
+                    Ini.ReplaceSection(charData, $"RCharacterData_{guid} RCharacterData", loadout);
+                    Log.Info($"Loadout for {Accounts.CurrentName} ({hero.Name}) as RCharacterData_{guid}:");
+                    foreach (string line in loadout) Log.Info("  " + line);
+                    return null;
+                });
+                if (error != null) return $"{m.Account?.Name ?? "player"}: {error}";
+            }
+
+            string defaultGame = Path.Combine(config, "DefaultGame.ini");
+            Backup(defaultGame);
+            Ini.SetKeys(defaultGame, ReplicationSection, new Dictionary<string, string>
+            {
+                ["DefaultOfflineDifficulty"] = endless ? "5" : "1",
+                ["DefaultOfflineSuggestedLevel"] = enemyLevel.ToString(),
+                ["DefaultOfflinePlayerLevel"] = (challenge != null ? enemyLevel : matchLevel).ToString(),
+                // Switches on the challenge's waves in the map scripts (empty for normal matches).
+                ["DefaultOfflineWeeklyChallenge"] = challenge?.waveCode ?? "",
+                ["PlayerCountOverride"] = members.Count.ToString(),
+            });
+
+            string url = ServerConfig.Current.LaunchUrl
+                .Replace("{map}", map.MapName)
+                .Replace("{guid}", PlayerGuid)
+                .Replace("PlayerReadyCount=1", $"PlayerReadyCount={members.Count}");
+            // Line 1: the URL to start with. Line 2: which SpitfireGame.exe to start.
+            File.WriteAllText(Path.Combine(binaries, "omdu_launch.txt"), url + "\r\n" + matchExe + "\r\n", new UTF8Encoding(false));
+
+            if (challenge != null) Log.Info($"Weekly challenge: {challenge.name} (code {challenge.waveCode}, par {challenge.parSeconds / 60}:{challenge.parSeconds % 60:D2})");
+            Log.Info($"Game prepared: {map.MapDisplayName} for {members.Count} player(s), enemy level {enemyLevel}, player level {(challenge != null ? enemyLevel : matchLevel)}, " +
+                     (tierOverride.HasValue ? $"all traps tier {tier}" : "traps at their own tiers"));
+            Log.Info($"  launch URL: {url}");
+            Log.Info($"  game: {matchExe}");
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e.Message;
+        }
+    }
+
+    private static int MatchLevel() =>
+        ServerConfig.Current.MatchPlayerLevel > 0 ? (int)ServerConfig.Current.MatchPlayerLevel : (int)Math.Max(PlayerState.Current.Level, 1);
+
+    // The consumables in slots 0 and 1 of each account's match being prepared (none: nothing is used up).
+    private static readonly ConcurrentDictionary<ulong, ulong[]> LastConsumables = new();
+
+    private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false)
+    {
+        ServerConfig cfg = ServerConfig.Current;
+        var bySlot = cards
+            .Where(c => GameData.Items.ContainsKey(c.ItemGuid))
+            .OrderBy(c => c.Slot)
+            .Select(c => (c.Slot, Info: GameData.Items[c.ItemGuid]))
+            .ToList();
+
+        var lines = new List<string>
+        {
+            $"PlayerName={Accounts.CurrentName}",
+            $"PawnTemplateName={hero.Template}",
+            "Team=1",
+            // Shows up in the match as RPlayerReplicationInfo.AccountSUID, so the host's report can
+            // say which stats belong to which player of a party.
+            $"AccountSUID={Accounts.CurrentSuid}",
+            $"GuildName={Guilds.MyName}",
+            $"GuildTag={Guilds.MyTag}",
+        };
+        // Skins and dyes you don't own (picked before they were locked) fall back to the default look.
+        if (skin != 0 && !Progression.Owns(skin)) { Log.Info($"Skin {skin} not owned, using the default look"); skin = 0; }
+        if (dye != 0 && !Progression.Owns(dye)) { Log.Info($"Dye {dye} not owned, using the default colours"); dye = 0; }
+        if (skin != 0 && GameData.SkinClasses.TryGetValue(skin, out string skinClass))
+            lines.Add($"PlayerSkinName={skinClass}");
+        else if (skin != 0)
+            Log.Warn($"No in-game name known for skin {skin}, using the default look");
+        if (dye != 0 && GameData.DyeIndex.TryGetValue(dye, out int dyeIdx))
+            lines.Add($"HeroicDyeIdx={dyeIdx}");
+        lines.AddRange(new[]
+        {
+            $"EquippableInventory={Item(hero.WeaponTemplate)}",
+        });
+
+        // Hotbar: traps, then gear, 9 slots in all.
+        var hotbar = bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Trap)
+            .Concat(bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Gear))
+            .Take(9).ToList();
+        for (int i = 0; i < 9; i++)
+        {
+            if (i >= hotbar.Count) { lines.Add("EquippableInventory="); continue; }
+            GameData.ItemInfo it = hotbar[i].Info;
+            if (it.Kind == GameData.ItemKind.Trap)
+            {
+                var parts = (noParts ? Enumerable.Empty<ulong>() : PlayerState.SlotsFor(it.Guid).Skip(1))
+                    .Select(p => p != 0 && GameData.Items.TryGetValue(p, out var part) ? part.Template : "")
+                    .ToList();
+                int strength = trapTier.HasValue ? Math.Clamp(trapTier.Value, 1, 7) - 1 : (int)Progression.TrapStrength(it.Guid);
+                lines.Add($"EquippableInventory={Item(it.Template, strength: strength, parts: parts)}");
+            }
+            else lines.Add($"EquippableInventory={Item(it.Template)}");
+        }
+
+        var guardians = bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Guardian).Take(2).ToList();
+        for (int i = 0; i < 2; i++)
+            lines.Add("PlaceableGuardians=" + (i < guardians.Count ? Item(guardians[i].Info.Template, useCount: 1) : ""));
+
+        // Consumables: at most the per-match limit, and no more than you have (fixed challenge decks
+        // bring their own). Ones you have none of are left out. What is used comes off after the match.
+        var consumables = cards.Where(c => GameData.Items.TryGetValue(c.ItemGuid, out var ci) && ci.Kind == GameData.ItemKind.Consumable)
+            .OrderBy(c => c.Slot).Take(2)
+            .Select(c => (c.ItemGuid, Info: GameData.Items[c.ItemGuid],
+                          Uses: noParts ? GameData.Items[c.ItemGuid].UsageLimit : Consumables.UsesForMatch(c.ItemGuid, GameData.Items[c.ItemGuid].UsageLimit)))
+            .Where(c => c.Uses > 0).ToList();
+        if (noParts) LastConsumables.TryRemove(Accounts.CurrentSuid, out _);
+        else LastConsumables[Accounts.CurrentSuid] = Enumerable.Range(0, 2).Select(i => i < consumables.Count ? consumables[i].ItemGuid : 0UL).ToArray();
+        for (int i = 0; i < 2; i++)
+            lines.Add("Consumables=" + (i < consumables.Count ? Item(consumables[i].Info.Template, useCount: consumables[i].Uses) : ""));
+        if (consumables.Count > 0)
+            Log.Info("  consumables: " + string.Join(", ", consumables.Select(c => $"{Consumables.Name(c.ItemGuid)} ({c.Uses} uses)")));
+
+        // Traits 0-3 by deck slot, then the bonus traits for the green (A), blue (B) and
+        // yellow (C) slots when the trait's type matches, then one unused entry.
+        var traits = new GameData.ItemInfo[4];
+        foreach (var (slot, info) in bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Trait))
+        {
+            int idx = slot - TraitSlotStart;
+            if (idx >= 0 && idx < 4) traits[idx] = info;
+            else if (Array.IndexOf(traits, null) is int free && free >= 0) traits[free] = info;
+        }
+        for (int i = 0; i < 4; i++) lines.Add("PassiveUpgrades=" + (traits[i]?.Template ?? ""));
+        char[] slotType = { 'A', 'B', 'C' };
+        for (int i = 0; i < 3; i++)
+            lines.Add("PassiveUpgrades=" + (traits[i] != null && traits[i].TraitType == slotType[i] ? traits[i].BonusTemplate : ""));
+        lines.Add("PassiveUpgrades=");
+        return lines;
+    }
+
+    private static string Item(string template, int? strength = null, List<string> parts = null, int? useCount = null)
+    {
+        var sb = new StringBuilder($"(ItemTemplateName=\"{template}\"");
+        if (strength.HasValue) sb.Append($", Strength={strength.Value}");
+        if (parts != null && parts.Any(p => p != "")) sb.Append($", ItemTinkerEffects=({string.Join(", ", parts.Where(p => p != "").Select(p => $"\"{p}\""))})");
+        if (useCount.HasValue) sb.Append($", ItemUseCount={useCount.Value}");
+        return sb.Append(')').ToString();
+    }
+
+    private static void Backup(string path)
+    {
+        string backup = path + ".omdu-original";
+        if (!File.Exists(backup) && File.Exists(path))
+        {
+            File.Copy(path, backup);
+            Log.Info($"Backed up {Path.GetFileName(path)} to {Path.GetFileName(backup)}");
+        }
+    }
+
+    // ---------------------------------------------------------------- game ended
+
+    // Called by the status web server when SpitfireOMDU.exe reports that the game has exited.
+    // result is "win", "loss" or "unknown" (game closed before the end), read from the game's log.
+    public static void Ended(int joinKey, string result, int riftLeft = -1, int riftStart = -1, uint seconds = 0, uint coin = 0, uint traps = 0, uint waveSeconds = 0, MatchStats stats = null,
+                             string players = "")
+    {
+        // The result belongs to the account that started this match.
+        if (MatchAccounts.TryRemove(joinKey, out Accounts.Account owner)) Accounts.Use(owner);
+
+        // Party matches: the host's game knows everyone's stats. The host's report hands each
+        // friend their share; a friend's own report waits for it (their game has no stats).
+        if (Parties.TryGetValue(joinKey, out Party party))
+        {
+            Lobby.Member me = party.Members.FirstOrDefault(m => m.JoinKey == joinKey);
+            if (me == party.Members[0])
+            {
+                Dictionary<string, MatchStats> byPlayer = ParsePlayers(players);
+                MatchStats shared = stats;   // the game's values (score, waves, par) plus the host's own
+                foreach (Lobby.Member m in party.Members)
+                {
+                    MatchStats st = StatsFor(byPlayer, m) is MatchStats own ? MatchStats.Overlay(shared, own) : null;
+                    if (m == me) { if (st != null) stats = st; continue; }
+                    party.Shares[m.JoinKey] = new Share
+                    {
+                        Stats = st ?? new MatchStats(), Result = result, RiftLeft = riftLeft, RiftStart = riftStart,
+                        Seconds = seconds, WaveSeconds = waveSeconds,
+                    };
+                }
+                party.HostReported.Set();
+                Log.Info($"Party results from the host: {byPlayer.Count} player(s) in the report");
+            }
+            else
+            {
+                if (!party.Shares.ContainsKey(joinKey))
+                {
+                    Log.Info($"Waiting for the host's report for {owner?.Name ?? "a player"} ...");
+                    party.HostReported.Wait(TimeSpan.FromSeconds(ServerConfig.Current.PartyResultWaitSeconds));
+                }
+                if (party.Shares.TryGetValue(joinKey, out Share share))
+                {
+                    stats = share.Stats;
+                    if (result == "unknown") result = share.Result;
+                    if (riftLeft < 0) { riftLeft = share.RiftLeft; riftStart = share.RiftStart; }
+                    if (seconds == 0) seconds = share.Seconds;
+                    if (waveSeconds == 0) waveSeconds = share.WaveSeconds;
+                    if (coin == 0 && stats.Has("TotalCoin")) coin = stats.U("TotalCoin");
+                    if (traps == 0 && stats.Has("TrapsBuilt")) traps = stats.U("TrapsBuilt");
+                    Log.Info($"Using the host's stats for {owner?.Name ?? "a player"}");
+                }
+                else Log.Warn($"No stats from the host for {owner?.Name ?? "a player"}; results without stats");
+            }
+            if (owner != null) Accounts.Use(owner);
+        }
+        var newChests = new List<PlayerState.PendingChest>();
+        var questsDone = new List<PlayerState.ActiveQuest>();
+        ulong playedMap = 0;
+        uint skullsEarned = 0;
+        PostGame.Summary summary = null;
+        stats ??= new MatchStats();
+        if (stats.Count > 0)
+        {
+            Log.Info("Match stats from the game: " + stats);
+            if (LastConsumables.TryRemove(Accounts.CurrentSuid, out ulong[] used)) Consumables.Consume(used, stats);
+            PlayerState.Mutate(p => { foreach (var (k, v) in stats.Values) p.LifetimeStats[k] = p.LifetimeStats.GetValueOrDefault(k) + v; });
+        }
+        uint levelBefore = PlayerState.Current.Level;
+        ulong xpBefore = PlayerState.Current.XP;
+        if (Matches.TryRemove(joinKey, out var match) && result is "win" or "loss" && match.Hero != 0)
+        {
+            GameMap map = GameData.FindMap(match.Map);
+            bool endless = map?.GameType == eMapGameType.MapGameType_Rift;
+            bool won = result == "win" && !endless;
+            Challenges.Challenge challenge = Challenges.ByMap(match.Map);
+            // Weekly challenges are rated against their own par time.
+            uint par = challenge?.parSeconds ?? ServerConfig.Current.Progression.ParSeconds;
+            // Like the game's own rating: time from the first wave against its par. Without the
+            // original servers the game uses a fixed 5-minute par (RGameState: SetStarRatingInfo).
+            // Endless: waves defeated = the wave the game ended in, minus one; stars at 5/10/15/20/25 (wiki).
+            uint wavesCleared = endless && stats.Has("WaveCount") ? (uint)Math.Max(0, stats.Get("WaveCount") - 1) : 0;
+            uint stars = endless ? EndlessStars(wavesCleared)
+                : won ? (waveSeconds > 0
+                    ? SurvivalStars(riftLeft, riftStart, waveSeconds, par)
+                    : SurvivalStars(riftLeft, riftStart, seconds, map?.NormalParTime ?? 0)) : 0;
+            bool firstHeroWin = won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
+            uint oldBestStars = PlayerState.Current.MapResults.Where(r => r.Map == match.Map).Select(r => r.Stars).DefaultIfEmpty(0u).Max();
+            PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
+            Achievements.RecordMatch(match.Hero, stats);
+            playedMap = match.Map;
+            Log.Info($"Result recorded: {map?.MapDisplayName ?? match.Map.ToString()} with hero {match.Hero}: " +
+                     (endless ? $"Endless, {wavesCleared} waves defeated, {stars} stars" : won ? $"won, {stars} stars, {seconds / 60}:{seconds % 60:D2}" +
+                      (waveSeconds > 0 ? $" ({waveSeconds / 60}:{waveSeconds % 60:D2} from the first wave)" : "") : "lost") +
+                     $" (rift points {riftLeft}/{riftStart})");
+
+            // Weekly challenges give their rewards at the player's highest tier; Endless and Survival at the map's tier.
+            uint bucket = challenge != null ? Progression.HighestTier() : GameData.TierOf(match.Map);
+            var perWin = ServerConfig.Current.Progression.SkullsPerWin;
+            if (bucket > 0 && perWin.Count >= bucket)
+            {
+                skullsEarned = won ? perWin[(int)bucket - 1] : perWin[(int)bucket - 1] / 2;
+                PlayerState.Mutate(p => p.Skulls += skullsEarned);
+                Log.Info($"  +{skullsEarned} skulls (now {PlayerState.Current.Skulls})");
+            }
+            if (endless)
+            {
+                // First time each star milestone is reached: 1 star 50, 2 stars 100, 4 stars 200 skulls (wiki);
+                // the 3- and 5-star chests come below.
+                uint milestone = 0;
+                foreach (var (ms, sk) in new[] { (1u, 50u), (2u, 100u), (4u, 200u) })
+                    if (stars >= ms && oldBestStars < ms) milestone += sk;
+                if (milestone > 0)
+                {
+                    skullsEarned += milestone;
+                    PlayerState.Mutate(p => p.Skulls += milestone);
+                    Log.Info($"  +{milestone} skulls for new Endless star milestones");
+                }
+            }
+            newChests = Progression.ChestsForResult(match.Hero, match.Map, bucket, won || (endless && stars > 0), stars, firstHeroWin);
+            foreach (var c in newChests)
+                Log.Info($"  chest earned: {Progression.ChestName(c)}");
+            questsDone = Quests.Add(new Quests.Progress
+            {
+                MatchPlayed = true, MatchWon = won, HeroVictory = firstHeroWin,
+                Stars = stars, Coin = coin, TrapsPlaced = traps,
+                ChallengeWon = won && challenge != null, Stats = stats,
+                EndlessWaves = wavesCleared,
+            });
+            summary = new PostGame.Summary
+            {
+                Map = match.Map, Hero = match.Hero, Won = won, Endless = endless, Stars = stars,
+                Coin = coin, Traps = traps, Seconds = waveSeconds > 0 ? waveSeconds : seconds,
+                RiftLeft = riftLeft, RiftStart = riftStart, Skulls = skullsEarned,
+                Chests = newChests, Quests = questsDone, Stats = stats,
+                ParSeconds = challenge != null ? challenge.parSeconds : 0,
+                EndlessWaves = wavesCleared,
+            };
+            summary.Score = PostGame.ScoreOf(stats, won, endless, waveSeconds > 0 ? waveSeconds : seconds, summary.ParSeconds);
+            if (summary.Score.FromGame)
+                Log.Info($"  score {summary.Score.Total:N0} = (kills {summary.Score.Kill:N0} + combos {summary.Score.Combo:N0}) x deaths {summary.Score.Deaths} x " +
+                         (endless ? $"waves {summary.Score.Waves}" : $"time {summary.Score.Time} x rift {summary.Score.Rift}"));
+            if (challenge == null && summary.Score.FromGame && (won || endless))
+                Challenges.RecordMapScore(match.Map, summary.Score.Total, stars, endless ? wavesCleared : 0, match.Hero);
+            if (challenge != null)
+            {
+                // Only wins go on the leaderboard.
+                bool best = won && Challenges.RecordScore(match.Map, summary.Score.Total, stars, match.Hero);
+                Log.Info($"  weekly challenge {challenge.name}: {(won ? $"{stars} stars" : "lost")}{(best ? ", new personal best" : "")}");
+            }
+        }
+        var cfg = ServerConfig.Current;
+        uint gained = result == "win" ? cfg.XpPerWin : result == "loss" ? cfg.XpPerLoss : 0;
+        uint before = PlayerState.Current.Level;
+        if (result is "win" or "loss")
+            PlayerState.Mutate(p =>
+            {
+                p.Games++;
+                if (result == "win") p.Wins++;
+                p.XP += gained;
+                p.Level = Handlers.LevelForXp(p.XP);
+                // Each level up gives skulls (wiki: 250 per level).
+                if (p.Level > before) p.Skulls += cfg.Progression.SkullsPerLevelUp * (p.Level - before);
+            });
+        var ps = PlayerState.Current;
+        Log.Info($"Game {joinKey} ended: {result}, +{gained} XP -> level {ps.Level} ({ps.XP} XP), {ps.Games} games / {ps.Wins} wins" +
+                 (ps.Level > before ? $"  ** LEVEL UP {before} -> {ps.Level}, +{cfg.Progression.SkullsPerLevelUp * (ps.Level - before)} skulls **" : ""));
+
+        if (summary != null)
+        {
+            summary.XpBase = result == "win" ? Math.Min(cfg.XpPerLoss, gained) : gained;
+            summary.XpWin = gained - summary.XpBase;
+            summary.LevelBefore = levelBefore; summary.LevelAfter = ps.Level;
+            summary.XpBefore = xpBefore; summary.XpAfter = ps.XP;
+        }
+
+        if (!Running.TryRemove(joinKey, out Session s)) return;   // Dashboard not waiting for it
+        // Without a results screen to show, close the lobby straight away (game closed early).
+        if (summary == null)
+            foreach (BotNetMessage m in Lobby.GameEnded(s, leave: true).ToList())
+                s.Connection.Send(m).Wait();
+        if (gained > 0 || skullsEarned > 0)
+            foreach (BotNetMessage m in Handlers.Handle(s, new RequestFullPlayerAccountPush()).OfType<PushPlayerAccount>().ToList())
+                s.Connection.Send(Reply.Push(s, m)).Wait();
+        s.Connection.Send(Reply.Push(s, PlayerState.HeroStatsPush())).Wait();
+        // Consumable counts changed (used up in the match).
+        s.Connection.Send(Reply.Push(s, new PushPlayerInventoryUpdate
+        {
+            Items = GameData.CurrentInventory().Where(i => i.InventoryProtoType == eInventoryProtoType.Consumable).ToList(),
+        })).Wait();
+        s.Connection.Send(Reply.Push(s, Handlers.BucketProgress())).Wait();
+        if (newChests.Count > 0)
+            s.Connection.Send(Reply.Push(s, Handlers.MessagesPush(newChests))).Wait();
+        if (playedMap != 0)
+            s.Connection.Send(Reply.Push(s, Handlers.StarsPush(playedMap))).Wait();
+        if (Challenges.ByMap(playedMap) is Challenges.Challenge played)
+            s.Connection.Send(Reply.Push(s, Challenges.ProgressPush(played))).Wait();
+        foreach (BotNetMessage m in Quests.Pushes(s, questsDone).ToList())
+            s.Connection.Send(m).Wait();
+        foreach (BotNetMessage m in Achievements.Pushes(s).ToList())
+            s.Connection.Send(m).Wait();
+        if (summary != null)
+        {
+            // The results screens; their Continue button leaves the lobby.
+            s.Connection.Send(Reply.Push(s, PostGame.Results(summary))).Wait();
+            s.Connection.Send(Reply.Push(s, PostGame.Awards(summary))).Wait();
+            foreach (BotNetMessage m in Lobby.GameEnded(s, leave: false).ToList())
+                s.Connection.Send(m).Wait();
+            Log.Info("Post-game results sent");
+        }
+    }
+}
+
+// Minimal ini editing that keeps the file's encoding (the game's are UTF-16 with a BOM).
+public static class Ini
+{
+    private static (List<string> Lines, Encoding Enc) Read(string path)
+    {
+        byte[] b = File.Exists(path) ? File.ReadAllBytes(path) : Array.Empty<byte>();
+        Encoding enc = b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE ? new UnicodeEncoding(false, true)
+                     : b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? new UTF8Encoding(true)
+                     : new UTF8Encoding(false);
+        string text = enc.GetString(b).TrimStart('\uFEFF');
+        return (text.Replace("\r\n", "\n").Split('\n').ToList(), enc);
+    }
+
+    private static void Write(string path, List<string> lines, Encoding enc)
+    {
+        while (lines.Count > 0 && lines[^1] == "") lines.RemoveAt(lines.Count - 1);
+        File.WriteAllText(path, string.Join("\r\n", lines) + "\r\n", enc);
+    }
+
+    private static bool IsHeader(string l) => l.TrimStart().StartsWith("[") && l.TrimEnd().EndsWith("]");
+
+    public static void ReplaceSection(string path, string section, List<string> body)
+    {
+        var (lines, enc) = Read(path);
+        int start = lines.FindIndex(l => l.Trim() == $"[{section}]");
+        if (start >= 0)
+        {
+            int end = start + 1;
+            while (end < lines.Count && !IsHeader(lines[end])) end++;
+            lines.RemoveRange(start, end - start);
+        }
+        else start = lines.Count;
+        var block = new List<string> { $"[{section}]" };
+        block.AddRange(body);
+        block.Add("");
+        lines.InsertRange(start, block);
+        Write(path, lines, enc);
+    }
+
+    public static void SetKeys(string path, string section, Dictionary<string, string> values)
+    {
+        var (lines, enc) = Read(path);
+        int start = lines.FindIndex(l => l.Trim() == $"[{section}]");
+        if (start < 0)
+        {
+            lines.Add("");
+            lines.Add($"[{section}]");
+            start = lines.Count - 1;
+        }
+        int end = start + 1;
+        while (end < lines.Count && !IsHeader(lines[end])) end++;
+        foreach (var (key, value) in values)
+        {
+            int i = lines.FindIndex(start + 1, end - start - 1, l => l.StartsWith(key + "=", StringComparison.OrdinalIgnoreCase));
+            if (i >= 0) lines[i] = $"{key}={value}";
+            else
+            {
+                int insertAt = end;
+                while (insertAt > start + 1 && lines[insertAt - 1].Trim() == "") insertAt--;
+                lines.Insert(insertAt, $"{key}={value}");
+                end++;
+            }
+        }
+        Write(path, lines, enc);
+    }
+}

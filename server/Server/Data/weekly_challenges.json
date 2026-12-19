@@ -1,0 +1,573 @@
+{
+ "source": "Weekly challenges from the Orcs Must Die! Unchained wiki (orcsmustdieunchained.fandom.com/wiki/Weekly_Challenges); item IDs matched to the game's DataMap by name. umap for Riftmaker's Temple and Archmage Library unverified.",
+ "challenges": [
+  {
+   "name": "Alms for the Poor",
+   "key": "WC_Flushed_01",
+   "waveCode": "WCFlushed01",
+   "umap": "PvE_Flushed.umap",
+   "mapName": "Storm Drain",
+   "waves": 6,
+   "parSeconds": 660,
+   "conditions": "Only coin from starting coin and pickups.",
+   "heroes": [
+    100001,
+    100120,
+    100000
+   ],
+   "deck": [
+    100091,
+    100345,
+    100565,
+    100042,
+    100934,
+    100936,
+    100036,
+    100497,
+    100937
+   ]
+  },
+  {
+   "name": "Do The Trap Shuffle",
+   "key": "WC_Mausoleum_01",
+   "waveCode": "WCMausoleum01",
+   "umap": "PvE_Mausoleum.umap",
+   "mapName": "Temple Graveyard",
+   "waves": 6,
+   "parSeconds": 360,
+   "conditions": "Only coin from starting coin. Hero primary attacks deal no damage.",
+   "heroes": [
+    100020,
+    100000,
+    100408
+   ],
+   "deck": [
+    100091,
+    100051,
+    100954,
+    100971,
+    100454,
+    100037,
+    101198,
+    100563,
+    100043,
+    100886
+   ]
+  },
+  {
+   "name": "Dodge City",
+   "key": "WC_Corridors_01",
+   "waveCode": "WCCorridors01",
+   "umap": "PvE_Corridors.umap",
+   "mapName": "Gates of Thuricvod",
+   "waves": 5,
+   "parSeconds": 450,
+   "conditions": "Ranged minions backed by heavies.",
+   "heroes": [
+    100004,
+    100438,
+    100120
+   ],
+   "deck": [
+    100091,
+    100954,
+    100089,
+    100090,
+    100040,
+    100468,
+    100093,
+    100043
+   ]
+  },
+  {
+   "name": "Doublets!",
+   "key": "WC_Orcatraz_01",
+   "waveCode": "WCOrcatraz01",
+   "umap": "PvE_Orcatraz.umap",
+   "mapName": "Orcatraz",
+   "waves": 5,
+   "parSeconds": 360,
+   "conditions": "Minion count doubles each wave.",
+   "heroes": [
+    100122,
+    100408,
+    100438
+   ],
+   "deck": [
+    100344,
+    100091,
+    101782,
+    100991,
+    100042,
+    100089,
+    100040,
+    100036,
+    100390
+   ]
+  },
+  {
+   "name": "Freezed to Meet You",
+   "key": "WC_AcademyTemple_01",
+   "waveCode": "WCAcademyTemple01",
+   "umap": "PvE_AcademyTemple.umap",
+   "mapName": "Riftmaker's Temple",
+   "waves": 6,
+   "parSeconds": 435,
+   "conditions": "Ice minions, ice heroes and ice traps.",
+   "heroes": [
+    100408,
+    100001,
+    100438
+   ],
+   "deck": [
+    100252,
+    100345,
+    100954,
+    100454,
+    100092,
+    100936,
+    100393,
+    101095,
+    100336
+   ]
+  },
+  {
+   "name": "Fun with Physics",
+   "key": "WC_Gap_01",
+   "waveCode": "WCGap01",
+   "umap": "PvE_Gap.umap",
+   "mapName": "Thuricvod Village",
+   "waves": 6,
+   "parSeconds": 375,
+   "conditions": "Only physics traps.",
+   "heroes": [
+    100004,
+    100438,
+    100003
+   ],
+   "deck": [
+    100354,
+    100954,
+    100089,
+    100090,
+    100890,
+    100886
+   ]
+  },
+  {
+   "name": "Gotta Go Fast",
+   "key": "WC_Orcatraz_02",
+   "waveCode": "WCOrcatraz02",
+   "umap": "PvE_Orcatraz.umap",
+   "mapName": "Orcatraz",
+   "waves": 5,
+   "parSeconds": 240,
+   "conditions": "Faster heroes and minions. No go-breaks.",
+   "heroes": [
+    100122,
+    100020,
+    100019
+   ],
+   "deck": [
+    100091,
+    100344,
+    100042,
+    100089,
+    100040,
+    100036,
+    100390
+   ]
+  },
+  {
+   "name": "Grand Finale",
+   "key": "WC_MidnightMarket_01",
+   "waveCode": "WCMidnightMarket01",
+   "umap": "PvE_ASN_NightMarket.umap",
+   "mapName": "Midnight Market",
+   "waves": 6,
+   "parSeconds": 300,
+   "conditions": "Boom Barrel is the only damage trap, plus support traps.",
+   "heroes": [
+    100438,
+    100005,
+    100003
+   ],
+   "deck": [
+    100558,
+    100250,
+    100565,
+    100938,
+    100487,
+    100335,
+    100336,
+    100334
+   ]
+  },
+  {
+   "name": "I'm the Boss Now",
+   "key": "WC_Baths_01",
+   "waveCode": "WCBaths01",
+   "umap": "PvE_Baths.umap",
+   "mapName": "The Baths",
+   "waves": 5,
+   "parSeconds": 240,
+   "conditions": "Big Game Hunting traps only, only bosses spawn.",
+   "heroes": [
+    101058,
+    100020,
+    100119
+   ],
+   "deck": [
+    100344,
+    100422,
+    100247,
+    100397
+   ]
+  },
+  {
+   "name": "Inferiority Complex",
+   "key": "WC_Towering_01",
+   "waveCode": "WCTowering01",
+   "umap": "PvE_Towering.umap",
+   "mapName": "The Falling Folly",
+   "waves": 6,
+   "parSeconds": 360,
+   "conditions": "Players have 1 HP.",
+   "heroes": [
+    100001,
+    100173,
+    100115
+   ],
+   "deck": [
+    100399,
+    100091,
+    100454,
+    100890,
+    100090,
+    100558,
+    100089,
+    100510,
+    100249
+   ]
+  },
+  {
+   "name": "Keep Your Distance",
+   "key": "WC_TrainingGrounds_01",
+   "waveCode": "WCTrainingGrounds01",
+   "umap": "PvE_TrainingGrounds.umap",
+   "mapName": "Training Grounds",
+   "waves": 6,
+   "parSeconds": 630,
+   "conditions": "Healing aura around the hero heals minions.",
+   "heroes": [
+    101058,
+    100005,
+    100003
+   ],
+   "deck": [
+    100091,
+    100051,
+    100954,
+    101147,
+    100454,
+    100042,
+    100037,
+    100038,
+    100468,
+    100390,
+    100336
+   ]
+  },
+  {
+   "name": "Library-rinth",
+   "key": "WC_AcademyLibrary_01",
+   "waveCode": "WCAcademyLibrary01",
+   "umap": "PvE_AcademyLibrary.umap",
+   "mapName": "Archmage Library",
+   "waves": 6,
+   "parSeconds": 600,
+   "conditions": "No damage traps, only Barricade and Tar.",
+   "heroes": [
+    100020,
+    100120,
+    100121
+   ],
+   "deck": [
+    100091,
+    100051,
+    100454,
+    100042
+   ]
+  },
+  {
+   "name": "Memory Lanes",
+   "key": "WC_WaterGarden_01",
+   "waveCode": "WCWaterGarden01",
+   "umap": "PvE_ASN_WaterGarden.umap",
+   "mapName": "Water Garden",
+   "waves": 1,
+   "parSeconds": 240,
+   "conditions": "1 wave, no minimap.",
+   "heroes": [
+    100005,
+    100438,
+    100003
+   ],
+   "deck": [
+    100037,
+    100040
+   ]
+  },
+  {
+   "name": "Off the Chain!",
+   "key": "WC_AcademyDungeon_01",
+   "waveCode": "WCAcademyDungeon01",
+   "umap": "PvE_AcademyDungeon.umap",
+   "mapName": "Maximum Security",
+   "waves": 5,
+   "parSeconds": 400,
+   "conditions": "Extra Unchained pickups.",
+   "heroes": [
+    100121,
+    100020,
+    100173
+   ],
+   "deck": [
+    100345,
+    100051,
+    100454,
+    100334,
+    100633,
+    100517,
+    100513,
+    101095
+   ]
+  },
+  {
+   "name": "One and Done",
+   "key": "WC_RestrictedSection_01",
+   "waveCode": "WCRestrictedSection01",
+   "umap": "PvE_RestrictedSection.umap",
+   "mapName": "Restricted Section",
+   "waves": 6,
+   "parSeconds": 600,
+   "conditions": "1 rift point.",
+   "heroes": [
+    100020,
+    100005,
+    100438
+   ],
+   "deck": [
+    100252,
+    100344,
+    100954,
+    100971,
+    100454,
+    100113,
+    100040,
+    100090,
+    100468,
+    100890,
+    100042
+   ]
+  },
+  {
+   "name": "Playing With Fire",
+   "key": "WC_Banquet_01",
+   "waveCode": "WCBanquet01",
+   "umap": "PvE_BanquetHall.umap",
+   "mapName": "Banquet Hall",
+   "waves": 5,
+   "parSeconds": 330,
+   "conditions": "Start at battle level 3. High-damage minions, support traps only.",
+   "heroes": [
+    100001,
+    100003,
+    100438
+   ],
+   "deck": [
+    100344,
+    100573,
+    100510,
+    100335,
+    100336,
+    100247
+   ]
+  },
+  {
+   "name": "Purple Maze",
+   "key": "WC_Surrounded_01",
+   "waveCode": "WCSurrounded01",
+   "umap": "PvE_Surrounded.umap",
+   "mapName": "Eventide Fortress",
+   "waves": 6,
+   "parSeconds": 720,
+   "conditions": "Free traps, arcane heroes, huge waves.",
+   "heroes": [
+    100004,
+    100121,
+    100052
+   ],
+   "deck": [
+    100345,
+    100344,
+    100952,
+    101841,
+    100454,
+    100565,
+    100250,
+    100139,
+    100037,
+    100571,
+    100093
+   ]
+  },
+  {
+   "name": "Rift Instability",
+   "key": "WC_Jungle_01",
+   "waveCode": "WCJungle01",
+   "umap": "PvE_SUR_JungleTribe.umap",
+   "mapName": "Stables at Eventide",
+   "waves": 5,
+   "parSeconds": 330,
+   "conditions": "Unstable rifts spawn everywhere; nothing from regular portals.",
+   "heroes": [
+    100115,
+    100408,
+    100000
+   ],
+   "deck": [
+    100091,
+    100036,
+    100250,
+    100113,
+    100040,
+    100089
+   ]
+  },
+  {
+   "name": "Rolling in it",
+   "key": "WC_Sewers_01",
+   "waveCode": "WCSewers01",
+   "umap": "PvE_Sewers.umap",
+   "mapName": "Academy Sewers",
+   "waves": 6,
+   "parSeconds": 480,
+   "conditions": "Coin only from starting coin and coin pickups.",
+   "heroes": [
+    100019,
+    100020,
+    100120
+   ],
+   "deck": [
+    100345,
+    100344,
+    100954,
+    100955,
+    100565,
+    100113,
+    100037,
+    100886,
+    100093,
+    100890,
+    100250
+   ]
+  },
+  {
+   "name": "The Merc's Litter",
+   "key": "WC_AcademyCanals_01",
+   "waveCode": "WCAcademyCanals01",
+   "umap": "PvE_AcademyCanals.umap",
+   "mapName": "Confluence",
+   "waves": 5,
+   "parSeconds": 360,
+   "conditions": "Kobolds and mercenaries only. Only Big Game Hunting damage traps.",
+   "heroes": [
+    100005,
+    100001,
+    100003
+   ],
+   "deck": [
+    100046,
+    100399,
+    100991,
+    100454,
+    100422,
+    100247,
+    100397
+   ]
+  },
+  {
+   "name": "Vanishing Act",
+   "key": "WC_Frostbite_01",
+   "waveCode": "WCFrostbite01",
+   "umap": "PvE_FrostBite.umap",
+   "mapName": "Frostbite",
+   "waves": 6,
+   "parSeconds": 450,
+   "conditions": "Invisible minions, revealed when hit.",
+   "heroes": [
+    100004,
+    100003,
+    100438
+   ],
+   "deck": [
+    100344,
+    100400,
+    100042,
+    100089,
+    100040,
+    100038,
+    100390
+   ]
+  },
+  {
+   "name": "We Can Rebuild It",
+   "key": "WC_Pirates_01",
+   "waveCode": "WCSUR_Pirates01",
+   "umap": "PvE_SUR_Pirates.umap",
+   "mapName": "Docks at Eventide",
+   "waves": 4,
+   "parSeconds": 500,
+   "conditions": "Every minion and boss type.",
+   "heroes": [
+    100052,
+    100004,
+    100119
+   ],
+   "deck": [
+    100345,
+    100344,
+    100991,
+    100955,
+    100454,
+    100250,
+    100089,
+    100043,
+    100093
+   ]
+  },
+  {
+   "name": "Your Own Devices",
+   "key": "WC_TheWall_01",
+   "waveCode": "WCTheWall01",
+   "umap": "PvE_TheWall.umap",
+   "mapName": "The Wall",
+   "waves": 6,
+   "parSeconds": 450,
+   "conditions": "Only gear and abilities, 10x mana regeneration.",
+   "heroes": [
+    100120,
+    100119,
+    100121
+   ],
+   "deck": [
+    100091,
+    100252,
+    100954,
+    100955,
+    100565
+   ]
+  }
+ ]
+}

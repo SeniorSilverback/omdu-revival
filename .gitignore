@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+*.exe
+*.dll
+
+# The game's own files: never commit them (see server/game-ref/README.txt)
+server/game-ref/*.dll
+
+# Runtime data and logs from local test runs
+logs/
+players/
+accounts.json
+player.json
+decks.json
+guilds.json
+config.json
+mode.txt
+*.log

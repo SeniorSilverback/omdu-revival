@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of OMDU Revival. Free software: see LICENSE.txt.
+//
+// Achievements. Names and descriptions come from the Dashboard's own text
+// (Achievements.Achievement_<id>_Name/_Desc), so an achievement's GUID is its id there, and the icons
+// are the sprites of the Dashboard's AchievementIcons atlas. Sabotage achievements are left out
+// (the mode isn't in the game any more).
+//
+// Progress is worked out from what the server knows: the player's records (stars, traps, parts,
+// heroes, logins, chests) and the in-match counters the game reports at the end of each match
+// (MatchStats). Achievements that need something the game doesn't report (kills by minion type,
+// ability-specific counts, Endless waves, Chaos Trials, ...) are listed but stay at 0 for now.
+//
+// Rewards: the titles named in the descriptions are locked until earned and arrive in the inbox.
+// The avatars and backgrounds those descriptions mention aren't named anywhere in the game files,
+// so they aren't given yet.
+//
+// SteamAchievementID is left empty on purpose: the Dashboard unlocks the real Steam achievement
+// for every completed achievement that has one.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NetworkProtocols;
+
+namespace OMDU.Server;
+
+public static class Achievements
+{
+    public const uint TaskId = 1;
+
+    public enum Track
+    {
+        None,               // not trackable yet (shown, stays at 0)
+        Prologue, TierUnlocked,
+        ThreeStarTier, FiveStarAll, TotalStars,
+        TrapTier2, TrapsTier7, PartsInTraps, ThreePartsInTrap,
+        StarterHeroWins, LoginDays, ChestsOpened,
+        ChallengeWins, ChallengeStars,   // weekly challenges: wins, best stars added up
+        EndlessWaves,                    // most waves defeated in one Endless match
+        Lifetime,           // a lifetime in-match counter (Stat)
+        BestInMatch,        // highest value of Stat in a single match (optionally as Hero)
+        HeroLifetime,       // lifetime total of Stat in matches played as Hero
+    }
+
+    public sealed record Def(ulong Id, eAchievementCategory Category, string Icon, ulong Target,
+                             Track Track = Track.None, string Stat = null, string Hero = null, uint Arg = 0, ulong Title = 0);
+
+    private const eAchievementCategory G = eAchievementCategory.General, H = eAchievementCategory.Hero,
+        S = eAchievementCategory.Stars, D = eAchievementCategory.Dashboard, I = eAchievementCategory.InGame,
+        K = eAchievementCategory.Kills, U = eAchievementCategory.Unchained;
+
+    // Title rewards (RDBVanity GUIDs in DataMap.xml).
+    public const ulong TitleWarMage = 102534, TitleMaster = 102535, TitleRiftLord = 102536, TitleEngineer = 102533,
+        TitleTinkerer = 102532, TitleEndless = 102531, TitleChaos = 102451;
+
+    public static readonly Def[] Catalog =
+    {
+        new(1000, G, "ico_ach_complete_prologue", 1, Track.Prologue),
+        new(1001, D, "ico_ach_unlock_warmage", 1, Track.TierUnlocked, Arg: 2),
+        new(1002, D, "ico_ach_unlock_master", 1, Track.TierUnlocked, Arg: 3),
+        new(1003, D, "ico_ach_unlock_riftlord", 1, Track.TierUnlocked, Arg: 4),
+        new(1004, H, "ico_ach_bionka_damage", 200_000, Track.BestInMatch, "Damage", "Bionka"),
+        new(1005, G, "ico_ach_weekly_challengeE", 1, Track.ChallengeWins),
+        new(1006, S, "ico_ach_three_star_warmage", 0, Track.ThreeStarTier, Arg: 2, Title: TitleWarMage),
+        new(1007, S, "ico_ach_three_star_master", 0, Track.ThreeStarTier, Arg: 3, Title: TitleMaster),
+        new(1008, S, "ico_ach_three_star_riftlord", 0, Track.ThreeStarTier, Arg: 4, Title: TitleRiftLord),
+        new(1009, D, "ico_ach_second_tier", 1, Track.TrapTier2),
+        new(1010, D, "ico_ach_part_fivetraps", 5, Track.PartsInTraps),
+        new(1011, I, "ico_ach_coin_collector", 150_000, Track.BestInMatch, "TotalCoin"),
+        new(1012, K, "ico_ach_minions_in_air", 50),
+        new(1013, I, "ico_ach_home_guardians", 100),
+        new(1014, D, "ico_ach_three_parts", 1, Track.ThreePartsInTrap, Title: TitleEngineer),
+        new(1015, S, "ico_ach_five_star", 0, Track.FiveStarAll),
+        new(1016, G, "ico_ach_starter_heroes_win", 3, Track.StarterHeroWins),
+        new(1017, G, "ico_ach_party_leader", 5),
+        new(1018, I, "ico_ach_rift_buster", 100),
+        new(1019, U, "ico_ach_unchained_drops", 100),
+        new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
+        new(1021, H, "ico_ach_maximilian_e", 20_000),
+        new(1022, H, "ico_ach_ring_of_fireE", 75),
+        new(1023, H, "ico_ach_bloodspike_meals", 500),
+        new(1024, H, "ico_ach_ivy_q", 250),
+        new(1025, H, "ico_ach_hogarth_secondary", 2_000),
+        new(1026, H, "ico_ach_dobbin_coinbag", 1_000),
+        new(1027, H, "ico_ach_midnight_prowl", 30),
+        new(1028, H, "ico_ach_stinkeye_orbs", 250),
+        new(1029, H, "ico_ach_zoey_secondary", 1_000),
+        new(1030, H, "ico_ach_oziel_souls", 500),
+        new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
+        new(1032, K, "ico_ach_minion_hazards", 1_000),
+        new(1033, K, "ico_ach_enviromental_5k", 5_000),
+        new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
+        new(1035, U, "ico_ach_unchained_hour", 60),
+        new(1036, U, "ico_ach_five_star_natural", 1),
+        new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1),
+        new(1038, D, "ico_ach_traps_tier7", 20, Track.TrapsTier7, Title: TitleTinkerer),
+        new(1040, I, "ico_ach_combo_fifteen", 15, Track.BestInMatch, "BestCombo"),
+        new(1041, K, "ico_ach_boss_kills", 500, Track.Lifetime, "NumBossKills"),
+        new(1042, H, "ico_ach_tundra_shift", 250_000),
+        new(1043, H, "ico_ach_gabriella_q", 30),
+        new(1044, S, "ico_ach_weekly_challenge_50star", 50, Track.ChallengeStars),
+        new(1045, I, "ico_ach_endless_wave_15", 15, Track.EndlessWaves),
+        new(1046, I, "ico_ach_endless_wave_25", 25, Track.EndlessWaves),
+        new(1047, I, "ico_ach_endless_wave_35", 35, Track.EndlessWaves),
+        new(1048, I, "ico_ach_endless_wave_45", 45, Track.EndlessWaves, Title: TitleEndless),
+        new(1049, H, "ico_ach_oziel_secondary", 1_000),
+        new(1050, H, "ico_ach_oziel_passive", 2_000),
+        new(1051, H, "ico_ach_tundra_frozen_1000", 1_000),
+        new(1052, H, "ico_ach_tundra_e", 5_000),
+        new(1053, H, "ico_ach_midnight_secondary", 100),
+        new(1054, H, "ico_ach_midnight_stunned_500", 500),
+        new(1055, H, "ico_ach_bionka_secondary", 5_000),
+        new(1056, H, "ico_ach_bionka_rifts_50", 50),
+        new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000),
+        new(1058, H, "ico_ach_stinkeye_secondary", 1_000),
+        new(1059, H, "ico_ach_dobbin_eA", 150),
+        new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
+        new(1061, H, "ico_ach_hogarth_passive", 50),
+        new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
+        new(1063, H, "ico_ach_blackpaw_passive", 1_000),
+        new(1064, H, "ico_ach_blackpaw_secondary", 1_000),
+        new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500),
+        new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
+        new(1067, H, "ico_ach_bloodspike_shiftE", 30),
+        new(1068, H, "ico_ach_smolder_e", 50_000),
+        new(1069, H, "ico_ach_smolder_naptha", 1_000),
+        new(1070, H, "ico_ach_gabriella_e", 500),
+        new(1071, H, "ico_ach_mesmerize_minions_single_use", 50),
+        new(1072, H, "ico_ach_maximilian_secondary", 50),
+        new(1073, H, "ico_ach_maximilian_e", 10_000),
+        new(1074, I, "ico_ach_damage_gear_50000", 50_000),
+        new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
+        new(1076, I, "ico_ach_oil_gallons_1000I", 200),
+        new(1077, K, "ico_ach_chandeliers_100", 100),
+        new(1078, K, "ico_ach_boulders_100", 100),
+        new(1079, K, "ico_ach_soldiers_10000", 10_000),
+        new(1080, K, "ico_ach_orcs_10000", 10_000),
+        new(1081, K, "ico_ach_ogres_5000", 5_000),
+        new(1082, K, "ico_ach_archers_1000", 1_000),
+        new(1083, K, "ico_ach_kobolds_10000", 10_000),
+        new(1084, D, "ico_ach_open_chest_100", 100, Track.ChestsOpened),
+        new(1085, S, "ico_ach_total_stars_200", 200, Track.TotalStars),
+        new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100),
+        new(1087, H, "ico_ach_gabriella_secondary", 5_000),
+        new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
+        new(1089, H, "ico_ach_ivy_secondary", 5_000),
+        new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
+        new(1091, H, "ico_ach_Zoey_Pet_Kills", 500),
+        new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200),
+        new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100),
+        new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
+        new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500),
+        new(1096, H, "ico_ach_Zoey_Change_Schools", 250),
+        new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50),
+        new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
+        new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
+        new(1101, I, "ico_ach_Rift_Points_Saved", 50),
+        new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500),
+        new(1103, H, "ico_ach_Temper_Gain_Rage", 50),
+        new(1125, I, "ico_ach_win_one_chaos_trial", 1),
+        new(1126, I, "ico_ach_win_five_chaos_trialI", 5),
+        new(1127, I, "ico_ach_win_fifteen_chaos_trial", 15),
+        new(1128, I, "ico_ach_win_fifty_chaos_trial", 50, Title: TitleChaos),
+        new(1130, H, "ico_ach_deadeye_bombA", 5_000),
+        new(1131, H, "ico_ach_deadeye_stacks", 1_000),
+        new(1132, H, "ico_ach_deadeye_use_dashA", 500),
+        new(1133, H, "ico_ach_master_use_rift", 100),
+        new(1134, H, "ico_ach_master_chain_lightning", 2_500),
+        new(1135, H, "ico_ach_yilin_use_rc", 100),
+        new(1136, H, "ico_ach_yilin_e_hits", 2_500),
+        new(1137, H, "ico_ach_brass_rc_kills", 2_500),
+        new(1138, H, "ico_ach_brass_pickup_scrap", 2_500),
+        new(1139, H, "ico_ach_brass_pickup_coinbags", 500),
+    };
+
+    public static IEnumerable<ulong> RewardTitles => Catalog.Where(d => d.Title != 0).Select(d => d.Title);
+    private static Def DefOf(ulong id) => Catalog.FirstOrDefault(d => d.Id == id);
+
+    // ------------------------------------------------------------ definitions for the Dashboard
+
+    private static ulong Target(Def d) => d.Track switch
+    {
+        Track.ThreeStarTier => (ulong)Math.Max(1, MapsOfTier(d.Arg).Count),
+        Track.FiveStarAll => (ulong)Math.Max(1, SurvivalMaps().Count),
+        _ => Math.Max(1, d.Target),
+    };
+
+    private static AchievementAward RewardOf(Def d) => new()
+    {
+        AchievementGUID = d.Id, GameStateID = Guid.Empty,
+        Awards = d.Title == 0 ? new List<BaseAwardEntry>()
+            : new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } },
+    };
+
+    public static ResponseAchievementsProto Definitions() => new()
+    {
+        Achievements = Catalog.Select(d => new AchievementProtoForNetwork
+        {
+            AchievementGUID = d.Id, Category = d.Category, Categories = new List<eAchievementCategory> { d.Category },
+            Icon = d.Icon, SteamAchievementID = "", PSNAchievementID = "",
+            TaskProtos = new List<AchievementTaskProtoForNetwork> { new() { TaskGUID = TaskId, Denominator = Target(d) } },
+            AwardItem = RewardOf(d),
+        }).ToList(),
+    };
+
+    // ------------------------------------------------------------ progress
+
+    private static List<ulong> SurvivalMaps() =>
+        GameData.Buckets.SelectMany(b => b.GameMaps).Where(m => GameData.BucketOf(m) > 0).Distinct().ToList();
+
+    private static List<ulong> MapsOfTier(uint tier) =>
+        GameData.Buckets.Where(b => b.BucketID == tier).SelectMany(b => b.GameMaps).Where(m => GameData.BucketOf(m) == tier).Distinct().ToList();
+
+    private static Dictionary<ulong, uint> BestStars(PlayerState p) =>
+        p.MapResults.GroupBy(r => r.Map).ToDictionary(g => g.Key, g => g.Max(r => r.Stars));
+
+    private static ulong HeroGuid(string name) =>
+        Progression.Heroes.Values.FirstOrDefault(h => string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase))?.Guid ?? 0;
+
+    private static ulong Value(Def d, PlayerState p)
+    {
+        double Stat(string k) => p.LifetimeStats.GetValueOrDefault(k);
+        switch (d.Track)
+        {
+            case Track.Prologue: return 1;   // the Prologue always counts as done here
+            case Track.TierUnlocked: return Progression.HighestTier() >= d.Arg ? 1u : 0u;
+            case Track.ThreeStarTier: { var best = BestStars(p); return (ulong)MapsOfTier(d.Arg).Count(m => best.GetValueOrDefault(m) >= 3); }
+            case Track.FiveStarAll: { var best = BestStars(p); return (ulong)SurvivalMaps().Count(m => best.GetValueOrDefault(m) >= 5); }
+            case Track.TotalStars: return (ulong)BestStars(p).Values.Sum(s => (long)s);
+            case Track.TrapTier2: return p.Owned.Any(o => GameData.TrapGear.Contains(o.Key) && o.Value.Strength >= 1) ? 1u : 0u;
+            case Track.TrapsTier7: return (ulong)p.Owned.Count(o => GameData.TrapGear.Contains(o.Key) && o.Value.Strength >= GameData.MaxTrapStrength);
+            case Track.PartsInTraps: return (ulong)p.TrapParts.Count(t => t.Value.Skip(1).Any(x => x != 0));
+            case Track.ThreePartsInTrap: return p.TrapParts.Any(t => t.Value.Skip(1).Count(x => x != 0) >= 3) ? 1u : 0u;
+            case Track.StarterHeroWins:
+                return (ulong)ServerConfig.Current.Progression.StarterHeroes.Count(n =>
+                    p.Heroes.TryGetValue(HeroGuid(n), out var t) && t.Wins > 0);
+            case Track.LoginDays: return p.LoginDaysTotal;
+            case Track.EndlessWaves: return p.MapResults.Select(r => (ulong)r.BestWaves).DefaultIfEmpty(0ul).Max();
+            case Track.ChallengeWins: return (ulong)p.MapResults.Count(r => r.Won && Challenges.IsChallengeMap(r.Map));
+            case Track.ChallengeStars:
+                return (ulong)p.MapResults.Where(r => Challenges.IsChallengeMap(r.Map)).GroupBy(r => r.Map).Sum(g => (long)g.Max(r => r.Stars));
+            case Track.ChestsOpened: return p.ChestsOpened;
+            case Track.Lifetime: return (ulong)Math.Max(0, Stat(d.Stat));
+            case Track.BestInMatch:
+            case Track.HeroLifetime: return (ulong)Math.Max(0, p.AchievementProgress.GetValueOrDefault(d.Id));
+            default: return 0;
+        }
+    }
+
+    // Per-match achievements: the best single-match values and hero lifetime totals.
+    public static void RecordMatch(ulong hero, MatchStats st)
+    {
+        if (st == null || st.Count == 0) return;
+        string heroName = Progression.Heroes.TryGetValue(hero, out var h) ? h.Name : "";
+        double Get(string k) => k == "Damage" ? st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt") : st.Get(k);
+        PlayerState.Mutate(p =>
+        {
+            foreach (Def d in Catalog.Where(d => d.Track is Track.BestInMatch or Track.HeroLifetime))
+            {
+                if (d.Hero != null && !string.Equals(d.Hero, heroName, StringComparison.OrdinalIgnoreCase)) continue;
+                double v = Get(d.Stat), cur = p.AchievementProgress.GetValueOrDefault(d.Id);
+                p.AchievementProgress[d.Id] = d.Track == Track.BestInMatch ? Math.Max(cur, v) : cur + v;
+            }
+        });
+    }
+
+    private static AchievementForNetwork ToNetwork(Def d, PlayerState p)
+    {
+        ulong target = Target(d), v = Math.Min(Value(d, p), target);
+        bool done = p.AchievementsDone.Contains(d.Id) || v >= target;
+        if (done) v = target;
+        return new AchievementForNetwork
+        {
+            AchievementGUID = d.Id, Completed = done,
+            AchievementTasksForNetwork = new List<AchievementTaskForNetwork>
+            {
+                new() { TaskGUID = TaskId, Completed = done, Numerator = v, Denominator = target },
+            },
+        };
+    }
+
+    // Marks newly completed achievements (their rewards go to the inbox) and returns them.
+    private static List<Def> Update()
+    {
+        var newly = new List<Def>();
+        PlayerState.Mutate(p =>
+        {
+            foreach (Def d in Catalog)
+            {
+                if (p.AchievementsDone.Contains(d.Id) || d.Track == Track.None || Value(d, p) < Target(d)) continue;
+                p.AchievementsDone.Add(d.Id);
+                newly.Add(d);
+                if (d.Title != 0)
+                    p.PendingChests.Add(new PlayerState.PendingChest
+                    {
+                        Id = ++p.LastMessageId, Kind = PlayerState.ChestKind.Achievement, AchievementId = d.Id, Created = DateTime.UtcNow,
+                    });
+            }
+        });
+        foreach (Def d in newly)
+            Log.Info($"Achievement complete: {d.Id}{(d.Title != 0 ? " (title reward waiting in the inbox)" : "")}");
+        return newly;
+    }
+
+    // Everything for the Dashboard at login: the definitions, then the player's progress.
+    public static IEnumerable<BotNetMessage> LoginPackets(Session s)
+    {
+        Update();
+        yield return Reply.Push(s, Definitions());
+        yield return Reply.Push(s, ProgressPush());
+    }
+
+    public static PushPlayerAchievements ProgressPush()
+    {
+        var p = PlayerState.Current;
+        return new PushPlayerAchievements { Achievements = Catalog.Select(d => ToNetwork(d, p)).ToList() };
+    }
+
+    // After anything that can move an achievement: the progress (the Dashboard shows the popups
+    // itself) and the inbox messages of rewards just earned.
+    public static IEnumerable<BotNetMessage> Pushes(Session s)
+    {
+        var newly = Update();
+        var list = new List<BotNetMessage> { Reply.Push(s, ProgressPush()) };
+        var ids = newly.Select(d => d.Id).ToHashSet();
+        var msgs = PlayerState.Current.PendingChests.Where(c => c.Kind == PlayerState.ChestKind.Achievement && ids.Contains(c.AchievementId)).ToList();
+        if (msgs.Count > 0) list.Add(Reply.Push(s, Handlers.MessagesPush(msgs)));
+        return list;
+    }
+
+    // ------------------------------------------------------------ rewards
+
+    public static NetworkPlayerMessage ToMessage(PlayerState.PendingChest c)
+    {
+        Def d = DefOf(c.AchievementId);
+        return new NetworkAchievementAwardMessage
+        {
+            PlayerMessageID = c.Id, AchievementGUID = c.AchievementId,
+            Items = new List<BaseAwardItem> { d != null ? RewardOf(d) : new AchievementAward { AchievementGUID = c.AchievementId, Awards = new() } },
+        };
+    }
+
+    // Claiming the inbox message: the title becomes owned.
+    public static void Claim(PlayerState.PendingChest c)
+    {
+        Def d = DefOf(c.AchievementId);
+        PlayerState.Mutate(p =>
+        {
+            if (d?.Title is ulong t and not 0 && !p.Owned.ContainsKey(t)) p.Owned[t] = new PlayerState.OwnedItem { Count = 1, New = true };
+            p.PendingChests.RemoveAll(x => x.Id == c.Id);
+        });
+        Log.Info($"Achievement {c.AchievementId} reward claimed" + (d?.Title is ulong tt and not 0 ? $": title {tt}" : ""));
+    }
+}
