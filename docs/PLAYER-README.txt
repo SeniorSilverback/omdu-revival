@@ -105,7 +105,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      4B3D01C53A3138093EFF9554219F0E51EE8FCF30D48F8E161D672131B484813A
+  x3daudio1_7.dll      2B9E38D6C49FA2009247113B7B1CF0A8084DAC0F7D2FB86EBEED1B4E69933168
   SpitfireOMDU64.exe   05AD03D8A2BC3F6D3787F4D84695AF2897270E6460BDBB0C2426FBBB0504FFCC
   SpitfireOMDU32.exe   6E286FC611989F46CB67BAB32975820ED54E657E4AB0EA95DBEA663767369642
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -173,10 +173,15 @@ Works:
     officers, removing members, handing over leadership.
   - Chat: Global, Guild, Party, whispers, and the lobby chat. Chat isn't saved: only players
     online see it.
+  - Chaos Trials: one free key per difficulty you have reached, keys from the Store (with two
+    rerolls) and now and then after a won match. Each key is a run of up to 12 tiers on random
+    maps with random conditions, and 3 lives. Winning a tier gives Chaos chests and moves the key
+    up; the score adds up on the Chaos leaderboard.
 
 Known limits:
-  - Chaos Trials and Sabotage don't work yet (Sabotage cards other than the free basic ones come
-    with Sabotage).
+  - Sabotage doesn't work yet (Sabotage cards other than the free basic ones come with Sabotage).
+  - Chaos Trials are solo for now: playing a key together with friends isn't done yet. Keys are
+    not part of the daily login rewards.
   - Map leaderboards show only your own best score.
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest

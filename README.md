@@ -22,8 +22,10 @@ Download `OMDU-Revival.zip` from the [Releases](../../releases) page, extract it
 - Chests, daily quests, daily login rewards, achievements, weekly challenges, leaderboards
 - The Store, including consumables that are used up in matches
 - Multiplayer: accounts, friends, parties of up to 3, guilds, chat
+- Chaos Trials (solo): keys with the game's own random maps and conditions, tiers, lives, Chaos
+  chests, the Chaos leaderboard, keys from the Store with rerolls, and keys found after matches
 
-Not done yet: Sabotage and Chaos Trials (in progress).
+Not done yet: Sabotage, and Chaos Trials with friends.
 
 ## Building
 
