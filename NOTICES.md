@@ -35,6 +35,13 @@ https://github.com/trumank/omdu-hook
 `server/Data/skins.json` (skin class names) come from Project Rechained
 (TimeMaster18/OMDU-SinglePlayer), licensed under the GNU GPL v3, the same licence as this project.
 
+## DK's OMDUWorld (GPLv3)
+
+The Chaos Trials work in `launcher/omdu_hook.c` follows findings from DK's OMDUWorld project,
+licensed under the GNU GPL v3: replaying the host hero's early "pawn spawned" event once the
+modifiers are set, and letting trap price changes run on the host. Their Chaos research also
+guides the server's key rules.
+
 ## OMDUC_EMU_CSharp (Unlicense)
 
 `source/server/Server/LegacyHandlers.cs` is ported from pnill/OMDUC_EMU_CSharp, released into

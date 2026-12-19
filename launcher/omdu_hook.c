@@ -301,12 +301,189 @@ static uint8_t *g_ending_tramp;
 static struct { void **vt; set_ending_t orig; } g_ending_vts[8];
 static int g_ending_nvts;
 
+/* ---- Chaos Trials.
+ * The official servers put the chosen Chaos modifiers into the match through an RServerManager
+ * object that this build of the game never creates, so we do it ourselves. For a Chaos match the
+ * OMDU server writes the modifiers to omdu_chaos.txt next to SpitfireGame.exe (one archetype path
+ * per line, e.g. KeystoneModifiers.OneRiftPoint.OneRiftPoint); the tier and lives come through the
+ * game's DefaultOfflineKeystone* settings. When the match sets its final wave (inside
+ * SetOnslaughtInfo, where the online flow also set the modifiers) we:
+ *  1. load KeystoneModifiers_SF, the package with the modifiers (UObject::LoadPackage);
+ *  2. call URKeystoneManager::SetKeystoneModifiers with the list, which turns on Chaos mode,
+ *     applies game-start modifiers and registers the rest for their events;
+ *  3. replay the host hero's "pawn spawned" event, which fired during map load before the
+ *     modifiers existed (fix found by DK's OMDUWorld, GPLv3);
+ *  4. let trap price changes run on the host (also from DK's OMDUWorld);
+ *  5. fill GRI.KeystoneModifiers[16], the Tab screen's "Conditions", and tell the HUD. */
+#define RVA_LOAD_PACKAGE          0xf7be0    /* UObject::LoadPackage(outer, name, flags) */
+#define RVA_STATIC_FIND_OBJECT    0xe75b0    /* UObject::StaticFindObject(class, outer, name, exact) */
+#define RVA_SET_KEYSTONE_MODS     0xe0bcf0   /* URKeystoneManager::SetKeystoneModifiers(TArray<FString>&) */
+#define RVA_PROCESS_TRIGGER       0xe05750   /* URKeystoneManager::ProcessTriggerEvent(type, actor, data) */
+#define RVA_SINGLETON_FIRE_EVENT  0xee6400   /* ARSingletonManager::FireEvent(id, actor, data) */
+#define RVA_PAWN_PLAYER_VTABLE    0x1f99160  /* ARPawnPlayer's vtable: every hero has it */
+#define OFF_KEYSTONE_PROTO_MODS   0xa4       /* URKeystoneManager::ProtoModifiers (TArray) */
+#define KAT_PAWN_SPAWNED          1
+#define MAX_CHAOS_MODS            16
+typedef void *(*load_package_t)(void *outer, const wchar_t *name, uint32_t flags);
+typedef void *(*find_object_t)(void *cls, void *outer, const wchar_t *name, uint32_t exact);
+typedef struct { const wchar_t *data; int32_t num, max; } fstring_t;
+typedef struct { fstring_t *data; int32_t num, max; } fstring_array_t;
+typedef void (*set_mods_t)(void *mgr, fstring_array_t *list);
+typedef void (*process_trigger_t)(void *mgr, int32_t type, void *actor, void *data);
+typedef void (*fire_event_t)(void *self, uint8_t id, void *actor, void *data);
+
+static char g_chaos_file[MAX_PATH];
+static int g_chaos_done, g_chaos_ready;
+static void *g_early_hero, *g_early_hero_data;
+static uint8_t *g_fire_tramp;
+
+static int is_hero(void *actor) { return *(uintptr_t *)actor == g_base + RVA_PAWN_PLAYER_VTABLE; }
+
+/* Remember the first hero spawn that happens before the modifiers are set; always pass it on. */
+static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
+{
+    if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
+    {
+        g_early_hero = actor;
+        g_early_hero_data = data;
+    }
+    ((fire_event_t)g_fire_tramp)(self, id, actor, data);
+}
+
+static void install_chaos_spawn_hook(void)
+{
+    static const uint8_t head[15] = { 0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_SINGLETON_FIRE_EVENT);
+    if (memcmp(fn, head, sizeof head)) { logf_("chaos: unexpected code at FireEvent, hero catch-up not installed"); return; }
+    g_fire_tramp = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_fire_tramp) return;
+    memcpy(g_fire_tramp, head, sizeof head);
+    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t ret = (uint64_t)(uintptr_t)(fn + sizeof head);
+    memcpy(back + 6, &ret, 8);
+    memcpy(g_fire_tramp + sizeof head, back, sizeof back);
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&hooked_fire_event;
+    memcpy(j + 6, &t, 8);
+    if (!write_code((uintptr_t)fn, j, sizeof j)) logf_("chaos: hero catch-up FAILED to install");
+}
+
+/* ARPlayerController::ClientAdd/RemoveResourceCostModifier only apply when NetMode == NM_Client (3);
+ * on the host (listen server, 2) the change was recorded but never applied. */
+static void allow_cost_modifiers_on_host(void)
+{
+    static const uintptr_t sites[2] = { 0xfb3ea2, 0xfb6e91 };
+    static const uint8_t stock[3] = { 0x83, 0xf8, 0x03 }, host[3] = { 0x83, 0xf8, 0x02 };
+    for (int i = 0; i < 2; i++)
+    {
+        uint8_t *at = (uint8_t *)(g_base + sites[i]);
+        if (memcmp(at, host, 3) && memcmp(at, stock, 3)) { logf_("chaos: unexpected code at %#llx, price changes stay off", (unsigned long long)sites[i]); return; }
+    }
+    for (int i = 0; i < 2; i++) write_code(g_base + sites[i], host, 3);
+}
+
+/* Reads omdu_chaos.txt: one modifier path per line. Returns how many were read. */
+static int read_chaos_file(wchar_t paths[MAX_CHAOS_MODS][160])
+{
+    FILE *f = fopen(g_chaos_file, "r");
+    if (!f) return 0;
+    char line[256];
+    int n = 0;
+    while (n < MAX_CHAOS_MODS && fgets(line, sizeof line, f))
+    {
+        char *e = line + strlen(line);
+        while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+        char *b = line;
+        while (*b == ' ' || *b == '\t') b++;
+        if (!*b || *b == '#') continue;
+        if ((unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) b += 3;
+        MultiByteToWideChar(CP_UTF8, 0, b, -1, paths[n], 160);
+        n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static void chaos_setup(void *gri)
+{
+    if (g_chaos_done) return;
+    g_chaos_done = 1;
+    static wchar_t paths[MAX_CHAOS_MODS][160];
+    int npaths = read_chaos_file(paths);
+    if (npaths == 0) return;                     /* not a Chaos match */
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* joined friends get it all from the host */
+
+    void *pkg = ((load_package_t)(g_base + RVA_LOAD_PACKAGE))(0, L"KeystoneModifiers_SF", 0x2002);
+    void *mgr = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RKeystoneManager_0", 0);
+    if (!pkg || !mgr) { logf_("chaos: modifier package %p / manager %p missing, no modifiers", pkg, mgr); return; }
+
+    static fstring_t items[MAX_CHAOS_MODS];
+    for (int i = 0; i < npaths; i++) { items[i].data = paths[i]; items[i].num = items[i].max = (int32_t)wcslen(paths[i]) + 1; }
+    fstring_array_t list = { items, npaths, npaths };
+    ((set_mods_t)(g_base + RVA_SET_KEYSTONE_MODS))(mgr, &list);
+    g_chaos_ready = 1;
+
+    TArray *mods = (TArray *)((uint8_t *)mgr + OFF_KEYSTONE_PROTO_MODS);
+    logf_("chaos: %d of %d modifiers set", mods->num, npaths);
+    if (mods->num <= 0) return;
+
+    if (info[OFF_WORLDINFO_NET_MODE] == 2) allow_cost_modifiers_on_host();
+    if (g_early_hero)
+        ((process_trigger_t)(g_base + RVA_PROCESS_TRIGGER))(mgr, KAT_PAWN_SPAWNED, g_early_hero, g_early_hero_data);
+
+    /* GRI.KeystoneModifiers[16] (the Tab screen's Conditions) holds the modifier archetypes. */
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    if (!glog) return;
+    void *arch[MAX_CHAOS_MODS];
+    int narch = 0;
+    for (int i = 0; i < npaths; i++)
+    {
+        void *a = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, paths[i], 0);
+        if (a) arch[narch++] = a;
+    }
+    if (narch == 0) { logf_("chaos: modifier archetypes not found, Conditions stay empty"); return; }
+    /* Where the property lives: find the UProperty "KeystoneModifiers" inside the GRI's class (or a
+     * parent class: UObject::Class +0x50, UStruct::SuperStruct +0x78); UProperty::Offset is at +0x8c. */
+    int off = -1;
+    void *cls = *(void **)((uint8_t *)gri + 0x50);
+    for (int depth = 0; cls && depth < 16 && off < 0; depth++)
+    {
+        void *prop = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"KeystoneModifiers", 0);
+        if (prop) off = *(int32_t *)((uint8_t *)prop + 0x8c);
+        cls = *(void **)((uint8_t *)cls + 0x78);
+    }
+    if (off <= 0 || off > 0x10000) off = -1;
+    wchar_t cmd[256];
+    swprintf(cmd, 256, L"SET RGameReplicationInfo KeystoneModifiers %ls", paths[0]);
+    ((static_exec_t)(g_base + RVA_STATIC_EXEC))(cmd, glog);
+    if (off < 0) { logf_("chaos: Conditions list not found, only the first shows"); return; }
+    /* Safety: write only if SET's value really is at that offset. */
+    void *seen = *(void **)((uint8_t *)gri + off);
+    if (seen != arch[0])
+    {
+        logf_("chaos: Conditions offset %#x holds %p, expected %p; left alone", (unsigned)off, seen, arch[0]);
+        return;
+    }
+    for (int i = 0; i < MAX_CHAOS_MODS; i++) *(void **)((uint8_t *)gri + off + i * 8) = i < narch ? arch[i] : 0;
+    logf_("chaos: Conditions list at GRI+%#x, %d shown", (unsigned)off, narch);
+    void **vt = *(void ***)gri;
+    static const wchar_t *events[] = { L"KeystoneModifiers", L"KeystoneMode", L"KeystoneTier" };
+    for (int i = 0; i < 3; i++)
+    {
+        uint64_t name = 0;
+        ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&name, events[i], 1, 1);
+        ((replicated_event_t)vt[VT_REPLICATED_EVENT])(gri, name, 0);
+    }
+}
+
 static void gri_set_ending_wave(void *self, int value)
 {
     void **vt = *(void ***)self;
     set_ending_t orig = 0;
     for (int i = 0; i < g_ending_nvts; i++) if (g_ending_vts[i].vt == vt) orig = g_ending_vts[i].orig;
     if (orig) orig(self, value);
+    chaos_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
     {
@@ -392,6 +569,7 @@ static void install(void)
         install_spaz_fix();
         install_dying_hook();
         install_ending_wave_fix();
+        install_chaos_spawn_hook();
     }
 }
 
@@ -407,6 +585,7 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         char *slash = strrchr(exe, '\\');
         if (slash) *slash = 0;
         snprintf(g_log, sizeof g_log, "%s\\omdu_hook.txt", exe);
+        snprintf(g_chaos_file, sizeof g_chaos_file, "%s\\omdu_chaos.txt", exe);
         /* Like the original: run once the main thread is idle, after the exe is fully loaded. */
         QueueUserAPC(apc_init, GetCurrentThread(), 0);
     }
