@@ -73,7 +73,7 @@ Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config
 
     x86_64-w64-mingw32-gcc -O2 -municode -mwindows -I. SpitfireOMDU.c -o SpitfireOMDU64.exe -lws2_32 -lshell32
     i686-w64-mingw32-gcc   -O2 -municode -mwindows -I. SpitfireOMDU.c -o SpitfireOMDU32.exe -lws2_32 -lshell32
-    x86_64-w64-mingw32-gcc -O2 -shared omdu_hook.c -o x3daudio1_7.dll
+    x86_64-w64-mingw32-gcc -O2 -shared omdu_hook.c -o x3daudio1_7.dll -lwinmm
 
 The hook checks the game's code at every address before patching, and does nothing on an unknown
 build. The addresses are for the final Steam build.
