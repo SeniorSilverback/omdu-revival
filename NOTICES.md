@@ -42,6 +42,10 @@ licensed under the GNU GPL v3: replaying the host hero's early "pawn spawned" ev
 modifiers are set, and letting trap price changes run on the host. Their Chaos research also
 guides the server's key rules.
 
+The Sabotage work (in progress) follows their findings too: calling the game's own head-to-head
+start-up (RSingletonManager.InitHeadToHead), the addresses for the dedicated server loop that the
+retail game is missing, and the format of the Sabotage card lists.
+
 ## OMDUC_EMU_CSharp (Unlicense)
 
 `source/server/Server/LegacyHandlers.cs` is ported from pnill/OMDUC_EMU_CSharp, released into
