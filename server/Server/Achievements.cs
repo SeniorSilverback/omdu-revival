@@ -35,7 +35,7 @@ public static class Achievements
         Prologue, TierUnlocked,
         ThreeStarTier, FiveStarAll, TotalStars,
         TrapTier2, TrapsTier7, PartsInTraps, ThreePartsInTrap,
-        StarterHeroWins, LoginDays, ChestsOpened,
+        StarterHeroWins, LoginDays, ChestsOpened, SabotageCardUse,
         ChallengeWins, ChallengeStars,   // weekly challenges: wins, best stars added up
         EndlessWaves,                    // most waves defeated in one Endless match
         ChaosWins,                       // Chaos Trial tiers won
@@ -49,7 +49,8 @@ public static class Achievements
 
     public sealed record Def(ulong Id, eAchievementCategory Category, string Icon, ulong Target,
                              Track Track = Track.None, string Stat = null, string Hero = null, uint Arg = 0, ulong Title = 0,
-                             uint Chest = 0);   // Chest: a tier chest reward (1 Apprentice .. 4 Rift Lord)
+                             uint Chest = 0,    // Chest: a tier chest reward (1 Apprentice .. 4 Rift Lord)
+                             ulong Item = 0);   // Item: an item given on claim (the infinite Sabotage cards)
 
     private const eAchievementCategory G = eAchievementCategory.General, H = eAchievementCategory.Hero,
         S = eAchievementCategory.Stars, D = eAchievementCategory.Dashboard, I = eAchievementCategory.InGame,
@@ -185,13 +186,13 @@ public static class Achievements
         new(1108, G, "ico_ach_win_ten_sabotage", 10, Track.SabotageWins),
         new(1109, G, "ico_ach_win_twentyfive_sabotage", 25, Track.SabotageWins),
         new(1110, G, "ico_ach_win_hundred_sabotage", 100, Track.SabotageWins),
-        new(1114, G, "ico_ach_use_unchained_scrollE", 150),
-        new(1115, G, "ico_ach_use_tubiforeE", 50),
-        new(1116, G, "ico_ach_use_swifty", 75),
-        new(1117, G, "ico_ach_use_bomb", 50),
-        new(1118, G, "ico_ach_use_unstable_rift", 35),
-        new(1119, G, "ico_ach_use_kobold_pups", 25),
-        new(1120, G, "ico_ach_use_hire_merc", 75),
+        new(1114, G, "ico_ach_use_unchained_scrollE", 150, Track.SabotageCardUse, Stat: "unchainedteam_unchainedscroll", Item: 102220),
+        new(1115, G, "ico_ach_use_tubiforeE", 50, Track.SabotageCardUse, Stat: "tubifore_regular", Item: 102208),
+        new(1116, G, "ico_ach_use_swifty", 75, Track.SabotageCardUse, Stat: "swiftyhooves_regular", Item: 102204),
+        new(1117, G, "ico_ach_use_bomb", 50, Track.SabotageCardUse, Stat: "spell_thebomb_a2p_r", Item: 102216),
+        new(1118, G, "ico_ach_use_unstable_rift", 35, Track.SabotageCardUse, Stat: "unstablerift_random", Item: 102217),
+        new(1119, G, "ico_ach_use_kobold_pups", 25, Track.SabotageCardUse, Stat: "koboldpup_med", Item: 102212),
+        new(1120, G, "ico_ach_use_hire_merc", 75, Track.SabotageCardUse, Stat: "spell_spawnrandommerc", Item: 102215),
         new(1130, H, "ico_ach_deadeye_bombA", 5_000),
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
         new(1132, H, "ico_ach_deadeye_use_dashA", 500),
@@ -205,6 +206,8 @@ public static class Achievements
     };
 
     public static IEnumerable<ulong> RewardTitles => Catalog.Where(d => d.Title != 0).Select(d => d.Title);
+    // Items that only come from achievements (the infinite Sabotage cards): locked until claimed.
+    public static readonly HashSet<ulong> RewardItems = Catalog.Where(d => d.Item != 0).Select(d => d.Item).ToHashSet();
     private static Def DefOf(ulong id) => Catalog.FirstOrDefault(d => d.Id == id);
 
     // ------------------------------------------------------------ definitions for the Dashboard
@@ -219,7 +222,7 @@ public static class Achievements
     private static AchievementAward RewardOf(Def d) => new()
     {
         AchievementGUID = d.Id, GameStateID = Guid.Empty,
-        Awards = d.Title != 0 ? new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } }
+        Awards = d.Title != 0 || d.Item != 0 ? new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title != 0 ? d.Title : d.Item, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } }
             : d.Chest != 0 ? new List<BaseAwardEntry> { new ChestAward { EventChestGUID = d.Chest, Quantity = 1, HardAwardType = HardAwardTypes.EventChest } }
             : new List<BaseAwardEntry>(),
     };
@@ -280,6 +283,7 @@ public static class Achievements
             case Track.ChaosWins: return p.ChaosTrialsWon;
             case Track.AccountLevel: return p.Level >= d.Arg ? 1u : 0u;
             case Track.SabotageWins: return p.SabotageWins;
+            case Track.SabotageCardUse: return p.SabotageCardUses.GetValueOrDefault(d.Stat ?? "");
             case Track.SabotageRank: return p.SabotageMmr >= 0 && Sabotage.RankIndex(p.SabotageMmr) >= d.Arg ? 1u : 0u;
             case Track.Lifetime: return (ulong)Math.Max(0, Stat(d.Stat));
             case Track.BestInMatch:
@@ -331,7 +335,7 @@ public static class Achievements
                 if (p.AchievementsDone.Contains(d.Id) || d.Track == Track.None || Value(d, p) < Target(d)) continue;
                 p.AchievementsDone.Add(d.Id);
                 newly.Add(d);
-                if (d.Title != 0 || d.Chest != 0)
+                if (d.Title != 0 || d.Chest != 0 || d.Item != 0)
                     p.PendingChests.Add(new PlayerState.PendingChest
                     {
                         Id = ++p.LastMessageId, Kind = PlayerState.ChestKind.Achievement, AchievementId = d.Id, Bucket = d.Chest, Created = DateTime.UtcNow,
@@ -339,7 +343,7 @@ public static class Achievements
             }
         });
         foreach (Def d in newly)
-            Log.Info($"Achievement complete: {d.Id}{(d.Title != 0 ? " (title reward waiting in the inbox)" : d.Chest != 0 ? " (chest reward waiting in the inbox)" : "")}");
+            Log.Info($"Achievement complete: {d.Id}{(d.Title != 0 ? " (title reward waiting in the inbox)" : d.Chest != 0 ? " (chest reward waiting in the inbox)" : d.Item != 0 ? " (card reward waiting in the inbox)" : "")}");
         return newly;
     }
 
@@ -388,8 +392,9 @@ public static class Achievements
         PlayerState.Mutate(p =>
         {
             if (d?.Title is ulong t and not 0 && !p.Owned.ContainsKey(t)) p.Owned[t] = new PlayerState.OwnedItem { Count = 1, New = true };
+            if (d?.Item is ulong it and not 0 && !p.Owned.ContainsKey(it)) p.Owned[it] = new PlayerState.OwnedItem { Count = 1, New = true };
             p.PendingChests.RemoveAll(x => x.Id == c.Id);
         });
-        Log.Info($"Achievement {c.AchievementId} reward claimed" + (d?.Title is ulong tt and not 0 ? $": title {tt}" : ""));
+        Log.Info($"Achievement {c.AchievementId} reward claimed" + (d?.Title is ulong tt and not 0 ? $": title {tt}" : d?.Item is ulong ii and not 0 ? $": item {ii}" : ""));
     }
 }

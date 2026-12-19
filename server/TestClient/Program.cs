@@ -213,7 +213,7 @@ if (args.Length > 1 && args[1] == "--sabotage")
         Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
         Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1500);
         Console.WriteLine($"== sabotage {res}, join key {joinKey}");
-        using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={res}&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,WaveCount:7,baseKillScore:4520,comboScore:2310.5,DeathScoreMultiplier:8,TimeScoreMultiplier:444,RiftPointScoreMultiplier:4,WaveScoreMultiplier:0,TotalDynamicScore:6969603,ParTimeForStar:300").Wait();
+        using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={res}&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,Used_koboldpup_med:15,Used_kobolds_small:4,WaveCount:7,baseKillScore:4520,comboScore:2310.5,DeathScoreMultiplier:8,TimeScoreMultiplier:444,RiftPointScoreMultiplier:4,WaveScoreMultiplier:0,TotalDynamicScore:6969603,ParTimeForStar:300").Wait();
         Drain(2500);
         Send(new RequestLobbyLeave { LobbyID = lobbyId }); Drain(500);
     }

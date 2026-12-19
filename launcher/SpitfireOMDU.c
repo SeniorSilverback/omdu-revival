@@ -257,6 +257,64 @@ static void read_stats_block(const char *buf)
             if (n > 0 && used + n < sizeof g_stats) used += n;
         }
 
+    /* Sabotage cards played, per player, for the card achievements: the game logs
+         Log: <player name> used Kobolds_Small.Kobolds_Small
+         Log: Adding head to head usage for Kobolds_Small.Kobolds_Small 1
+       and the second line marks a Sabotage card. Added to that player's stats as Used_<card>:<n>. */
+    for (const char *l = buf; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL)
+    {
+        const char *nl = strchr(l, '\n');
+        if (!nl) continue;
+        const char *u = NULL;
+        for (const char *q = l; q + 6 <= nl; q++) if (!memcmp(q, " used ", 6)) { u = q; break; }
+        if (!u) continue;
+        static const char mark[] = "Adding head to head usage";
+        const char *nx = nl + 1, *nxe = strchr(nx, '\n');
+        if (!nxe) nxe = nx + strlen(nx);
+        int marked = 0;
+        for (const char *q = nx; q + sizeof mark - 1 <= nxe; q++) if (!memcmp(q, mark, sizeof mark - 1)) { marked = 1; break; }
+        if (!marked) continue;
+        const char *lg = NULL;
+        for (const char *q = l; q + 5 <= u; q++) if (!memcmp(q, "Log: ", 5)) { lg = q; break; }
+        if (!lg) continue;
+        char name[64], card[64];
+        snprintf(name, sizeof name, "%.*s", (int)(u - (lg + 5)), lg + 5);
+        const char *c = u + 6, *ce = nl, *dot = NULL;
+        for (const char *q = c; q < ce; q++) if (*q == '.') dot = q;
+        if (dot) c = dot + 1;
+        while (ce > c && (ce[-1] == '\r' || ce[-1] == ' ')) ce--;
+        if (ce - c <= 0 || ce - c >= (int)sizeof card) continue;
+        int ok = 1;
+        for (const char *q = c; q < ce; q++) if (!isalnum((unsigned char)*q) && *q != '_') ok = 0;
+        if (!ok) continue;
+        snprintf(card, sizeof card, "%.*s", (int)(ce - c), c);
+        for (char *q = card; *q; q++) *q = (char)tolower((unsigned char)*q);
+        for (int i = 0; i < g_npri; i++)
+        {
+            if (strcmp(g_pri[i].name, name)) continue;
+            /* add 1 to Used_<card> in this player's stats, or append it */
+            char key[80]; snprintf(key, sizeof key, "Used_%s:", card);
+            char *at = NULL;
+            for (char *q = g_pri[i].stats; (q = strstr(q, key)) != NULL; q++)
+                if (q == g_pri[i].stats || q[-1] == ',') { at = q; break; }
+            if (at)
+            {
+                char *v = at + strlen(key), *ve = v; while (*ve >= '0' && *ve <= '9') ve++;
+                char rest[2000]; snprintf(rest, sizeof rest, "%s", ve);
+                int n = atoi(v) + 1;
+                snprintf(v, sizeof g_pri[i].stats - (size_t)(v - g_pri[i].stats), "%d%s", n, rest);
+                g_pri[i].used = strlen(g_pri[i].stats);
+            }
+            else
+            {
+                int n = snprintf(g_pri[i].stats + g_pri[i].used, sizeof g_pri[i].stats - g_pri[i].used, "%s%s1", g_pri[i].used ? "," : "", key);
+                if (n > 0 && g_pri[i].used + n < sizeof g_pri[i].stats) g_pri[i].used += n;
+                else g_pri[i].stats[g_pri[i].used] = 0;
+            }
+            break;
+        }
+    }
+
     /* Every player, for the server to hand out party results: "S<account>~stats;" by the account
        number our server wrote into the player's character data, or "N<name>~stats;" without it. */
     size_t pu = 0;

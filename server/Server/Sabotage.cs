@@ -58,6 +58,18 @@ public static class Sabotage
     public static double MmrOf(Accounts.Account a) =>
         a == null ? ServerConfig.Current.Sabotage.StartMmr : Accounts.With(a, () => PlayerState.Current.SabotageMmr is double m && m >= 0 ? m : ServerConfig.Current.Sabotage.StartMmr);
 
+    // Sabotage cards the current account played in a match (Used_<card> from the launcher), for the
+    // card achievements (1114-1120).
+    public static void RecordCardUses(MatchStats st)
+    {
+        if (st == null) return;
+        var used = st.Values.Where(kv => kv.Key.StartsWith("Used_", StringComparison.OrdinalIgnoreCase) && kv.Value > 0)
+                            .Select(kv => (Card: kv.Key[5..].ToLowerInvariant(), N: (uint)Math.Round(kv.Value))).ToList();
+        if (used.Count == 0) return;
+        PlayerState.Mutate(p => { foreach (var (card, n) in used) p.SabotageCardUses[card] = p.SabotageCardUses.GetValueOrDefault(card) + n; });
+        Log.Info("  Sabotage cards played: " + string.Join(", ", used.Select(u => $"{u.Card} x{u.N}")));
+    }
+
     // One result for the current account: wins and games counted, rating moved against the other team.
     public sealed class Outcome { public double Before, After; public bool Won; public string RankBefore, RankAfter; }
     public static Outcome Settle(bool won, double opponents)

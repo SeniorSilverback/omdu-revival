@@ -109,6 +109,7 @@ public sealed class PlayerState
     public double SabotageMmr { get; set; } = -1;   // -1 = not ranked yet (no Sabotage match played)
     public uint SabotageGames { get; set; }
     public uint SabotageWins { get; set; }
+    public Dictionary<string, uint> SabotageCardUses { get; set; } = new();   // card (archetype, lower case) -> times played
     public sealed class PendingChest
     {
         public ulong Id { get; set; }

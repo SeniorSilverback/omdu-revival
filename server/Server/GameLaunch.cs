@@ -264,7 +264,7 @@ public static class GameLaunch
     public static List<string> SabotageCards(List<Decks.Card> cards)
     {
         static string T(ulong g) => GameData.Items.TryGetValue(g, out var ci) && !string.IsNullOrEmpty(ci.Template) ? ci.Template : null;
-        var list = cards.Where(c => Consumables.All.TryGetValue(c.ItemGuid, out var cc) && cc.Sabotage)
+        var list = cards.Where(c => Consumables.All.TryGetValue(c.ItemGuid, out var cc) && cc.Sabotage && Consumables.Owns(c.ItemGuid))
             .OrderBy(c => c.Slot).Select(c => T(c.ItemGuid)).Where(t => t != null).Distinct().ToList();
         foreach (var basic in Consumables.All.Values.Where(c => c.Sabotage && c.Infinite).OrderBy(c => c.Guid))
         {
@@ -483,7 +483,7 @@ public static class GameLaunch
             if (!ownRecords) stars = 0;
             bool firstHeroWin = ownRecords && won && !PlayerState.Current.MapResults.Any(r => r.Hero == match.Hero && r.Map == match.Map && r.Won);
             uint oldBestStars = PlayerState.Current.MapResults.Where(r => r.Map == match.Map).Select(r => r.Stars).DefaultIfEmpty(0u).Max();
-            if (sabotage) sabotageResult = Sabotage.Settle(won, sabotageInfo.Opponents);
+            if (sabotage) { sabotageResult = Sabotage.Settle(won, sabotageInfo.Opponents); Sabotage.RecordCardUses(stats); }
             if (ownRecords) PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
             Achievements.RecordMatch(match.Hero, stats);
             playedMap = match.Map;

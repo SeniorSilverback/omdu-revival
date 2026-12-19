@@ -102,15 +102,21 @@ public static class Consumables
         return (int)Math.Min((uint)limit, Count(guid));
     }
 
+    // Whether the current account may take this consumable into a match.
+    public static bool Owns(ulong guid) => IsOwnedInfinite(guid) || Count(guid) > 0;
+
     private static bool IsOwnedInfinite(ulong guid) =>
-        All.TryGetValue(guid, out var i) && i.Infinite && (i.Sabotage || PlayerState.Current.Owned.ContainsKey(guid));
+        All.TryGetValue(guid, out var i) && i.Infinite && (FreeSabotage(i) || PlayerState.Current.Owned.ContainsKey(guid));
+
+    // Infinite Sabotage cards everyone has, apart from the ones that are achievement rewards.
+    private static bool FreeSabotage(Info i) => i.Sabotage && !Achievements.RewardItems.Contains(i.Guid);
 
     // Inventory entry as the Dashboard should see it.
     public static InventoryEntry Apply(InventoryEntry e)
     {
         if (e.InventoryProtoType != eInventoryProtoType.Consumable || !All.TryGetValue(e.InventoryProtoGUID, out Info info)) return e;
         bool own; ulong count;
-        if (info.Infinite) { own = info.Sabotage || PlayerState.Current.Owned.ContainsKey(info.Guid); count = own ? 1UL : 0UL; }
+        if (info.Infinite) { own = FreeSabotage(info) || PlayerState.Current.Owned.ContainsKey(info.Guid); count = own ? 1UL : 0UL; }
         else if (info.Sabotage) { own = false; count = 0; }      // from Consumable Chests: comes with Sabotage
         else { count = Count(info.Guid); own = count > 0; }
         return new InventoryEntry

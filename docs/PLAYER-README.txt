@@ -101,6 +101,9 @@ Sabotage (in testing):
     page. Launch needs at least one player in each team.
   - A win or loss changes your Sabotage rating (shown as Bronze 5 up to Diamond 1) and gives
     skulls. The Sabotage leaderboard and guild rankings use the rating.
+  - Sabotage achievements: wins (with chests), ranks, and playing certain cards often (Tubifore,
+    Swiftyhooves, The Bomb, Unstable Rift, Kobold Pups, Mercenary for Hire, Unchained Scroll),
+    which gives the infinite version of that card.
   - Sabotage has had very little testing with real players yet.
 
 
@@ -122,8 +125,8 @@ Don't turn Defender off. If it flags the file, allow only this one file:
 
 SHA-256 fingerprints of the files in this package:
   x3daudio1_7.dll      3BFA3BBF5123632431A17B75E9E0CDA8F7F1F375BF25090A32EBA19693BFE61E
-  SpitfireOMDU64.exe   B05A46DA57B17EB7216A071C6C1505652AA7FA24AC8540B1FA6942A2BECD9CDC
-  SpitfireOMDU32.exe   E8BC5CB407C167CEF449651C4140E35A730FA89D567965D5B57E199DE70AF4DA
+  SpitfireOMDU64.exe   677E662F1C4F61166DBC4E6D98F60BD7743B4C7DFEBA06C715084E3B251DAD01
+  SpitfireOMDU32.exe   974EC2B5517BF07D5CA743FACF81E85142FF364681BEB520DB80CB38F8CD97EA
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
 
 
