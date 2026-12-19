@@ -58,6 +58,7 @@ public static class Program
         catch (Exception e) { Fail($"Could not open the game port {GamePort}: {e.Message}"); return; }
 
         _ = Task.Run(() => RunStatusServer(status));
+        Commands.Start();
         Log.Info($"Waiting for the Dashboard on 127.0.0.1:{GamePort} (status page on http://127.0.0.1:{StatusPort}/)");
 
         while (true)

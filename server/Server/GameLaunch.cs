@@ -212,7 +212,9 @@ public static class GameLaunch
                     SabotageCards(m.LobbyDeckOverride ?? l.DeckOf(m)?.Cards ?? new List<Decks.Card>()))).Distinct().ToList();
                 File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_sabotage.txt"),
                     $"OMDUSab{l.Id}\r\n" + string.Join("\r\n", allCards) + "\r\n", new UTF8Encoding(false));
-                secondServer = $"server {map.MapName}?PlayerReadyCount={otherCount} -seekfreeloadingpcconsole -port={SabotageSecondPort} -log=SabotageServer.log";
+                secondServer = $"server {map.MapName}?PlayerReadyCount={Math.Max(1, otherCount)} -seekfreeloadingpcconsole -port={SabotageSecondPort} -log=SabotageServer.log";
+                // Each player's starting coin is the map's coin shared by the team size the server expects, so
+                // that is never 0 (an empty test team): the joining test player would start with no coin.
                 Log.Info($"Sabotage: {hostTeamCount} vs {otherCount}, link OMDUSab{l.Id}, cards: {string.Join(", ", allCards)}");
             }
             else File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_sabotage.txt"), "# not a Sabotage match\r\n", new UTF8Encoding(false));

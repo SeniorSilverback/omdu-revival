@@ -550,6 +550,37 @@ static DWORD WINAPI sabotage_watch(LPVOID arg)
     return 0;
 }
 
+/* Players register with the link when they log in (RPlayerReplicationInfo.UpdateIsPlayer ->
+ * RegisterNewPlayer, which fills a slot per player at +0x138 of the link object). The host's own
+ * player logs in before we create the link, so it was never registered, and the first Sabotage wave
+ * that reached the host made the game read its empty slot and crash. Register whoever is already in. */
+#define OFF_CDM_PLAYER_SLOTS 0x138
+static void sabotage_register_players(void *gri)
+{
+    int arr = find_prop(gri, L"PRIArray");
+    void *reg = find_func(g_cdm, L"RegisterNewPlayer");
+    if (arr < 0 || !reg) { logf_("sabotage: PRIArray %d / RegisterNewPlayer %p not found", arr, reg); return; }
+    void **pris = *(void ***)((uint8_t *)gri + arr);
+    int n = *(int32_t *)((uint8_t *)gri + arr + 8);
+    int done = 0;
+    for (int i = 0; pris && i < n && i < 64; i++)
+    {
+        void *pri = pris[i];
+        if (!pri) continue;
+        int idx_off = find_prop(pri, L"PlayerIndex");
+        if (idx_off < 0) continue;
+        int idx = *(int32_t *)((uint8_t *)pri + idx_off);
+        if (idx < 0 || idx > 2) continue;
+        if (*(void **)((uint8_t *)g_cdm + OFF_CDM_PLAYER_SLOTS + idx * 8) == pri) continue;
+        void *parm = pri;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_cdm, reg, &parm, 0);
+        logf_("sabotage: registered player %d with the link (%s)", idx,
+              *(void **)((uint8_t *)g_cdm + OFF_CDM_PLAYER_SLOTS + idx * 8) == pri ? "ok" : "slot still empty");
+        done++;
+    }
+    if (!done) logf_("sabotage: no players to register yet (%d in the game)", n);
+}
+
 static void sabotage_setup(void *gri)
 {
     if (g_sab_done) return;
@@ -604,6 +635,7 @@ static void sabotage_setup(void *gri)
     logf_("sabotage: link object %p", g_cdm);
     if (!g_cdm) return;
     for (int k = 0; k < 6; k++) g_cdm_off[k] = find_prop(g_cdm, g_cdm_props[k]);
+    sabotage_register_players(gri);
     void *glog = *(void **)(g_base + RVA_GLOG_PTR);
     if (glog) ((static_exec_t)(g_base + RVA_STATIC_EXEC))(L"SET SpitfireGameInfo HeadToHeadMode True", glog);
     CreateThread(NULL, 0, sabotage_watch, NULL, 0, NULL);
@@ -730,6 +762,33 @@ static void install_dedicated_loop(void)
     logf_("dedicated server loop %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
 }
 
+/* ---- Sabotage: a wave without card information.
+ * RCrossServerDataManager.NotifyWaveLaunched(consumableID) marks one of the 6 dealt cards as
+ * launched (arrays at +0x5a6 and +0x8b90 of the link object). The scripts pass 255 when a wave
+ * carries no card information, and the native uses it as an index unchecked, writing past the
+ * object and crashing the server (seen when a Sabotage minion card reached the other team).
+ * Same code, with the range check the game's other uses of these arrays have. */
+#define RVA_CSDM_WAVE_LAUNCHED 0xdb05c0
+static void csdm_wave_launched(uint8_t *self, int index)
+{
+    if ((unsigned)index >= 6) { logf_("sabotage: wave launched with card %d (no card), ignored", index); return; }
+    uint32_t *flags = (uint32_t *)(self + (size_t)index * 40 + 0x8b90);
+    *flags = (*flags & ~2u) | 1u;
+    self[0x5a6 + index] = 2;
+}
+
+static void install_csdm_wave_guard(void)
+{
+    static const uint8_t orig[] = { 0x4c,0x63,0xc2,0x4b,0x8d,0x14,0x80,0x8b,0x84,0xd1,0x90,0x8b,0x00,0x00,0x83,0xe0,0xfd,
+                                    0x83,0xc8,0x01,0x89,0x84,0xd1,0x90,0x8b,0x00,0x00,0x41,0xc6,0x84,0x08,0xa6,0x05,0x00,0x00,0x02,0xc3 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_CSDM_WAVE_LAUNCHED);
+    if (memcmp(fn, orig, sizeof orig)) { logf_("sabotage wave guard: unexpected code, not installed"); return; }
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t t = (uint64_t)(uintptr_t)&csdm_wave_launched;
+    memcpy(j + 6, &t, 8);
+    if (!write_code((uintptr_t)fn, j, sizeof j)) logf_("sabotage wave guard: FAILED");
+}
+
 static void install(void)
 {
     g_base = (uintptr_t)GetModuleHandleW(NULL);
@@ -772,6 +831,7 @@ static void install(void)
         install_chaos_spawn_hook();
     }
     sabotage_local_names();
+    install_csdm_wave_guard();
     if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
 }
 

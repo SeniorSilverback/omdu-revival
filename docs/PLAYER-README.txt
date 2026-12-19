@@ -84,8 +84,24 @@ In the game:
   - The lobby leader invites friends from the friends list. When everyone is ready, the match
     starts on the host's PC and the friends' games connect to it.
   - Guilds, whispers, party chat and guild chat work between all players on the server.
+  - Sabotage: see "Sabotage" below.
 
-Ports on the host (only needed without Tailscale): TCP 2302 and 8302, UDP 7777.
+Ports on the host (only needed without Tailscale): TCP 2302 and 8302, UDP 7777, and for
+Sabotage also UDP 7787.
+
+Sabotage (in testing):
+  Two teams of 1 to 3 play the same map at the same time, each on its own copy of the map, and
+  send minions and spells to each other with Sabotage cards. The team that holds out longer
+  wins. Both teams' matches run on the host's PC: the host's game hosts the host's team, and a
+  second, windowless copy of the game hosts the other team (port 7787).
+  - The Sabotage tab opens at account level 5 (achievement "Sabotage 101").
+  - Put Sabotage cards in your loadout in the Workshop (Consumables). Players without enough
+    cards get basic ones, so everyone has 6.
+  - Create Game on the Sabotage tab, pick a map, invite friends, and pick a team on the team
+    page. Launch needs at least one player in each team.
+  - A win or loss changes your Sabotage rating (shown as Bronze 5 up to Diamond 1) and gives
+    skulls. The Sabotage leaderboard and guild rankings use the rating.
+  - Sabotage has had very little testing with real players yet.
 
 
 4. WINDOWS DEFENDER
@@ -105,9 +121,9 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      2B9E38D6C49FA2009247113B7B1CF0A8084DAC0F7D2FB86EBEED1B4E69933168
-  SpitfireOMDU64.exe   05AD03D8A2BC3F6D3787F4D84695AF2897270E6460BDBB0C2426FBBB0504FFCC
-  SpitfireOMDU32.exe   6E286FC611989F46CB67BAB32975820ED54E657E4AB0EA95DBEA663767369642
+  x3daudio1_7.dll      3BFA3BBF5123632431A17B75E9E0CDA8F7F1F375BF25090A32EBA19693BFE61E
+  SpitfireOMDU64.exe   B05A46DA57B17EB7216A071C6C1505652AA7FA24AC8540B1FA6942A2BECD9CDC
+  SpitfireOMDU32.exe   E8BC5CB407C167CEF449651C4140E35A730FA89D567965D5B57E199DE70AF4DA
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
 
 
@@ -124,6 +140,11 @@ Everything is in the server folder of the host:
   - logs\               one log per server start
 
 Back up the server folder to keep your progress.
+
+The server window takes a few commands (type them and press Enter; "help" lists them):
+  accounts                        list the accounts on the server
+  sabotage reset <account name>   clear that account's Sabotage rating
+  sabotage reset all              the same for every account
 
 
 6. UNINSTALL
@@ -179,7 +200,7 @@ Works:
     up; the score adds up on the Chaos leaderboard.
 
 Known limits:
-  - Sabotage doesn't work yet (Sabotage cards other than the free basic ones come with Sabotage).
+  - Sabotage is new and in testing (see section 3). Leaving a Sabotage match counts as a loss.
   - Chaos Trials are solo for now: playing a key together with friends isn't done yet. Keys are
     not part of the daily login rewards.
   - Map leaderboards show only your own best score.

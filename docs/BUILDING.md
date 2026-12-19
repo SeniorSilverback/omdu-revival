@@ -41,6 +41,7 @@ Main parts of `server/Server`:
 | `Guilds.cs`, `GuildMembership.cs` | Guilds, invites, applications, ranks. |
 | `Chaos.cs`, `ChaosStore.cs` | Chaos Trials: keys and their rolls (from the game's own rules), playing a key, chests, leaderboard, buying and rerolling keys, keys found after matches. |
 | `Sabotage.cs` | Sabotage ranks (MMR, 25 ranks), results per team, skulls, the player and guild leaderboards. Maps and groups are in `GameData.cs`, teams in `Lobby.cs`, launching both servers in `GameLaunch.cs`. |
+| `Commands.cs` | Commands typed into the server window (`help`, `accounts`, `sabotage reset`). |
 | `PostGame.cs`, `MatchStats.cs`, `Progression.cs` | Match rewards, XP and levels, the post-match stats page. |
 | `Quests.cs`, `DailyLogin.cs`, `Achievements.cs`, `Challenges.cs`, `Consumables.cs` | Daily quests, login rewards, achievements, weekly challenges and leaderboards, potions and scrolls. |
 | `GameData.cs` | Items, maps and other data read from the game itself. |
