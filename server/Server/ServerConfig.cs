@@ -101,6 +101,15 @@ public sealed class ServerConfig
             "Barricade", "Arrow Wall", "Floor Spikes", "Tar Trap", "Push Trap", "Brimstone",
             "Flame Bracers", "Lion Guardian",
         };
+        // The starter deck a new or reset account gets, ready to play: item name -> deck slot
+        // (0 weapon, 2 guardian, 4-12 traps, 15-16 consumables). Names as in DataMap.xml.
+        public List<StarterCard> StarterDeck { get; set; } = new()
+        {
+            new("Flame Bracers", 0), new("Lion Guardian", 2), new("Barricade", 4), new("Arrow Wall", 5),
+            new("Brimstone", 6), new("Tar Trap", 7), new("Floor Spikes", 8), new("Push Trap", 9),
+            new("Potion of Health", 15), new("Potion of Mana", 16),
+        };
+        public sealed record StarterCard(string Item, int Slot);
         // Heroes: free ones you start with, the rest are bought in the Store with skulls.
         // Prices are the store prices from the OMDU wiki (Dobbin not listed there: 9000).
         public List<string> StarterHeroes { get; set; } = new() { "Maximilian", "Gabriella", "Blackpaw" };

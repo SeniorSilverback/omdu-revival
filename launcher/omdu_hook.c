@@ -957,6 +957,23 @@ static void install_csdm_lookup_guards(void)
     logf_("sabotage lookup guards %s", ok ? "installed" : "FAILED");
 }
 
+/* ---- Sabotage: the other team's rift points on the host's HUD.
+ * RGameReplicationInfo::UpdateMirroredHeadToHeadValues sets mRemoteRiftPoints and then tells the
+ * HUD (ReplicatedEvent 'mRemoteRiftPoints') only when the game runs without networking (NetMode 0).
+ * On the original servers every player was a network client and got the event by replication; the
+ * host here plays on a listen server (NetMode 2), so its HUD never showed the other team's rift
+ * points. Tell the HUD on every net mode except a dedicated server (1), which has none:
+ *   cmp byte [rax+638h],0 ; jne skip   ->   cmp byte [rax+638h],1 ; je skip */
+#define RVA_GRI_REMOTE_RIFT_EVENT 0xe9d687
+static void install_remote_rift_hud(void)
+{
+    static const uint8_t orig[] = { 0x80, 0xb8, 0x38, 0x06, 0x00, 0x00, 0x00, 0x75, 0x30 };
+    static const uint8_t mine[] = { 0x80, 0xb8, 0x38, 0x06, 0x00, 0x00, 0x01, 0x74, 0x30 };
+    uint8_t *at = (uint8_t *)(g_base + RVA_GRI_REMOTE_RIFT_EVENT);
+    if (memcmp(at, orig, sizeof orig)) { logf_("sabotage HUD rift points: unexpected code, not installed"); return; }
+    logf_("sabotage HUD rift points %s", write_code((uintptr_t)at, mine, sizeof mine) ? "installed" : "FAILED");
+}
+
 /* The Sabotage test window (started with -omduclient) looks just like the host's game, so its
  * title says which one it is. */
 static BOOL CALLBACK title_one(HWND w, LPARAM lp)
@@ -1023,6 +1040,7 @@ static void install(void)
     install_csdm_wave_guard();
     install_csdm_event_guard();
     install_csdm_lookup_guards();
+    install_remote_rift_hud();
     if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
 }
 

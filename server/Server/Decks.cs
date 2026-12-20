@@ -66,7 +66,7 @@ public static class Decks
         {
             // The deck screen picks the first deck when none is selected and crashes on an
             // empty list, so every account starts with one (100883 = the PvE deck template).
-            _decks.Add(new Deck { Id = 1, ProtoGuid = StarterDeckProto, Name = "Starter Deck", Icon = "None" });
+            _decks.Add(StarterDeck());
             Save();
         }
         Log.Info($"Decks: {_decks.Count} loaded from {path}");
@@ -79,6 +79,21 @@ public static class Decks
         File.Move(tmp, _path, overwrite: true);
     }
 
+    // The starter deck, filled with the starter items (config Progression.StarterDeck).
+    private static Deck StarterDeck()
+    {
+        var deck = new Deck { Id = 1, ProtoGuid = StarterDeckProto, Name = "Starter Deck", Icon = "None" };
+        foreach (var sc in ServerConfig.Current.Progression.StarterDeck)
+        {
+            ulong guid = Progression.Gated.Values.FirstOrDefault(d => string.Equals(d.Name, sc.Item, StringComparison.OrdinalIgnoreCase))?.Guid
+                      ?? Consumables.All.Values.FirstOrDefault(c => string.Equals(c.ToolName, sc.Item, StringComparison.OrdinalIgnoreCase))?.Guid
+                      ?? 0;
+            if (guid == 0) { Log.Warn($"Starter deck: \"{sc.Item}\" not found in DataMap.xml"); continue; }
+            deck.Cards.Add(new Card { ItemGuid = guid, Slot = sc.Slot });
+        }
+        return deck;
+    }
+
     // After a full reset: just the starter deck again (the old decks are kept in a backup file).
     public static void ResetToStarter()
     {
@@ -86,7 +101,7 @@ public static class Decks
         {
             try { if (File.Exists(_path)) File.Copy(_path, _path + ".before-reset-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"), overwrite: true); }
             catch (Exception e) { Log.Warn($"Reset: could not back up {_path}: {e.Message}"); }
-            _decks = new List<Deck> { new Deck { Id = 1, ProtoGuid = StarterDeckProto, Name = "Starter Deck", Icon = "None" } };
+            _decks = new List<Deck> { StarterDeck() };
             Save();
         }
     }
