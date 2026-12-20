@@ -82,6 +82,8 @@ Each friend:
 
 In the game:
   - Add each other as friends: Friends panel -> add by name.
+  - Parties: "Invite to party" in the friends list makes a party of up to 3. When the party
+    leader opens a map, the others join that lobby automatically. Party chat works in between.
   - The lobby leader invites friends from the friends list. When everyone is ready, the match
     starts on the host's PC and the friends' games connect to it.
   - Guilds, whispers, party chat and guild chat work between all players on the server.
