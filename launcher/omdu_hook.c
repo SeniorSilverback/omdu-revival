@@ -789,6 +789,154 @@ static void install_csdm_wave_guard(void)
     if (!write_code((uintptr_t)fn, j, sizeof j)) logf_("sabotage wave guard: FAILED");
 }
 
+/* ---- Sabotage: an event for a player the game can't find.
+ * While handling the other team's events, the game looks up the player an event belongs to
+ * (a slot filled by RegisterNewPlayer, then that player's controller) and reads a value at +0x27c
+ * of the result without checking it. When there is no such player (seen when a Sabotage wave
+ * reached the host), that read crashed the host. The code after it already handles "nobody"
+ * (it falls back to a default name), so we only add the missing check. */
+#define RVA_CSDM_EVENT_PLAYER 0xdc1e57   /* mov rcx,[r13+27Ch] ; call FindByName-like helper */
+#define RVA_CSDM_EVENT_HELPER 0xe642e0
+typedef void *(*helper_fn)(void *);
+static void *csdm_event_player(uint8_t *player)
+{
+    static int told;
+    if (!player)
+    {
+        if (!told++) logf_("sabotage: event for a player that isn't in this game, skipped (no crash)");
+        return NULL;
+    }
+    return ((helper_fn)(g_base + RVA_CSDM_EVENT_HELPER))(*(void **)(player + 0x27c));
+}
+
+/* Memory for a jump stub within reach of a 32-bit call from the game. */
+static uint8_t *alloc_near(uintptr_t target, size_t size)
+{
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t g = si.dwAllocationGranularity;
+    for (uintptr_t d = g; d < 0x70000000; d += g)
+    {
+        for (int sgn = -1; sgn <= 1; sgn += 2)
+        {
+            uintptr_t at = sgn < 0 ? (target > d ? (target - d) & ~(g - 1) : 0) : (target + d) & ~(g - 1);
+            if (!at) continue;
+            void *p = VirtualAlloc((void *)at, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            if (p) return p;
+        }
+    }
+    return NULL;
+}
+
+static void install_csdm_event_guard(void)
+{
+    static const uint8_t orig[] = { 0x49,0x8b,0x8d,0x7c,0x02,0x00,0x00, 0xe8 };
+    uint8_t *site = (uint8_t *)(g_base + RVA_CSDM_EVENT_PLAYER);
+    int32_t rel = *(int32_t *)(site + 8);
+    if (memcmp(site, orig, sizeof orig) || (uintptr_t)(site + 12 + rel) != g_base + RVA_CSDM_EVENT_HELPER)
+    { logf_("sabotage event guard: unexpected code, not installed"); return; }
+    uint8_t *stub = alloc_near((uintptr_t)site, 64);
+    if (!stub) { logf_("sabotage event guard: no memory near the game, not installed"); return; }
+    /* stub: mov rcx, r13 ; mov rax, csdm_event_player ; jmp rax   (returns to the call site's next byte) */
+    uint8_t sc[] = { 0x4c,0x89,0xe9, 0x48,0xb8, 0,0,0,0,0,0,0,0, 0xff,0xe0 };
+    uint64_t f = (uint64_t)(uintptr_t)&csdm_event_player;
+    memcpy(sc + 5, &f, 8);
+    memcpy(stub, sc, sizeof sc);
+    FlushInstructionCache(GetCurrentProcess(), stub, sizeof sc);
+    /* site: call stub ; 7 x nop  -> carries on at site+12 with rax = result, as before */
+    uint8_t j[12] = { 0xe8 };
+    int32_t r2 = (int32_t)((intptr_t)stub - (intptr_t)(site + 5));
+    memcpy(j + 1, &r2, 4);
+    memset(j + 5, 0x90, 7);
+    logf_("sabotage event guard %s", write_code((uintptr_t)site, j, sizeof j) ? "installed" : "FAILED");
+}
+
+/* The same event handler looks the player up from a player number sent by the other team's game,
+ * without checking the number is 0-2 or that the slot is filled. Done here with those checks; a
+ * missing player gives NULL, which the guards above and below turn into "nobody". */
+#define RVA_CSDM_EVENT_LOOKUP 0xdc1e30
+#define RVA_CAST_PLAYER       0xd19500
+#define RVA_CSDM_EVENT_PLAYER2 0xdc200f  /* mov rcx,[r13+288h] ; call Cast */
+#define RVA_CAST_2            0xd19490
+typedef void *(*vfn_t)(void *);
+static void *csdm_event_lookup(uint8_t *link, int64_t idx)
+{
+    static int told;
+    void *slot = (idx >= 0 && idx <= 2) ? *(void **)(link + OFF_CDM_PLAYER_SLOTS + idx * 8) : NULL;
+    if (!slot)
+    {
+        if (told++ < 5) logf_("sabotage: event for player number %lld, %s", (long long)idx,
+                              (idx >= 0 && idx <= 2) ? "nobody registered there" : "not a valid player number");
+        return NULL;
+    }
+    void *ctl = ((vfn_t)(*(void ***)slot)[0x820 / 8])(slot);
+    return ((helper_fn)(g_base + RVA_CAST_PLAYER))(ctl);
+}
+static void *csdm_event_player2(uint8_t *player)
+{
+    return player ? ((helper_fn)(g_base + RVA_CAST_2))(*(void **)(player + 0x288)) : NULL;
+}
+
+/* Stub: rcx/rdx from the given registers, then a tail jump to a C function. */
+static uint8_t *make_stub(uintptr_t site, const uint8_t *movs, size_t n, void *fn)
+{
+    uint8_t *stub = alloc_near(site, 64);
+    if (!stub) return NULL;
+    memcpy(stub, movs, n);
+    stub[n] = 0x48; stub[n + 1] = 0xb8;
+    uint64_t f = (uint64_t)(uintptr_t)fn; memcpy(stub + n + 2, &f, 8);
+    stub[n + 10] = 0xff; stub[n + 11] = 0xe0;
+    FlushInstructionCache(GetCurrentProcess(), stub, n + 12);
+    return stub;
+}
+static int call_to(uint8_t *site, uint8_t *stub, const uint8_t *after, size_t n_after, size_t total)
+{
+    uint8_t j[64];
+    j[0] = 0xe8;
+    int32_t r = (int32_t)((intptr_t)stub - (intptr_t)(site + 5));
+    memcpy(j + 1, &r, 4);
+    memcpy(j + 5, after, n_after);
+    memset(j + 5 + n_after, 0x90, total - 5 - n_after);
+    return write_code((uintptr_t)site, j, total);
+}
+
+static void install_csdm_lookup_guards(void)
+{
+    static const uint8_t o1[] = { 0x4a,0x83,0xbc,0xde,0x38,0x01,0x00,0x00,0x00,0x74,0x1c,0x4a,0x8b,0x8c,0xde,0x38,0x01,0x00,0x00,
+        0x48,0x8b,0x01,0xff,0x90,0x20,0x08,0x00,0x00,0x48,0x8b,0xc8,0xe8,0xac,0x76,0xf5,0xff,0x4c,0x8b,0xe8 };
+    static const uint8_t o2[] = { 0x49,0x8b,0x8d,0x88,0x02,0x00,0x00,0xe8,0x75,0x74,0xf5,0xff };
+    uint8_t *s1 = (uint8_t *)(g_base + RVA_CSDM_EVENT_LOOKUP), *s2 = (uint8_t *)(g_base + RVA_CSDM_EVENT_PLAYER2);
+    if (memcmp(s1, o1, sizeof o1) || memcmp(s2, o2, sizeof o2)) { logf_("sabotage lookup guards: unexpected code, not installed"); return; }
+    static const uint8_t m1[] = { 0x48,0x89,0xf1, 0x4c,0x89,0xda };   /* mov rcx,rsi ; mov rdx,r11 */
+    static const uint8_t m2[] = { 0x4c,0x89,0xe9 };                   /* mov rcx,r13 */
+    static const uint8_t setr13[] = { 0x49,0x89,0xc5 };               /* mov r13,rax */
+    uint8_t *t1 = make_stub((uintptr_t)s1, m1, sizeof m1, (void *)&csdm_event_lookup);
+    uint8_t *t2 = make_stub((uintptr_t)s2, m2, sizeof m2, (void *)&csdm_event_player2);
+    if (!t1 || !t2) { logf_("sabotage lookup guards: no memory near the game, not installed"); return; }
+    int ok = call_to(s1, t1, setr13, sizeof setr13, sizeof o1) && call_to(s2, t2, NULL, 0, sizeof o2);
+    logf_("sabotage lookup guards %s", ok ? "installed" : "FAILED");
+}
+
+/* The Sabotage test window (started with -omduclient) looks just like the host's game, so its
+ * title says which one it is. */
+static BOOL CALLBACK title_one(HWND w, LPARAM lp)
+{
+    DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER))
+    { SetWindowTextW(w, L"Orcs Must Die! Unchained - TEAM 2 (Sabotage test window)"); *(int *)lp = 1; }
+    return TRUE;
+}
+static DWORD WINAPI title_thread(LPVOID unused)
+{
+    (void)unused;
+    for (int i = 0; i < 600; i++)   /* the game may set its own title after creating the window: keep at it for a while */
+    {
+        int found = 0;
+        EnumWindows(title_one, (LPARAM)&found);
+        Sleep(found ? 2000 : 500);
+    }
+    return 0;
+}
+
 static void install(void)
 {
     g_base = (uintptr_t)GetModuleHandleW(NULL);
@@ -832,6 +980,8 @@ static void install(void)
     }
     sabotage_local_names();
     install_csdm_wave_guard();
+    install_csdm_event_guard();
+    install_csdm_lookup_guards();
     if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
 }
 
@@ -851,7 +1001,11 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_sab_file, sizeof g_sab_file, "%s\\omdu_sabotage.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
         if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
-        else if (wcsstr(GetCommandLineW(), L" -omduclient")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe);
+        else if (wcsstr(GetCommandLineW(), L" -omduclient"))
+        {
+            snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe);
+            CloseHandle(CreateThread(NULL, 0, title_thread, NULL, 0, NULL));
+        }
         /* Like the original: run once the main thread is idle, after the exe is fully loaded. */
         QueueUserAPC(apc_init, GetCurrentThread(), 0);
     }

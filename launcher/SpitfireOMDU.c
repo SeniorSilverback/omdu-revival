@@ -311,6 +311,23 @@ static void read_stats_block(const char *buf)
                 if (n > 0 && g_pri[i].used + n < sizeof g_pri[i].stats) g_pri[i].used += n;
                 else g_pri[i].stats[g_pri[i].used] = 0;
             }
+            /* The first player's counts also go in g_stats: that is the host's own result. */
+            if (i == 0)
+            {
+                size_t gu = strlen(g_stats);
+                char *gs = NULL;
+                for (char *q = g_stats; (q = strstr(q, key)) != NULL; q++)
+                    if (q == g_stats || q[-1] == ',') { gs = q; break; }
+                if (gs)
+                {
+                    char *v = gs + strlen(key), *ve = v; while (*ve >= '0' && *ve <= '9') ve++;
+                    char rest[sizeof g_stats]; snprintf(rest, sizeof rest, "%s", ve);
+                    int n = atoi(v) + 1;
+                    snprintf(v, sizeof g_stats - (size_t)(v - g_stats), "%d%s", n, rest);
+                }
+                else if (gu + strlen(key) + 4 < sizeof g_stats)
+                    snprintf(g_stats + gu, sizeof g_stats - gu, "%s%s1", gu ? "," : "", key);
+            }
             break;
         }
     }
