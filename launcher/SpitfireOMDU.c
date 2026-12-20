@@ -130,10 +130,11 @@ static char g_stats[2000];   /* "Kills:12,MinionKills:300,..." from the hook's G
    the player it belonged to (RPawnPlayer.PlayerReplicationInfo). */
 static char g_players[8000];
 
-#define MAX_PRI 8
+#define MAX_PRI 64   /* Sabotage games also hold many copies of the other team's players */
 #define MAX_HEROES 64
 static struct { char obj[48]; char name[64]; char suid[24]; char stats[2000]; size_t used; int uses[2]; } g_pri[MAX_PRI];
 static int g_npri;
+static int g_host;   /* index of the host's own player: the first one with an account number */
 
 static int pri_index(const char *obj)
 {
@@ -171,6 +172,7 @@ static void read_stats_block(const char *buf)
     if (!b) return;
     const char *e = strstr(b, "OMDU-STATS-END");
     size_t used = 0;
+    static char gri[2000]; size_t gused = 0; gri[0] = 0;
     for (const char *l = b; l && (!e || l < e); l = strchr(l, '\n'), l = l ? l + 1 : NULL)
     {
         const char *nl = strchr(l, '\n');
@@ -188,14 +190,26 @@ static void read_stats_block(const char *buf)
             if (endp == value || *endp) continue;
             int n = snprintf(g_pri[i].stats + g_pri[i].used, sizeof g_pri[i].stats - g_pri[i].used, "%s%s:%s", g_pri[i].used ? "," : "", propname, value);
             if (n > 0 && g_pri[i].used + n < sizeof g_pri[i].stats) g_pri[i].used += n;
-            if (i != 0) continue;                   /* g_stats: the first player only */
+            continue;
         }
         char *endp; strtod(value, &endp);
         if (endp == value || *endp) continue;
-        int n = snprintf(g_stats + used, sizeof g_stats - used, "%s%s:%s", used ? "," : "", propname, value);
-        if (n < 0 || used + n >= sizeof g_stats) break;
-        used += n;
+        int n = snprintf(gri + gused, sizeof gri - gused, "%s%s:%s", gused ? "," : "", propname, value);
+        if (n < 0 || gused + n >= sizeof gri) break;
+        gused += n;
     }
+
+    /* g_stats: the host's own player and the game's values. In Sabotage the game also holds copies
+       of the other team's players (named "Player", no account number), which can come first, so
+       the host is the first player with an account number (the first player if none has one). */
+    g_host = 0;
+    for (int i = 0; i < g_npri; i++) if (g_pri[i].suid[0]) { g_host = i; break; }
+    used = 0;
+    if (g_npri > 0)
+        used = (size_t)snprintf(g_stats, sizeof g_stats, "%s", g_pri[g_host].stats);
+    if (used >= sizeof g_stats) used = sizeof g_stats - 1;
+    if (gused && used + gused + 2 < sizeof g_stats)
+        used += (size_t)snprintf(g_stats + used, sizeof g_stats - used, "%s%s", used ? "," : "", gri);
 
     /* Heroes: which player each belongs to, and its consumable counters, from every dump. */
     struct { char name[48]; int uses[2]; char pri[48]; } heroes[MAX_HEROES];
@@ -241,11 +255,11 @@ static void read_stats_block(const char *buf)
             }
         }
     }
-    /* Each hero's uses go to its player; heroes we can't place go to the first player (the host). */
+    /* Each hero's uses go to its player; heroes we can't place go to the host. */
     for (int h = 0; h < nheroes; h++)
     {
-        int i = heroes[h].pri[0] ? pri_index(heroes[h].pri) : 0;
-        if (i < 0 || i >= g_npri) i = 0;
+        int i = heroes[h].pri[0] ? pri_index(heroes[h].pri) : g_host;
+        if (i < 0 || i >= g_npri) i = g_host;
         if (g_npri == 0) break;
         g_pri[i].uses[0] += heroes[h].uses[0];
         g_pri[i].uses[1] += heroes[h].uses[1];
@@ -253,7 +267,7 @@ static void read_stats_block(const char *buf)
     if (nheroes > 0 && g_npri > 0)
         for (int k = 0; k < 2; k++)
         {
-            int n = snprintf(g_stats + used, sizeof g_stats - used, "%sConsumableUses%d:%d", used ? "," : "", k, g_pri[0].uses[k]);
+            int n = snprintf(g_stats + used, sizeof g_stats - used, "%sConsumableUses%d:%d", used ? "," : "", k, g_pri[g_host].uses[k]);
             if (n > 0 && used + n < sizeof g_stats) used += n;
         }
 
@@ -311,8 +325,8 @@ static void read_stats_block(const char *buf)
                 if (n > 0 && g_pri[i].used + n < sizeof g_pri[i].stats) g_pri[i].used += n;
                 else g_pri[i].stats[g_pri[i].used] = 0;
             }
-            /* The first player's counts also go in g_stats: that is the host's own result. */
-            if (i == 0)
+            /* The host's counts also go in g_stats: that is the host's own result. */
+            if (i == g_host)
             {
                 size_t gu = strlen(g_stats);
                 char *gs = NULL;
@@ -335,9 +349,12 @@ static void read_stats_block(const char *buf)
     /* Every player, for the server to hand out party results: "S<account>~stats;" by the account
        number our server wrote into the player's character data, or "N<name>~stats;" without it. */
     size_t pu = 0;
+    int anySuid = 0;
+    for (int i = 0; i < g_npri; i++) if (g_pri[i].suid[0]) anySuid = 1;
     for (int i = 0; i < g_npri; i++)
     {
         if ((!g_pri[i].name[0] && !g_pri[i].suid[0]) || !g_pri[i].used) continue;
+        if (anySuid && !g_pri[i].suid[0]) continue;   /* a copy of another team's player */
         char enc[200]; size_t en = 0;
         int bySuid = g_pri[i].suid[0] && strspn(g_pri[i].suid, "0123456789") == strlen(g_pri[i].suid);
         enc[en++] = bySuid ? 'S' : 'N';
