@@ -167,6 +167,8 @@ to start with. Type /help for the list:
   /sabotage reset                 clear your Sabotage rating
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
+  /reset achievements             clear all achievements and the counters only they use
+                                  (ones for things you still have, like map stars, complete again)
                                   (both ask you to type the command again with "confirm"; they keep
                                   friends, guild and name, and save a backup of your old save as
                                   player.json.before-reset-<date> next to it; restart the Dashboard after)

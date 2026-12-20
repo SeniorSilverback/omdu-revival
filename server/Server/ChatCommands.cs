@@ -22,6 +22,7 @@ public static class ChatCommands
         "/sabotage reset - clear your Sabotage rating",
         "/reset all - start your account over, Prologue included (asks to confirm)",
         "/reset keepprologue - start over but keep the Prologue and tutorials done (asks to confirm)",
+        "/reset achievements - clear all achievements and their counters (asks to confirm)",
     };
 
     // Resets waiting for "/reset ... confirm": account -> (which reset, asked when).
@@ -59,11 +60,18 @@ public static class ChatCommands
 
     private static List<string> Reset(Session s, string mode, string confirm)
     {
-        if (mode is not ("all" or "keepprologue")) return new() { "Usage: /reset all, or /reset keepprologue" };
+        if (mode is not ("all" or "keepprologue" or "achievements")) return new() { "Usage: /reset all, /reset keepprologue or /reset achievements" };
         ulong me = s.Account.Suid;
         if (confirm != "confirm")
         {
             PendingReset[me] = (mode, DateTime.UtcNow);
+            if (mode == "achievements")
+                return new()
+                {
+                    "This clears all your achievements and the counters only they use (lifetime kills and damage, best match records, chests opened, login days, Sabotage cards played), and any unclaimed achievement rewards.",
+                    "Rewards you already claimed stay. Achievements for things you still have (map stars, trap tiers, level, Sabotage wins and rank) complete again and give their rewards again.",
+                    "To go ahead, type: /reset achievements confirm   (within 60 seconds)",
+                };
             return new()
             {
                 mode == "all"
@@ -75,6 +83,18 @@ public static class ChatCommands
         }
         if (!PendingReset.TryRemove(me, out var p) || p.Mode != mode || DateTime.UtcNow - p.At > TimeSpan.FromSeconds(60))
             return new() { $"Type /reset {mode} first, then /reset {mode} confirm within 60 seconds." };
+        if (mode == "achievements")
+        {
+            int pending = 0;
+            PlayerState.Mutate(p =>
+            {
+                p.AchievementsDone.Clear(); p.AchievementProgress.Clear(); p.LifetimeStats.Clear();
+                p.ChestsOpened = 0; p.LoginDaysTotal = 0; p.SabotageCardUses.Clear();
+                pending = p.PendingChests.RemoveAll(c => c.Kind == PlayerState.ChestKind.Achievement);
+            });
+            Log.Info($"Account {s.Account.Name}: achievements reset ({pending} unclaimed rewards removed)");
+            return new() { "Achievements reset. Restart the Dashboard to see them cleared." };
+        }
         string backup = PlayerState.ResetAll(keepPrologue: mode == "keepprologue");
         Decks.ResetToStarter();
         Accounts.FirstLoad(s.Account);   // starter heroes, items and potions, as for a new account
