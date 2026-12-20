@@ -33,6 +33,16 @@ public sealed class ServerConfig
     public GuildSettings Guilds { get; set; } = new();
     public ChaosSettings Chaos { get; set; } = new();
     public SabotageSettings Sabotage { get; set; } = new();
+    public ChatCommandSettings ChatCommands { get; set; } = new();
+
+    // Commands typed into chat starting with "/" (/help lists them). Only the accounts listed in
+    // Admins may use them: account numbers or names. Account 1 is the first account made on this
+    // server, normally the host's own.
+    public sealed class ChatCommandSettings
+    {
+        public bool Enabled { get; set; } = true;
+        public List<string> Admins { get; set; } = new() { "1" };
+    }
 
     public sealed class SabotageSettings
     {

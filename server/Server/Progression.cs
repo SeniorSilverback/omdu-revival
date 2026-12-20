@@ -143,6 +143,14 @@ public static class Progression
 
     public static bool IsGated(ulong guid) => Gated.ContainsKey(guid);
 
+    // A trap's top strength (0 = tier 1): its highest upgrade recipe.
+    public static uint MaxStrength(ulong trap)
+    {
+        uint best = 0;
+        for (uint t = 2; t <= 7; t++) if (Recipes.ContainsKey((trap, t))) best = t - 1;
+        return best;
+    }
+
     // ---------------------------------------------------------------- heroes and the store
 
     public sealed class HeroInfo { public ulong Guid, CardGuid; public string Name = ""; }

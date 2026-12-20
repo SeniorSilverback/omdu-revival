@@ -177,6 +177,7 @@ public static class Chat
     {
         string text = Clean(raw);
         if (text.Length == 0 || s.Account == null || !IsIn(s, room)) return;
+        if (text.StartsWith('/')) { Command(s, text, msg => Line(room, msg)); return; }
         IEnumerable<Session> to;
         switch (TypeOf(room))
         {
@@ -205,6 +206,22 @@ public static class Chat
             _ = x.Connection.Send(Reply.Push(x, line));
     }
 
+    // A "/" command (ChatCommands): answered to the sender only, in the box it was typed in, and
+    // nobody else sees it. Afterwards the Dashboard gets the account and inventory again.
+    private static void Command(Session s, string text, Func<string, BotNetMessage> answer)
+    {
+        foreach (string msg in ChatCommands.Run(s, text))
+        {
+            BotNetMessage m = answer(msg);
+            if (m is BroadcastChatToRoom b) { b.SenderName = "Server"; b.GuildTag = ""; b.GuildName = ""; b.Level = 0; }
+            _ = s.Connection.Send(Reply.Push(s, m));
+        }
+        _ = s.Connection.Send(Reply.Push(s, new PushPlayerInventoryUpdate { Items = GameData.CurrentInventory() }));
+        foreach (BotNetMessage m in Handlers.Handle(s, new RequestFullPlayerAccountPush()).OfType<PushPlayerAccount>().ToList())
+            _ = s.Connection.Send(Reply.Push(s, m));
+        _ = s.Connection.Send(Reply.Push(s, Sabotage.MmrPush()));
+    }
+
     private static BotNetMessage Whisper(Session s, RequestCreateWhisperChatRoom r)
     {
         Accounts.Account other = Accounts.BySuid(r.AccountSUID);
@@ -223,6 +240,15 @@ public static class Chat
         Lobby l = s.Lobby;
         string text = Clean(r.ChatLine);
         if (l == null || text.Length == 0) return;
+        if (text.StartsWith('/'))
+        {
+            Command(s, text, msg => new DataLobbyChat
+            {
+                LobbyID = l.Id, PlayerName = "Server", GuildTag = "", GuildName = "", Level = 0,
+                IsRobotEmployee = false, ChatLine = msg, TeamOnly = true,
+            });
+            return;
+        }
         ulong me = Accounts.CurrentSuid;
         var line = new DataLobbyChat
         {

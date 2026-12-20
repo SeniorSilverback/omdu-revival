@@ -200,6 +200,18 @@ if (args.Length > 1 && args[1] == "--party-friend")
     tcp.Close();
     return;
 }
+if (args.Length > 1 && args[1] == "--chatcmd")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    foreach (string c in new[] { "/help", "/giveall", "/giveall", "/gold 500", "/level 30", "/nonsense", "hello everyone" })
+    {
+        Console.WriteLine($"== typed: {c}");
+        Send(new RequestSendChat { ChatID = 1, ChatString = c }); Drain(1200);
+    }
+    tcp.Close();
+    return;
+}
 if (args.Length > 1 && args[1] == "--sabotage")
 {
     Send(new SteamLoginRequest()); Drain(800);

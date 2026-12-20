@@ -149,6 +149,17 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account
 
+Chat commands: type these in any chat box in the Dashboard (only you see them and the answer).
+Only admins can use them: the accounts in config.json under ChatCommands.Admins, by account
+number or name. Account 1, the first one made on the server (normally the host's), is the admin
+to start with. Type /help for the list:
+  /giveall                        every hero, item, skin and dye, traps at max tier, 99 of each
+                                  consumable, and plenty of gold, skulls and gibs
+  /giveall heroes|items|skins|traps|consumables|currency   just that part
+  /gold <n>  /skulls <n>  /gibs <n>   add currency
+  /level <n>                      set your account level
+  /sabotage reset                 clear your Sabotage rating
+
 
 6. UNINSTALL
 ------------

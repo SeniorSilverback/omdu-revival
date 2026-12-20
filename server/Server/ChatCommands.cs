@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of OMDU Revival. Free software: see LICENSE.txt.
+//
+// Commands typed into any chat box (global, guild, party, whisper or the lobby's) starting with "/".
+// They are not passed on to anyone; the answer goes only to the player who typed them. Only the
+// accounts in config.json's ChatCommands.Admins may use them.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NetworkProtocols;
+
+namespace OMDU.Server;
+
+public static class ChatCommands
+{
+    private static readonly string[] Help =
+    {
+        "/giveall - everything: heroes, items, skins, max traps, consumables and currency",
+        "/giveall heroes | items | skins | traps | consumables | currency - one part of it",
+        "/gold <n>, /skulls <n>, /gibs <n> - add that much",
+        "/level <n> - set your account level (1-100)",
+        "/sabotage reset - clear your Sabotage rating",
+    };
+
+    // Runs a command line for the current account (the session's). Returns the answer lines.
+    public static List<string> Run(Session s, string line)
+    {
+        var cfg = ServerConfig.Current.ChatCommands;
+        if (!cfg.Enabled) return new() { "Chat commands are turned off on this server." };
+        if (!IsAdmin(s.Account)) return new() { "Chat commands are for this server's admins only." };
+        string[] w = line.TrimStart('/').Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (w.Length == 0) return Help.ToList();
+        string arg = w.Length > 1 ? w[1].ToLowerInvariant() : "";
+        Log.Info($"Chat command from {s.Account.Name}: {line}");
+        switch (w[0].ToLowerInvariant())
+        {
+            case "help": case "?": return Help.ToList();
+            case "giveall": return GiveAll(arg);
+            case "gold": return AddCurrency("gold", w);
+            case "skulls": return AddCurrency("skulls", w);
+            case "gibs": return AddCurrency("gibs", w);
+            case "level":
+                if (w.Length < 2 || !uint.TryParse(w[1], out uint lv) || lv < 1 || lv > 100) return new() { "Usage: /level <1-100>" };
+                PlayerState.Mutate(p => { p.XP = Handlers.XpForLevel(lv); p.Level = lv; });
+                return new() { $"Account level set to {lv}." };
+            case "sabotage" when arg == "reset":
+                PlayerState.Mutate(p => { p.SabotageMmr = -1; p.SabotageGames = 0; p.SabotageWins = 0; });
+                return new() { "Sabotage rating cleared (unranked)." };
+            default:
+                return new() { $"Unknown command \"/{w[0]}\". Type /help for the list." };
+        }
+    }
+
+    public static bool IsAdmin(Accounts.Account a) =>
+        a != null && ServerConfig.Current.ChatCommands.Admins.Any(x =>
+            x == a.Suid.ToString() || string.Equals(x, a.Name, StringComparison.OrdinalIgnoreCase));
+
+    private static List<string> AddCurrency(string kind, string[] w)
+    {
+        if (w.Length < 2 || !ulong.TryParse(w[1], out ulong n) || n == 0 || n > 100_000_000) return new() { $"Usage: /{kind} <amount>" };
+        PlayerState.Mutate(p =>
+        {
+            if (kind == "gold") p.Gold += n; else if (kind == "skulls") p.Skulls += n; else p.Gibs += n;
+        });
+        var c = PlayerState.Current;
+        return new() { $"+{n:N0} {kind}. Now: {c.Gold:N0} gold, {c.Skulls:N0} skulls, {c.Gibs:N0} gibs." };
+    }
+
+    private static List<string> GiveAll(string part)
+    {
+        bool all = part == "";
+        string[] parts = { "heroes", "items", "skins", "traps", "consumables", "currency" };
+        if (!all && !parts.Contains(part)) return new() { $"Unknown part \"{part}\". Parts: {string.Join(", ", parts)}." };
+        var said = new List<string>();
+        var cfg = ServerConfig.Current.Progression;
+        PlayerState.Mutate(p =>
+        {
+            int heroes = 0, items = 0, skins = 0, traps = 0, cons = 0;
+            if (all || part == "heroes")
+                foreach (var h in Progression.Heroes.Values)
+                    if (!p.Owned.ContainsKey(h.Guid)) { p.Owned[h.Guid] = new PlayerState.OwnedItem { Count = 1, New = true }; heroes++; }
+            var skinGuids = Progression.Vanity.Select(v => v.Item.Guid).ToHashSet();
+            foreach (var d in Progression.Gated.Values)
+            {
+                bool isSkin = skinGuids.Contains(d.Guid);
+                if (d.IsTrap)
+                {
+                    if (!(all || part == "items" || part == "traps")) continue;
+                    if (!p.Owned.TryGetValue(d.Guid, out var o)) { p.Owned[d.Guid] = o = new PlayerState.OwnedItem { New = true }; items++; }
+                    if (all || part == "traps")
+                    {
+                        uint max = Progression.MaxStrength(d.Guid);
+                        if (o.Strength < max) { o.Strength = max; traps++; }
+                    }
+                }
+                else if (isSkin ? (all || part == "skins") : (all || part == "items"))
+                {
+                    ulong count = d.Type == eInventoryProtoType.Part ? cfg.PartCopies : 1UL;
+                    if (!p.Owned.TryGetValue(d.Guid, out var o)) { p.Owned[d.Guid] = new PlayerState.OwnedItem { Count = count, New = true }; if (isSkin) skins++; else items++; }
+                    else if (o.Count < count) o.Count = count;
+                }
+            }
+            if (all || part == "items")
+            {
+                foreach (ulong t in Achievements.RewardTitles.Concat(Achievements.RewardItems))
+                    if (!p.Owned.ContainsKey(t)) { p.Owned[t] = new PlayerState.OwnedItem { Count = 1, New = true }; items++; }
+            }
+            if (all || part == "consumables")
+                foreach (var c in Consumables.All.Values.Where(c => !c.Infinite))
+                    if (p.Consumables.GetValueOrDefault(c.Guid) < 99) { p.Consumables[c.Guid] = 99; cons++; }
+            if (all || part == "currency") { p.Gold += 1_000_000; p.Skulls += 1_000_000; p.Gibs += 100_000; }
+            if (heroes > 0) said.Add($"{heroes} heroes");
+            if (items > 0) said.Add($"{items} items");
+            if (skins > 0) said.Add($"{skins} skins and dyes");
+            if (traps > 0) said.Add($"{traps} traps to max tier");
+            if (cons > 0) said.Add($"{cons} consumables to 99");
+            if (all || part == "currency") said.Add("1,000,000 gold and skulls, 100,000 gibs");
+        });
+        return new() { said.Count == 0 ? "You already have all of that." : "Given: " + string.Join(", ", said) + "." };
+    }
+}

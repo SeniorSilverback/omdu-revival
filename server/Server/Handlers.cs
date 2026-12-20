@@ -623,6 +623,9 @@ public static class Handlers
     }
 
     // Level for an XP total on the level curve.
+    public static ulong XpForLevel(uint level) =>
+        LevelCurve().Where(e => e.Level <= level).Select(e => (ulong)e.XP).DefaultIfEmpty(0UL).Max();
+
     public static uint LevelForXp(ulong xp) =>
         (uint)LevelCurve().Where(e => e.XP <= xp).Select(e => e.Level).DefaultIfEmpty(1u).Max();
 
