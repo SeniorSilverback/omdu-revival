@@ -744,7 +744,24 @@ static int dedicated_main(void *commandlet, void *params)
         if (g_stats_written && hold_until)
         {
             QueryPerformanceCounter(&now);
-            if (now.QuadPart >= hold_until) { logf_("dedicated server: closing"); break; }
+            if (now.QuadPart >= hold_until)
+            {
+                /* The engine's own shutdown crashes in this set-up (and the Dashboard then shows
+                   "Something Broke" for the crash report), so write out the log and end the process
+                   directly, as the launcher used to. */
+                /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush()
+                   (vtable +0x38 and +0x10, from the FLUSHLOG handler at 0x1400d5055). */
+                void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+                if (glog)
+                {
+                    void **vt = *(void ***)glog;
+                    ((void (*)(void *))vt[0x38 / 8])(glog);
+                    ((void (*)(void *))vt[0x10 / 8])(glog);
+                }
+                logf_("dedicated server: log written, closing");
+                Sleep(300);
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
         }
         if (*exiting)
         {
