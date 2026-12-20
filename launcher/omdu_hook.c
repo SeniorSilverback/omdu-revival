@@ -673,6 +673,18 @@ static void gri_set_ending_wave(void *self, int value)
         ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&name, L"GameEndingWave", 1, 1);
         ((replicated_event_t)vt[VT_REPLICATED_EVENT])(self, name, 0);
         logf_("final wave %d: HUD told", value);
+        /* The same for the rift points: SetStartingRiftPoints tells the HUD only without networking
+           (NetMode standalone), so on the host's listen server the HUD showed its default (30)
+           until the first rift point was lost. */
+        static const wchar_t *rift_events[] = { L"StartingRiftPoints", L"RiftPoints" };
+        for (int k = 0; k < 2; k++)
+        {
+            uint64_t n2 = 0;
+            ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&n2, rift_events[k], 1, 1);
+            ((replicated_event_t)vt[VT_REPLICATED_EVENT])(self, n2, 0);
+        }
+        int srp = find_prop(self, L"StartingRiftPoints");
+        logf_("rift points: HUD told (starting %d)", srp >= 0 ? *(int32_t *)((uint8_t *)self + srp) : -1);
     }
 }
 
