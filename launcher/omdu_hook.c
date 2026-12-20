@@ -157,6 +157,17 @@ static const wchar_t *g_stats[] = {
     L"RPawnPlayer UseableState", L"RPawnPlayer PlayerReplicationInfo", L"RPlayerReplicationInfo AccountSUID",
 };
 
+/* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush() (vtable +0x38 and
+   +0x10, from the FLUSHLOG handler at 0x1400d5055). The log is otherwise written in 4 KB chunks. */
+static void glog_flush(void)
+{
+    void *glog = *(void **)(g_base + RVA_GLOG_PTR);
+    if (!glog) return;
+    void **vt = *(void ***)glog;
+    ((void (*)(void *))vt[0x38 / 8])(glog);
+    ((void (*)(void *))vt[0x10 / 8])(glog);
+}
+
 static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
 
 static void hooked_flush_network_log(void *world_info)
@@ -175,6 +186,7 @@ static void hooked_flush_network_log(void *world_info)
             exec(cmd, glog);
         }
         logf(glog, L"OMDU-STATS-END");
+        glog_flush();   /* on disk now, so the launcher can report the result before the game closes */
         InterlockedExchange(&g_stats_written, 1);
         logf_("end of match: player stats written to the game log");
     }
@@ -749,15 +761,7 @@ static int dedicated_main(void *commandlet, void *params)
                 /* The engine's own shutdown crashes in this set-up (and the Dashboard then shows
                    "Something Broke" for the crash report), so write out the log and end the process
                    directly, as the launcher used to. */
-                /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush()
-                   (vtable +0x38 and +0x10, from the FLUSHLOG handler at 0x1400d5055). */
-                void *glog = *(void **)(g_base + RVA_GLOG_PTR);
-                if (glog)
-                {
-                    void **vt = *(void ***)glog;
-                    ((void (*)(void *))vt[0x38 / 8])(glog);
-                    ((void (*)(void *))vt[0x10 / 8])(glog);
-                }
+                glog_flush();
                 logf_("dedicated server: log written, closing");
                 Sleep(300);
                 TerminateProcess(GetCurrentProcess(), 0);

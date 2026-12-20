@@ -472,6 +472,37 @@ static void add_second_server_players(FILETIME started)
     CloseHandle(h);
 }
 
+/* Whether a game log (Launch.log or SabotageServer.log) written since `started` already holds the
+   end-of-match stats: the hook writes them, and flushes the log, when the match ends. */
+static int log_has_end_stats(const wchar_t *name, FILETIME started)
+{
+    wchar_t docs[MAX_PATH], path[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, docs))) return 0;
+    swprintf(path, MAX_PATH, L"%ls\\My Games\\Orcs Must Die Unchained\\SpitfireGame\\Logs\\%ls", docs, name);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    FILETIME written;
+    GetFileTime(h, NULL, NULL, &written);
+    int found = 0;
+    DWORD size = GetFileSize(h, NULL), got = 0;
+    if (CompareFileTime(&written, &started) >= 0 && size != INVALID_FILE_SIZE)
+    {
+        char *buf = (char *)malloc(size + 1);
+        if (buf && ReadFile(h, buf, size, &got, NULL))
+        {
+            buf[got] = 0;
+            const char *end = NULL, *p = buf;
+            while ((p = strstr(p, "::GameEnded()")) != NULL) end = p++;
+            found = end && strstr(end, "OMDU-STATS-END") != NULL;
+            if (!found && wcscmp(name, L"Launch.log"))   /* the second server's log has no GameEnded line of its own */
+                found = strstr(buf, "OMDU-STATS-END") != NULL;
+        }
+        free(buf);
+    }
+    CloseHandle(h);
+    return found;
+}
+
 static void notify_game_ended(long key, const char *result)
 {
     static char path[12000];
@@ -760,7 +791,28 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
             second.hProcess = NULL;
         }
     }
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    /* Report the result as soon as the match is over (the hook writes the stats to the game log
+       then), not when the game is closed 30-40 s later: the Dashboard shows the results screen as
+       soon as it has them. Sabotage also waits for the other team's stats (up to 15 s). */
+    int reported = 0;
+    ULONGLONG hostDone = 0;
+    while (WaitForSingleObject(pi.hProcess, 1000) == WAIT_TIMEOUT)
+    {
+        if (reported || !haveKey) continue;
+        if (!hostDone)
+        {
+            if (!log_has_end_stats(L"Launch.log", started)) continue;
+            hostDone = GetTickCount64();
+            logw(L"match over: stats are in the game log");
+        }
+        int sab = second.hProcess || g_secondArgs[0];
+        if (sab && !log_has_end_stats(L"SabotageServer.log", started) && GetTickCount64() - hostDone < 15000) continue;
+        const char *early = game_result(started);
+        if (sab) add_second_server_players(started);
+        notify_game_ended(joinKey, early);
+        reported = 1;
+        logw(L"result reported before the game closed");
+    }
     if (second.hProcess)
     {
         if (WaitForSingleObject(second.hProcess, 15000) == WAIT_TIMEOUT)
@@ -778,6 +830,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
     CloseHandle(pi.hProcess);
     logw(L"game exited with code %lu", code);
 
+    if (reported) return (int)code;
     const char *result = game_result(started);
     if (second.hProcess || g_secondArgs[0]) add_second_server_players(started);
     if (haveKey) notify_game_ended(joinKey, result);
