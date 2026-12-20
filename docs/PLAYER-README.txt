@@ -99,8 +99,10 @@ Sabotage (in testing):
     cards get basic ones, so everyone has 6. The basic cards are free and never run out; the
     others are used up when played. You get them from a chest of cards after every Sabotage
     match (more for a win and a longer match) and from the Consumable Chest in the Store
-    (6 cards, at least 2 rare or epic). Infinite versions of some cards are in the Store; others
-    are achievement rewards.
+    (6 cards, at least 2 rare or epic), and on days 4, 11, 18 and 25 of the daily login calendar
+    (4 cards). Infinite versions of some cards are in the Store; others are achievement rewards.
+    The rank achievements whose infinite card isn't in the game's files give 10 of the normal
+    card instead (Forest Giants, Lyzander, Gaeadin, Scroll of the Empty Rift; Gnoll Hunters).
   - Create Game on the Sabotage tab, pick a map, invite friends, and pick a team on the team
     page. Launch needs at least one player in each team.
   - A win or loss changes your Sabotage rating (shown as Bronze 5 up to Diamond 1) and gives

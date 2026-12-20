@@ -50,7 +50,8 @@ public static class Achievements
     public sealed record Def(ulong Id, eAchievementCategory Category, string Icon, ulong Target,
                              Track Track = Track.None, string Stat = null, string Hero = null, uint Arg = 0, ulong Title = 0,
                              uint Chest = 0,    // Chest: a tier chest reward (1 Apprentice .. 4 Rift Lord)
-                             ulong Item = 0);   // Item: an item given on claim (the infinite Sabotage cards)
+                             ulong Item = 0,    // Item: an item given on claim (the infinite Sabotage cards)
+                             uint ItemCount = 0); // with Item: that many cards of a used-up consumable instead of owning an item
 
     private const eAchievementCategory G = eAchievementCategory.General, H = eAchievementCategory.Hero,
         S = eAchievementCategory.Stars, D = eAchievementCategory.Dashboard, I = eAchievementCategory.InGame,
@@ -174,11 +175,11 @@ public static class Achievements
         // tier chests; the other rewards (cards that are already yours, avatars) aren't given yet. The
         // card-use ones need counts the game doesn't report, so they stay at 0.
         new(1104, G, "ico_ach_Reach_Gold", 1, Track.SabotageRank, Arg: 10),
-        new(1105, G, "ico_ach_Reach_Plat", 1, Track.SabotageRank, Arg: 15),
-        new(1106, G, "ico_ach_Reach_Diamond", 1, Track.SabotageRank, Arg: 20),
-        new(1111, G, "ico_ach_Reach_Gold_1", 1, Track.SabotageRank, Arg: 14),
-        new(1112, G, "ico_ach_Reach_Plat_1", 1, Track.SabotageRank, Arg: 19),
-        new(1113, G, "ico_ach_Reach_Diamond_1", 1, Track.SabotageRank, Arg: 24),
+        new(1105, G, "ico_ach_Reach_Plat", 1, Track.SabotageRank, Arg: 15, Item: 101826, ItemCount: 10),       // "Infinite Forest Giants": not in the game data, 10 Forest Giants
+        new(1106, G, "ico_ach_Reach_Diamond", 1, Track.SabotageRank, Arg: 20, Item: 101820, ItemCount: 10),    // "Infinite Lyzander": 10 Lyzander
+        new(1111, G, "ico_ach_Reach_Gold_1", 1, Track.SabotageRank, Arg: 14, Item: 101800, ItemCount: 10),     // "Gnolls": 10 Gnoll Hunters
+        new(1112, G, "ico_ach_Reach_Plat_1", 1, Track.SabotageRank, Arg: 19, Item: 100964, ItemCount: 10),     // "Infinite Rift Scroll": 10 Scrolls of the Empty Rift
+        new(1113, G, "ico_ach_Reach_Diamond_1", 1, Track.SabotageRank, Arg: 24, Item: 101866, ItemCount: 10),  // "Infinite Gaeadin": 10 Gaeadin
         new(1122, G, "ico_ach_win_one_sabotage", 1, Track.SabotageWins, Chest: 1),
         new(1123, G, "ico_ach_win_two_sabotage", 2, Track.SabotageWins, Chest: 2),
         new(1124, G, "ico_ach_win_four_sabotage", 4, Track.SabotageWins, Chest: 2),
@@ -207,7 +208,7 @@ public static class Achievements
 
     public static IEnumerable<ulong> RewardTitles => Catalog.Where(d => d.Title != 0).Select(d => d.Title);
     // Items that only come from achievements (the infinite Sabotage cards): locked until claimed.
-    public static readonly HashSet<ulong> RewardItems = Catalog.Where(d => d.Item != 0).Select(d => d.Item).ToHashSet();
+    public static readonly HashSet<ulong> RewardItems = Catalog.Where(d => d.Item != 0 && d.ItemCount == 0).Select(d => d.Item).ToHashSet();
     private static Def DefOf(ulong id) => Catalog.FirstOrDefault(d => d.Id == id);
 
     // ------------------------------------------------------------ definitions for the Dashboard
@@ -222,7 +223,7 @@ public static class Achievements
     private static AchievementAward RewardOf(Def d) => new()
     {
         AchievementGUID = d.Id, GameStateID = Guid.Empty,
-        Awards = d.Title != 0 || d.Item != 0 ? new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title != 0 ? d.Title : d.Item, Quantity = 1, HardAwardType = HardAwardTypes.ItemCredit } }
+        Awards = d.Title != 0 || d.Item != 0 ? new List<BaseAwardEntry> { new ItemAward { AwardInventoryGUID = d.Title != 0 ? d.Title : d.Item, Quantity = Math.Max(1, d.ItemCount), HardAwardType = HardAwardTypes.ItemCredit } }
             : d.Chest != 0 ? new List<BaseAwardEntry> { new ChestAward { EventChestGUID = d.Chest, Quantity = 1, HardAwardType = HardAwardTypes.EventChest } }
             : new List<BaseAwardEntry>(),
     };
@@ -395,7 +396,11 @@ public static class Achievements
         PlayerState.Mutate(p =>
         {
             if (d?.Title is ulong t and not 0 && !p.Owned.ContainsKey(t)) p.Owned[t] = new PlayerState.OwnedItem { Count = 1, New = true };
-            if (d?.Item is ulong it and not 0 && !p.Owned.ContainsKey(it)) p.Owned[it] = new PlayerState.OwnedItem { Count = 1, New = true };
+            if (d?.Item is ulong it and not 0)
+            {
+                if (d.ItemCount > 0) p.Consumables[it] = p.Consumables.GetValueOrDefault(it) + d.ItemCount;
+                else if (!p.Owned.ContainsKey(it)) p.Owned[it] = new PlayerState.OwnedItem { Count = 1, New = true };
+            }
             p.PendingChests.RemoveAll(x => x.Id == c.Id);
         });
         Log.Info($"Achievement {c.AchievementId} reward claimed" + (d?.Title is ulong tt and not 0 ? $": title {tt}" : d?.Item is ulong ii and not 0 ? $": item {ii}" : ""));
