@@ -95,9 +95,9 @@ Sabotage (in testing):
   wins. Both teams' matches run on the host's PC: the host's game hosts the host's team, and a
   second, windowless copy of the game hosts the other team (port 7787).
   - The Sabotage tab opens at account level 5 (achievement "Sabotage 101").
-  - Put Sabotage cards in your loadout in the Workshop (Consumables). Players without enough
-    cards get basic ones, so everyone has 6. The basic cards are free and never run out; the
-    others are used up when played. You get them from a chest of cards after every Sabotage
+  - Sabotage cards aren't put in a deck: during the match the game deals you a choice from
+    every Sabotage card you own ("Choose consumables", with rerolls for coin), as in the
+    original. The basic cards are free and never run out; the others are used up when played. You get them from a chest of cards after every Sabotage
     match (more for a win and a longer match) and from the Consumable Chest in the Store
     (6 cards, at least 2 rare or epic), and on days 4, 11, 18 and 25 of the daily login calendar
     (4 cards). Infinite versions of some cards are in the Store; others are achievement rewards.

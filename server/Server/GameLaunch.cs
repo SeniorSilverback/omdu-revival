@@ -259,21 +259,29 @@ public static class GameLaunch
     // The consumables in slots 0 and 1 of each account's match being prepared (none: nothing is used up).
     private static readonly ConcurrentDictionary<ulong, ulong[]> LastConsumables = new();
 
-    // A player's Sabotage cards: the ones in their deck, topped up to 6 with the basic cards every
-    // player had (the non-reward infinite ones), so the game always has 6 to deal from.
-    public static List<string> SabotageCards(List<Decks.Card> cards)
+    // A player's Sabotage cards: their whole collection, which the game deals from during the match
+    // ("Choose consumables", with rerolls). Decks have no Sabotage slots (the deck's last 5 slots are
+    // "VIP" consumables, which the Dashboard never shows). Basic and owned infinite cards count 1 and
+    // never run out; other cards count how many are owned, and are taken off after the match.
+    public static List<(string Template, uint Count)> SabotageCollection()
     {
         static string T(ulong g) => GameData.Items.TryGetValue(g, out var ci) && !string.IsNullOrEmpty(ci.Template) ? ci.Template : null;
-        var list = cards.Where(c => Consumables.All.TryGetValue(c.ItemGuid, out var cc) && cc.Sabotage && Consumables.Owns(c.ItemGuid))
-            .OrderBy(c => c.Slot).Select(c => T(c.ItemGuid)).Where(t => t != null).Distinct().ToList();
-        foreach (var basic in Consumables.All.Values.Where(c => c.Sabotage && c.Infinite).OrderBy(c => c.Guid))
+        var p = PlayerState.Current;
+        var list = new List<(string, uint)>();
+        foreach (var c in Consumables.All.Values.Where(c => c.Sabotage).OrderBy(c => c.Guid))
         {
-            if (list.Count >= 6) break;
-            string t = T(basic.Guid);
-            if (t != null && !t.StartsWith("Inf_") && !list.Contains(t)) list.Add(t);
+            string t = T(c.Guid);
+            if (t == null) continue;
+            if (c.Infinite) { if (Consumables.Owns(c.Guid)) list.Add((t, 1)); continue; }
+            if (c.InfiniteVersions.Any(v => p.Owned.ContainsKey(v))) continue;     // the ∞ one is in the list instead
+            uint n = Consumables.Count(c.Guid);
+            if (n > 0) list.Add((t, Math.Min(n, 99u)));
         }
-        return list;
+        return list.GroupBy(x => x.Item1).Select(g => (g.Key, g.Max(x => x.Item2))).ToList();
     }
+
+    // Template names only (the Sabotage card packages to load at map start).
+    public static List<string> SabotageCards(List<Decks.Card> cards) => SabotageCollection().Select(x => x.Template).ToList();
 
     private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false)
     {
@@ -348,8 +356,8 @@ public static class GameLaunch
             Log.Info("  consumables: " + string.Join(", ", consumables.Select(c => $"{Consumables.Name(c.ItemGuid)} ({c.Uses} uses)")));
 
         // Sabotage cards (used only in a Sabotage match; the game deals from this list).
-        foreach (string t in SabotageCards(cards))
-            lines.Add($"HeadToHeadConsumableList=(ItemTemplateName=\"{t}\", ItemCount=1, ItemUseCount=1, VIP=False)");
+        foreach (var (t, n) in SabotageCollection())
+            lines.Add($"HeadToHeadConsumableList=(ItemTemplateName=\"{t}\", ItemCount={n}, ItemUseCount=1, VIP=False)");
 
         // Traits 0-3 by deck slot, then the bonus traits for the green (A), blue (B) and
         // yellow (C) slots when the trait's type matches, then one unused entry.

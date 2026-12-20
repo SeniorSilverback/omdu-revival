@@ -610,10 +610,10 @@ static void sabotage_setup(void *gri)
     /* The other lines: the Sabotage cards of this match (archetype names like Kobolds_Small.Kobolds_Small).
      * The original servers loaded them at map start, so players who join are told to load them too;
      * loaded only when the cards are dealt, they reach a joined player as None. */
-    static wchar_t cards[64][96];
+    static wchar_t cards[200][96];
     int ncards = 0;
     char line[128];
-    while (ncards < 64 && fgets(line, sizeof line, f))
+    while (ncards < 200 && fgets(line, sizeof line, f))
     {
         line[strcspn(line, "\r\n")] = 0;
         char *dot = strchr(line, '.');
