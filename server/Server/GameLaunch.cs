@@ -523,6 +523,7 @@ public static class GameLaunch
             }
             newChests = chaosRun != null || sabotage ? new List<PlayerState.PendingChest>()
                 : Progression.ChestsForResult(match.Hero, match.Map, bucket, won || (endless && stars > 0), stars, firstHeroWin);
+            if (sabotage && Sabotage.RewardChest(won, seconds) is PlayerState.PendingChest cardChest) newChests.Add(cardChest);
             foreach (var c in newChests)
                 Log.Info($"  chest earned: {Progression.ChestName(c)}");
             questsDone = Quests.Add(new Quests.Progress

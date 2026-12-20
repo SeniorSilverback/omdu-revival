@@ -304,7 +304,7 @@ public static class Handlers
         if (chest.Kind == PlayerState.ChestKind.Store)
         {
             Log.Info($"Opening {Progression.ChestName(chest)}");
-            contents = Progression.OpenStoreChest(chest.ChestGuid);
+            contents = Progression.OpenStoreChest(chest.ChestGuid, chest.Stars);
         }
         else
         {
@@ -487,7 +487,7 @@ public static class Handlers
 
     private static IEnumerable<BotNetMessage> BuyChest(Session s, RequestVirtualCurrencyTransaction r, ulong chest, uint gibs, string name)
     {
-        bool skulls = Progression.IsTierChest(chest);
+        bool skulls = Progression.PaidInSkulls(chest);
         ePriceCurrencyType currency = skulls ? ePriceCurrencyType.Skulls : ePriceCurrencyType.Gibs;
         eVirtualCurrencyTransactionStatus status =
             r.CurrencyType != currency ? eVirtualCurrencyTransactionStatus.OfferPriceMismatch

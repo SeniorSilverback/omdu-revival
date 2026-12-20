@@ -68,6 +68,28 @@ public static class Sabotage
         if (used.Count == 0) return;
         PlayerState.Mutate(p => { foreach (var (card, n) in used) p.SabotageCardUses[card] = p.SabotageCardUses.GetValueOrDefault(card) + n; });
         Log.Info("  Sabotage cards played: " + string.Join(", ", used.Select(u => $"{u.Card} x{u.N}")));
+        Consumables.UseSabotageCards(used.GroupBy(u => u.Card).ToDictionary(g => g.Key, g => (uint)g.Sum(u => u.N)));
+    }
+
+    // The chest of Sabotage cards a match gives (wiki: more for a win and for a longer game).
+    public static PlayerState.PendingChest RewardChest(bool won, uint seconds)
+    {
+        var c = ServerConfig.Current.Sabotage;
+        uint cards = (won ? c.MatchCardsWin : c.MatchCardsLoss)
+                   + (c.MatchCardsPerExtraMinutes > 0 ? seconds / (c.MatchCardsPerExtraMinutes * 60) : 0);
+        cards = Math.Min(cards, Math.Max(1, c.MatchCardsMax));
+        if (cards == 0) return null;
+        PlayerState.PendingChest pc = null;
+        PlayerState.Mutate(p =>
+        {
+            pc = new PlayerState.PendingChest
+            {
+                Id = ++p.LastMessageId, Kind = PlayerState.ChestKind.Store, ChestGuid = Consumables.ChestSabotageReward,
+                Stars = cards, Created = DateTime.UtcNow,
+            };
+            p.PendingChests.Add(pc);
+        });
+        return pc;
     }
 
     // One result for the current account: wins and games counted, rating moved against the other team.

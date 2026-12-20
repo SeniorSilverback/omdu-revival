@@ -27,6 +27,11 @@ public static class Consumables
         public ulong Guid, CardGuid;
         public string Type = "";          // Potions, Scrolls, Spells, Minions, Bosses
         public bool Infinite;             // gold ∞ version, or a basic Sabotage card
+        public int Stars;                 // card rarity (CardDatabase.xml NumStars): 1 common, 2 uncommon, 3 rare, 4 epic
+        public List<ulong> InfiniteVersions = new();   // the ∞ version(s) of this card
+        public string Archetype = "";     // lower-case archetype object name, as the game logs a card play
+        public string ToolName = "";      // English name (DataMap.xml ToolName)
+        public bool InfVersion;           // an "Inf_" item: the ∞ version of another card (Store or achievement), not a basic card
         public bool Sabotage => Type is "Spells" or "Minions" or "Bosses";
     }
 
@@ -67,9 +72,80 @@ public static class Consumables
             CardGuid = ulong.TryParse((string)e.Element("CardGUID"), out ulong c) ? c : 0,
             Type = ((string)e.Element("ConsumableType") ?? "").Trim(),
             Infinite = string.Equals(((string)e.Element("HeadToHeadInfinite") ?? "").Trim(), "true", StringComparison.OrdinalIgnoreCase),
+            InfiniteVersions = e.Element("InfiniteVersionGUIDs")?.Elements("GUID").Select(g => (ulong)g).ToList() ?? new List<ulong>(),
+            Archetype = ArchetypeOf((string)e.Element("Name")),
+            ToolName = ((string)e.Element("ToolName") ?? "").Trim(),
+            InfVersion = ((string)e.Element("Name") ?? "").StartsWith("Inf_", StringComparison.OrdinalIgnoreCase),
         }).ToDictionary(i => i.Guid);
+        // Rarity from the card database (NumStars), which the wiki's rarities match.
+        string cards = Path.Combine(ServerConfig.Current.DashboardDataPath, "Resources", "CardDatabase.xml");
+        if (File.Exists(cards))
+        {
+            var stars = XDocument.Load(cards).Descendants("RDBCard")
+                .Where(c => ulong.TryParse((string)c.Element("GUID"), out _))
+                .GroupBy(c => (ulong)c.Element("GUID")).ToDictionary(g => g.Key, g => int.TryParse((string)g.First().Element("NumStars"), out int n) ? n : 1);
+            foreach (Info i in All.Values) i.Stars = stars.TryGetValue(i.CardGuid, out int n) ? n : 1;
+        }
         Log.Info($"Consumables: {All.Count} ({All.Values.Count(i => !i.Sabotage)} potions and scrolls, " +
                  $"{All.Values.Count(i => i.Sabotage && i.Infinite)} basic Sabotage cards)");
+    }
+
+    // "Kobolds_Small.Kobolds_Small.ItemName" -> "kobolds_small" (how the game names a card when it's played)
+    private static string ArchetypeOf(string name)
+    {
+        string[] p = (name ?? "").Split('.');
+        return p.Length >= 2 ? p[1].ToLowerInvariant() : "";
+    }
+
+    // ---------------------------------------------------------------- Sabotage card chests
+    // Sabotage cards other than the basic ones came from Consumable Chests (wiki, Chest): bought in
+    // the Store (6 cards, at least 2 rare or epic), and from playing Sabotage, more for a win and
+    // for a longer match. A card whose ∞ version you own is never dealt (wiki, Consumables).
+    public const ulong ChestSabotageReward = 5011, ChestConsumables = 5014;
+    private static readonly Random Rng = new();
+
+    public static List<BaseAwardEntry> OpenCardChest(int draws, int minRareOrEpic)
+    {
+        var p0 = PlayerState.Current;
+        var pool = All.Values.Where(i => i.Sabotage && !i.Infinite && !i.InfiniteVersions.Any(v => p0.Owned.ContainsKey(v))).ToList();
+        var got = new List<Info>();
+        if (pool.Count == 0) return new List<BaseAwardEntry>();
+        var weights = ServerConfig.Current.Sabotage.CardRarityWeights;   // common, uncommon, rare, epic
+        double W(Info i) => weights.Length >= i.Stars && i.Stars >= 1 ? weights[i.Stars - 1] : 1;
+        Info Pick(List<Info> from)
+        {
+            double total = from.Sum(W), r = Rng.NextDouble() * total;
+            foreach (Info i in from) { r -= W(i); if (r <= 0) return i; }
+            return from[^1];
+        }
+        var rareOrEpic = pool.Where(i => i.Stars >= 3).ToList();
+        for (int n = 0; n < draws; n++)
+            got.Add(n < minRareOrEpic && rareOrEpic.Count > 0 ? Pick(rareOrEpic) : Pick(pool));
+        PlayerState.Mutate(p => { foreach (Info i in got) p.Consumables[i.Guid] = p.Consumables.GetValueOrDefault(i.Guid) + 1; });
+        string[] rarity = { "", "Common", "Uncommon", "Rare", "Epic" };
+        foreach (Info i in got) Log.Info($"  card: {Name(i.Guid)} ({rarity[Math.Clamp(i.Stars, 0, 4)]}), now {Count(i.Guid)}");
+        return got.GroupBy(i => i.Guid).Select(g => (BaseAwardEntry)new ItemAward
+        {
+            AwardInventoryGUID = g.Key, Quantity = (uint)g.Count(), HardAwardType = HardAwardTypes.ItemCredit,
+        }).ToList();
+    }
+
+    // Sabotage cards played in a match are used up (the basic and ∞ ones never run out).
+    public static void UseSabotageCards(Dictionary<string, uint> played)
+    {
+        var used = new List<string>();
+        PlayerState.Mutate(p =>
+        {
+            foreach (var (card, n) in played)
+            {
+                Info i = All.Values.FirstOrDefault(x => x.Sabotage && !x.Infinite && x.Archetype == card && p.Consumables.GetValueOrDefault(x.Guid) > 0);
+                if (i == null || i.InfiniteVersions.Any(v => p.Owned.ContainsKey(v))) continue;   // played the ∞ one
+                uint have = p.Consumables[i.Guid], left = have > n ? have - n : 0;
+                p.Consumables[i.Guid] = left;
+                used.Add($"{Name(i.Guid)} {have}->{left}");
+            }
+        });
+        if (used.Count > 0) Log.Info("  Sabotage cards used up: " + string.Join(", ", used));
     }
 
     // ---------------------------------------------------------------- stock
@@ -91,7 +167,8 @@ public static class Consumables
                               : "Consumables: stock starts at zero (buy packs in the Store)");
     }
 
-    public static string Name(ulong guid) => Packs.FirstOrDefault(p => p.Guid == guid).Name ?? guid.ToString();
+    public static string Name(ulong guid) => Packs.FirstOrDefault(p => p.Guid == guid).Name
+        ?? (All.TryGetValue(guid, out var i) && i.ToolName != "" ? i.ToolName : guid.ToString());
     public static uint Count(ulong guid) => PlayerState.Current.Consumables.TryGetValue(guid, out uint n) ? n : 0;
 
     // How many uses this match may have: the per-match limit, or fewer if the stock is low.
@@ -108,8 +185,16 @@ public static class Consumables
     private static bool IsOwnedInfinite(ulong guid) =>
         All.TryGetValue(guid, out var i) && i.Infinite && (FreeSabotage(i) || PlayerState.Current.Owned.ContainsKey(guid));
 
-    // Infinite Sabotage cards everyone has, apart from the ones that are achievement rewards.
-    private static bool FreeSabotage(Info i) => i.Sabotage && !Achievements.RewardItems.Contains(i.Guid);
+    // The basic Sabotage cards every player had. The "Inf_" ∞ versions of other cards were not free:
+    // achievement rewards, or bought in the Store (wiki, Consumables).
+    private static bool FreeSabotage(Info i) => i.Sabotage && !i.InfVersion;
+
+    // ∞ items sold in the Store: the ∞ Guardian Potion and the ∞ Sabotage cards that aren't achievement rewards.
+    public static bool SoldInfinite(ulong guid) =>
+        guid == InfiniteGuardianPotion ||
+        (All.TryGetValue(guid, out var i) && i.Sabotage && i.InfVersion && !Achievements.RewardItems.Contains(guid));
+    private static uint InfinitePrice(ulong guid) => guid == InfiniteGuardianPotion
+        ? ServerConfig.Current.Progression.InfiniteGuardianPotionSkulls : ServerConfig.Current.Sabotage.InfiniteCardSkulls;
 
     // Inventory entry as the Dashboard should see it.
     public static InventoryEntry Apply(InventoryEntry e)
@@ -177,8 +262,9 @@ public static class Consumables
             });
         }
         foreach (var p in Packs) Add(p.Guid, p.Name, p.Count, p.Price, false);
-        Add(InfiniteGuardianPotion, "Infinite Guardian Potion", 1, ServerConfig.Current.Progression.InfiniteGuardianPotionSkulls,
-            PlayerState.Current.Owned.ContainsKey(InfiniteGuardianPotion));
+        foreach (Info i in All.Values.Where(i => SoldInfinite(i.Guid)).OrderBy(i => i.Guid))
+            Add(i.Guid, i.Guid == InfiniteGuardianPotion ? "Infinite Guardian Potion" : $"Infinite {i.ToolName}", 1, InfinitePrice(i.Guid),
+                PlayerState.Current.Owned.ContainsKey(i.Guid));
         return offers;
     }
 
@@ -188,9 +274,9 @@ public static class Consumables
     public static (eVirtualCurrencyTransactionStatus Status, ulong Guid, uint Count, uint Price) Buy(ulong offerId, ePriceCurrencyType currency)
     {
         ulong guid = offerId - OfferBase;
-        bool infinite = guid == InfiniteGuardianPotion;
+        bool infinite = SoldInfinite(guid);
         var pack = Packs.FirstOrDefault(p => p.Guid == guid);
-        uint price = infinite ? ServerConfig.Current.Progression.InfiniteGuardianPotionSkulls : pack.Price;
+        uint price = infinite ? InfinitePrice(guid) : pack.Price;
         uint count = infinite ? 1 : pack.Count;
         var status = price == 0 || (!infinite && pack.Guid == 0) ? eVirtualCurrencyTransactionStatus.OfferInvalid
             : currency != ePriceCurrencyType.Skulls ? eVirtualCurrencyTransactionStatus.OfferPriceMismatch
@@ -205,7 +291,7 @@ public static class Consumables
                 else p.Consumables[guid] = p.Consumables.GetValueOrDefault(guid) + count;
             });
         Log.Info(status == eVirtualCurrencyTransactionStatus.Success
-            ? $"Bought {(infinite ? "Infinite Guardian Potion" : $"{pack.Name} x{count}")} for {price} skulls ({PlayerState.Current.Skulls} left)"
+            ? $"Bought {(infinite ? $"infinite {Name(guid)}" : $"{pack.Name} x{count}")} for {price} skulls ({PlayerState.Current.Skulls} left)"
             : $"Purchase of consumable offer {offerId} refused: {status}");
         return (status, guid, count, price);
     }

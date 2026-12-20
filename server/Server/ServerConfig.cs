@@ -56,6 +56,19 @@ public sealed class ServerConfig
         public double MmrPerRank { get; set; } = 100;
         public double K { get; set; } = 40;
         public uint[] SkullsPerWin { get; set; } = { 100, 200, 300, 400 };   // by map group (loss: half)
+        // Sabotage cards (wiki, Chest): the Consumable Chest in the Store (6 cards, at least 2 rare or
+        // epic; the wiki's price is 100) and a chest of cards after every Sabotage match, more for a
+        // win and a longer match (the wiki gives no numbers: these are ours).
+        public uint ConsumableChestSkulls { get; set; } = 100;
+        public uint ConsumableChestCards { get; set; } = 6;
+        public uint ConsumableChestRareOrEpic { get; set; } = 2;
+        public uint MatchCardsWin { get; set; } = 3;
+        public uint MatchCardsLoss { get; set; } = 1;
+        public uint MatchCardsPerExtraMinutes { get; set; } = 5;   // +1 card for every this many minutes played
+        public uint MatchCardsMax { get; set; } = 6;
+        public double[] CardRarityWeights { get; set; } = { 50, 30, 15, 5 };   // common, uncommon, rare, epic
+        // The ∞ Sabotage cards sold in the Store (the ∞ Guardian Potion was 1500 gold).
+        public uint InfiniteCardSkulls { get; set; } = 1500;
     }
 
     // Chaos Trials. The rules (budgets, modifier counts, weights, exclusions) come from the game's

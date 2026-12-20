@@ -17,7 +17,8 @@ using var rsa = RSA.Create(); rsa.FromXmlString(xml);
 byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetBytes(16);
 var tcp = new TcpClient("127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
-ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
+ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var allMsgs = new System.Collections.Generic.HashSet<ulong>();
+var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
 
 void Send(BotNetMessage m) {
     byte[] d = m.SerializeMessage();
@@ -91,6 +92,8 @@ void Drain(int ms) {
         if (m is DataStartGame dsg) Console.WriteLine($"   START: port {dsg.Port}, key {dsg.PlayerJoinKey}");
         if (m is ResponseSabotageBuckets sbk) Console.WriteLine($"   SABOTAGE BUCKETS: {string.Join(" | ", sbk.Buckets.Select(b => $"{b.BucketID}: {string.Join(",", b.GameMaps)}"))}");
         if (m is ResponseSabotageGuildInfo sgx) Console.WriteLine($"   SABOTAGE GUILDS: {sgx.Status} {string.Join(", ", sgx.GuildList.Select(x => $"[{x.GuildTag}] {x.GuildName} {x.MMRValue}"))}");
+        if (m is PushPlayerMessages allm) foreach (var mm in allm.Messages) allMsgs.Add(mm.PlayerMessageID);
+        if (m is PlayerAwardNotification pcard) foreach (var it in pcard.Items.OfType<EventChestAward>()) Console.WriteLine($"   OPENED CHEST {it.EventChestGUID}: " + string.Join(", ", it.Awards.OfType<ItemAward>().Select(w => $"{w.AwardInventoryGUID} x{w.Quantity}")));
         if (m is PushPlayerMessages spm) foreach (var am in spm.Messages.OfType<NetworkAchievementAwardMessage>()) { achMsgs.Add(am.PlayerMessageID); Console.WriteLine($"   ACHIEVEMENT MESSAGE {am.AchievementGUID}: {string.Join(",", am.Items.OfType<AchievementAward>().SelectMany(i => i.Awards).Select(w => w.GetType().Name))}"); }
         if (m is PlayerAwardNotification pan1) foreach (var aa in pan1.Items.OfType<AchievementAward>()) Console.WriteLine($"   OPENED ACHIEVEMENT {aa.AchievementGUID} CHEST: {aa.Awards.Count} items");
         if (m is PlayerAwardNotification pan2) foreach (var acx in pan2.Items.OfType<AchievementAwardChestItem>()) Console.WriteLine($"   OPENED ACHIEVEMENT {acx.AchievementGUID} CHEST (chest item, chest {acx.EventChestGUID}): {acx.Awards.Count} items");
@@ -197,6 +200,20 @@ if (args.Length > 1 && args[1] == "--party-friend")
     // The friend's game ends first: its own report has no stats.
     using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=unknown").Result.Length);
     Drain(9000);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--cards")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    Send(new RequestStoreData()); Drain(800);
+    Send(new RequestSendChat { ChatID = 1, ChatString = "/skulls 5000" }); Drain(800);
+    allMsgs.Clear();
+    Send(new RequestVirtualCurrencyTransaction { OfferID = 9000 + 5014, CurrencyType = ePriceCurrencyType.Skulls, Quantity = 1 }); Drain(1200);
+    Console.WriteLine($"   messages after buying: {string.Join(",", allMsgs)}");
+    foreach (ulong id in allMsgs.ToList()) { Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(1000); }
+    foreach (string id in (Environment.GetEnvironmentVariable("CLAIM") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) { Send(new RequestClaimMessageItems { PlayerMessageID = ulong.Parse(id) }); Drain(1000); }
     tcp.Close();
     return;
 }

@@ -216,6 +216,7 @@ public static class Progression
 
     // Gibs is the price; tier chests (Apprentice..Rift Lord, chests 1-4) are paid in skulls instead.
     public static bool IsTierChest(ulong chest) => chest is >= 1 and <= 4;
+    public static bool PaidInSkulls(ulong chest) => IsTierChest(chest) || chest == Consumables.ChestConsumables;
 
     private static (ulong Chest, uint Gibs, string Name, string[] Tags)[] ChestOffers()
     {
@@ -231,7 +232,8 @@ public static class Progression
             (ChestGrandVanity, c.GibsGrandVanityChest, "Grand Vanity Chest", new[] { "ArtifactOffer" }),
             (ChestStarterVanity, c.GibsStarterVanityChest, "Starter Hero Vanity Chest", new[] { "ArtifactOffer" }),
             (ChestCostume, c.GibsCostumeChest, "Costume Chest", new[] { "ArtifactOffer" }),
-        }).ToArray();
+            (Consumables.ChestConsumables, ServerConfig.Current.Sabotage.ConsumableChestSkulls, "Consumable Chest", new[] { "ArtifactOffer" }),
+        }).Where(o => o.Item2 > 0).ToArray();
     }
 
     public static (ulong Chest, uint Gibs, string Name)? ChestForOffer(ulong offerId)
@@ -249,6 +251,7 @@ public static class Progression
         PlayerState.ChestKind.Login => $"daily login day {c.LoginDay} chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Achievement => $"achievement {c.AchievementId} chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]})",
         PlayerState.ChestKind.Chaos => $"Chaos Trial chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]} tier {c.Stars})",
+        _ when c.ChestGuid == Consumables.ChestSabotageReward => $"Sabotage Consumables Chest ({c.Stars} cards)",
         _ => ChestOffers().FirstOrDefault(o => o.Chest == c.ChestGuid).Name ?? $"chest {c.ChestGuid}",
     };
 
@@ -265,9 +268,12 @@ public static class Progression
 
     // Opens a store chest. Traps/Parts chests: 1000 skulls and two draws (wiki); vanity chests: one
     // item you don't own yet (gibs back if you own everything it can hold).
-    public static List<BaseAwardEntry> OpenStoreChest(ulong chest)
+    public static List<BaseAwardEntry> OpenStoreChest(ulong chest, uint cardDraws = 0)
     {
         var cfg = ServerConfig.Current.Progression;
+        var sab = ServerConfig.Current.Sabotage;
+        if (chest == Consumables.ChestConsumables) return Consumables.OpenCardChest((int)sab.ConsumableChestCards, (int)sab.ConsumableChestRareOrEpic);
+        if (chest == Consumables.ChestSabotageReward) return Consumables.OpenCardChest((int)Math.Max(1, cardDraws), 0);
         if (IsTierChest(chest))
         {
             int draws = (int)chest + 1;   // same as a star chest of that tier
@@ -309,7 +315,7 @@ public static class Progression
             Tags = o.Tags.ToList(),
             OfferAvailability = new StoreDataDateRange { StartDate = "", EndDate = "" },
             DiscountOfferAvailability = new StoreDataDateRange { StartDate = "", EndDate = "" },
-            Prices = new List<StoreDataPrice> { new() { CurrencyType = IsTierChest(o.Chest) ? ePriceCurrencyType.Skulls : ePriceCurrencyType.Gibs, Amount = o.Gibs } },
+            Prices = new List<StoreDataPrice> { new() { CurrencyType = PaidInSkulls(o.Chest) ? ePriceCurrencyType.Skulls : ePriceCurrencyType.Gibs, Amount = o.Gibs } },
             DiscountPrices = new List<StoreDataPrice>(),
             ImageName = "", KeystoneRerollData = new List<KeystoneRerollDataForNetwork>(),
         }).ToList();

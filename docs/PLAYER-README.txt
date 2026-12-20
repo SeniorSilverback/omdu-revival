@@ -96,7 +96,11 @@ Sabotage (in testing):
   second, windowless copy of the game hosts the other team (port 7787).
   - The Sabotage tab opens at account level 5 (achievement "Sabotage 101").
   - Put Sabotage cards in your loadout in the Workshop (Consumables). Players without enough
-    cards get basic ones, so everyone has 6.
+    cards get basic ones, so everyone has 6. The basic cards are free and never run out; the
+    others are used up when played. You get them from a chest of cards after every Sabotage
+    match (more for a win and a longer match) and from the Consumable Chest in the Store
+    (6 cards, at least 2 rare or epic). Infinite versions of some cards are in the Store; others
+    are achievement rewards.
   - Create Game on the Sabotage tab, pick a map, invite friends, and pick a team on the team
     page. Launch needs at least one player in each team.
   - A win or loss changes your Sabotage rating (shown as Bronze 5 up to Diamond 1) and gives

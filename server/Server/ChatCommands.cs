@@ -137,7 +137,8 @@ public static class ChatCommands
             }
             if (all || part == "items")
             {
-                foreach (ulong t in Achievements.RewardTitles.Concat(Achievements.RewardItems))
+                foreach (ulong t in Achievements.RewardTitles.Concat(Achievements.RewardItems)
+                         .Concat(Consumables.All.Keys.Where(Consumables.SoldInfinite)))
                     if (!p.Owned.ContainsKey(t)) { p.Owned[t] = new PlayerState.OwnedItem { Count = 1, New = true }; items++; }
             }
             if (all || part == "consumables")
