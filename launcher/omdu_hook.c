@@ -157,6 +157,8 @@ static const wchar_t *g_stats[] = {
     L"RPawnPlayer UseableState", L"RPawnPlayer PlayerReplicationInfo", L"RPlayerReplicationInfo AccountSUID",
 };
 
+static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
+
 static void hooked_flush_network_log(void *world_info)
 {
     (void)world_info;
@@ -173,6 +175,7 @@ static void hooked_flush_network_log(void *world_info)
             exec(cmd, glog);
         }
         logf(glog, L"OMDU-STATS-END");
+        InterlockedExchange(&g_stats_written, 1);
         logf_("end of match: player stats written to the game log");
     }
     /* what the original function does */
@@ -728,6 +731,21 @@ static int dedicated_main(void *commandlet, void *params)
     for (;;)
     {
         if (!*running) break;
+        /* Sabotage's second server never asks to quit by itself. Once its match is over and its
+           stats are in the log, close it cleanly a few seconds later (this also finishes writing
+           the log), so the launcher can report the result straight away: the Dashboard gives up
+           on a match whose game has been gone for 15 s without results. */
+        if (g_stats_written && !hold_until)
+        {
+            QueryPerformanceCounter(&now);
+            hold_until = now.QuadPart + 5 * freq.QuadPart;
+            logf_("dedicated server: match over (stats written), closing in 5 s");
+        }
+        if (g_stats_written && hold_until)
+        {
+            QueryPerformanceCounter(&now);
+            if (now.QuadPart >= hold_until) { logf_("dedicated server: closing"); break; }
+        }
         if (*exiting)
         {
             QueryPerformanceCounter(&now);
