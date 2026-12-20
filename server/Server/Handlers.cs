@@ -306,6 +306,12 @@ public static class Handlers
             Log.Info($"Opening {Progression.ChestName(chest)}");
             contents = Progression.OpenStoreChest(chest.ChestGuid, chest.Stars);
         }
+        else if (DailyLogin.IsCardChest(chest))
+        {
+            Log.Info($"Opening {Progression.ChestName(chest)}");
+            var pcfg = ServerConfig.Current;
+            contents = Consumables.OpenCardChest((int)pcfg.Progression.LoginCardChestCards, (int)pcfg.Sabotage.ConsumableChestRareOrEpic);
+        }
         else
         {
             var (draws, skulls) = chest.Kind == PlayerState.ChestKind.Chaos ? Chaos.ChestSize(chest) : Progression.ChestSize(chest.Kind, chest.Bucket);

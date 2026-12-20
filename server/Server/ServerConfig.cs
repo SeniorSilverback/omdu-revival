@@ -154,6 +154,10 @@ public sealed class ServerConfig
         public uint[] QuestSkulls { get; set; } = { 300, 250, 500, 1000 };
         // Daily login rewards: skulls on normal days in week 1, 2, 3 and 4 (every 7th day is a chest).
         public uint[] LoginSkullsPerWeek { get; set; } = { 150, 200, 250, 300 };
+        // Days of the login calendar that give a Consumable Chest of Sabotage cards instead of skulls
+        // (wiki: 4 cards from a Daily Login; which days isn't known, these are ours).
+        public uint[] LoginCardChestDays { get; set; } = { 4, 11, 18, 25 };
+        public uint LoginCardChestCards { get; set; } = 4;
         // Tier chests sold for skulls in the Store's Chests tab: Apprentice, War Mage, Master, Rift Lord (0 = not sold).
         public uint[] TierChestSkulls { get; set; } = { 1000, 1500, 2000, 2500 };
         // Price of a single skin in skulls (hero card Skins button and the Skins tab; those only show

@@ -248,7 +248,7 @@ public static class Progression
         PlayerState.ChestKind.HeroWin => $"hero victory chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Stars => $"{c.Stars}-star chest ({TierNames[c.Bucket]})",
         PlayerState.ChestKind.Quest => $"quest {c.QuestId} chest ({TierNames[c.Bucket]})",
-        PlayerState.ChestKind.Login => $"daily login day {c.LoginDay} chest ({TierNames[c.Bucket]})",
+        PlayerState.ChestKind.Login => DailyLogin.IsCardChest(c) ? $"daily login day {c.LoginDay} Consumable Chest" : $"daily login day {c.LoginDay} chest ({TierNames[Math.Min(c.Bucket, 4u)]})",
         PlayerState.ChestKind.Achievement => $"achievement {c.AchievementId} chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]})",
         PlayerState.ChestKind.Chaos => $"Chaos Trial chest ({TierNames[(int)Math.Clamp(c.Bucket, 1, 4)]} tier {c.Stars})",
         _ when c.ChestGuid == Consumables.ChestSabotageReward => $"Sabotage Consumables Chest ({c.Stars} cards)",

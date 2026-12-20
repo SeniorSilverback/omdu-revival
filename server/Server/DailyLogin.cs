@@ -16,7 +16,12 @@ public static class DailyLogin
     // Skulls for a normal day in each week, and whether a day is a milestone chest.
     private static uint SkullsFor(uint day) => ServerConfig.Current.Progression.LoginSkullsPerWeek is { Length: > 0 } w
         ? w[Math.Min((int)((day - 1) / 7), w.Length - 1)] : 0;
-    private static uint ChestTierFor(uint day) => day % 7 == 0 ? Progression.HighestTier() : 0;
+    // The chest a day gives: a tier chest (1-4) every 7th day, the Consumable Chest of Sabotage cards
+    // on the card days, none (skulls) otherwise.
+    private static uint ChestTierFor(uint day) =>
+        day % 7 == 0 ? Progression.HighestTier()
+        : ServerConfig.Current.Progression.LoginCardChestDays.Contains(day) ? (uint)Consumables.ChestConsumables : 0;
+    public static bool IsCardChest(PlayerState.PendingChest c) => c.Kind == PlayerState.ChestKind.Login && c.Bucket == Consumables.ChestConsumables;
 
     public static BaseAwardItem AwardFor(uint day, List<BaseAwardEntry> contents = null, uint? chestTier = null)
     {
@@ -56,7 +61,7 @@ public static class DailyLogin
         });
         if (added != null)
             Log.Info($"Daily login: day {added.LoginDay} of this month, " +
-                     (added.Bucket > 0 ? $"milestone chest ({Progression.TierNames[added.Bucket]})" : $"{SkullsFor(added.LoginDay)} skulls") + " waiting in the inbox");
+                     (IsCardChest(added) ? "Consumable Chest" : added.Bucket > 0 ? $"milestone chest ({Progression.TierNames[added.Bucket]})" : $"{SkullsFor(added.LoginDay)} skulls") + " waiting in the inbox");
         return added;
     }
 
