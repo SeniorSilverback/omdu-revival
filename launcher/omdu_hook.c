@@ -658,6 +658,77 @@ static void sabotage_setup(void *gri)
     CreateThread(NULL, 0, sabotage_watch, NULL, 0, NULL);
 }
 
+/* ---- The host's HUD rift points.
+ * RGameReplicationInfo.SetStartingRiftPoints tells the HUD only without networking (NetMode
+ * standalone), so on the host's listen server the HUD kept its default (30) until a rift first lost
+ * points. The map's value is set after the game state starts, so the hook watches: once a second,
+ * on the engine's own loop, if the starting or current rift points changed since the HUD was last
+ * told, it tells it (ReplicatedEvent 'StartingRiftPoints' and 'RiftPoints'). */
+static void *volatile g_rift_gri;
+static int g_rift_off_start = -1, g_rift_off_points = -1, g_rift_told[3] = { -1, -1, -1 };
+
+static void rift_hud_watch(void *gri)
+{
+    g_rift_off_start = find_prop(gri, L"StartingRiftPoints");
+    g_rift_off_points = find_prop(gri, L"RiftPoints");
+    if (g_rift_off_start >= 0 && g_rift_off_points >= 0) g_rift_gri = gri;
+}
+
+static void rift_hud_check(void)
+{
+    static ULONGLONG next;
+    uint8_t *gri = (uint8_t *)g_rift_gri;
+    if (!gri) return;
+    /* stop once the match is over or the game is closing: the game state goes away with it */
+    if (g_stats_written || *(volatile uint32_t *)(g_base + 0x253069c)) { g_rift_gri = NULL; return; }   /* GIsRequestingExit */
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 1000;
+    uint8_t *info = *(uint8_t **)(gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] != 2) return;   /* listen server only: clients get it by replication */
+    int v[3] = { *(int32_t *)(gri + g_rift_off_start), *(int32_t *)(gri + g_rift_off_points), *(int32_t *)(gri + g_rift_off_points + 4) };
+    if (!memcmp(v, g_rift_told, sizeof v)) return;
+    void **vt = *(void ***)gri;
+    static const wchar_t *events[] = { L"StartingRiftPoints", L"RiftPoints" };
+    for (int k = 0; k < 2; k++)
+    {
+        uint64_t n = 0;
+        ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&n, events[k], 1, 1);
+        ((replicated_event_t)vt[VT_REPLICATED_EVENT])(gri, n, 0);
+    }
+    if (g_rift_told[0] != v[0]) logf_("rift points: HUD told (starting %d, now %d / %d)", v[0], v[1], v[2]);
+    memcpy(g_rift_told, v, sizeof v);
+}
+
+/* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
+#define RVA_ENGINE_TICK_FN 0xd0c4f0
+typedef void (*engine_tick_fn_t)(void *);
+static engine_tick_fn_t g_tick_tramp;
+static void hooked_engine_tick(void *loop)
+{
+    rift_hud_check();
+    g_tick_tramp(loop);
+}
+static void install_rift_hud_watch(void)
+{
+    static const uint8_t head[18] = { 0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x6c,0x24,0xe1 };
+    uint8_t *fn = (uint8_t *)(g_base + RVA_ENGINE_TICK_FN);
+    if (memcmp(fn, head, sizeof head)) { logf_("HUD rift points watch: unexpected code, not installed"); return; }
+    uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) return;
+    memcpy(t, head, sizeof head);                       /* the 18 relocatable bytes, then back */
+    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t to = (uint64_t)(uintptr_t)(fn + sizeof head);
+    memcpy(back + 6, &to, 8);
+    memcpy(t + sizeof head, back, sizeof back);
+    FlushInstructionCache(GetCurrentProcess(), t, 64);
+    g_tick_tramp = (engine_tick_fn_t)t;
+    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+    uint64_t me = (uint64_t)(uintptr_t)&hooked_engine_tick;
+    memcpy(j + 6, &me, 8);
+    logf_("HUD rift points watch %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
+}
+
 static void gri_set_ending_wave(void *self, int value)
 {
     void **vt = *(void ***)self;
@@ -673,18 +744,7 @@ static void gri_set_ending_wave(void *self, int value)
         ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&name, L"GameEndingWave", 1, 1);
         ((replicated_event_t)vt[VT_REPLICATED_EVENT])(self, name, 0);
         logf_("final wave %d: HUD told", value);
-        /* The same for the rift points: SetStartingRiftPoints tells the HUD only without networking
-           (NetMode standalone), so on the host's listen server the HUD showed its default (30)
-           until the first rift point was lost. */
-        static const wchar_t *rift_events[] = { L"StartingRiftPoints", L"RiftPoints" };
-        for (int k = 0; k < 2; k++)
-        {
-            uint64_t n2 = 0;
-            ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&n2, rift_events[k], 1, 1);
-            ((replicated_event_t)vt[VT_REPLICATED_EVENT])(self, n2, 0);
-        }
-        int srp = find_prop(self, L"StartingRiftPoints");
-        logf_("rift points: HUD told (starting %d)", srp >= 0 ? *(int32_t *)((uint8_t *)self + srp) : -1);
+        rift_hud_watch(self);
     }
 }
 
@@ -1053,6 +1113,7 @@ static void install(void)
     install_csdm_event_guard();
     install_csdm_lookup_guards();
     install_remote_rift_hud();
+    install_rift_hud_watch();
     if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
 }
 
