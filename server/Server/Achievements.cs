@@ -186,7 +186,8 @@ public static class Achievements
         new(1107, G, "ico_ach_win_five_sabotage", 5, Track.SabotageWins),
         new(1108, G, "ico_ach_win_ten_sabotage", 10, Track.SabotageWins),
         new(1109, G, "ico_ach_win_twentyfive_sabotage", 25, Track.SabotageWins),
-        new(1110, G, "ico_ach_win_hundred_sabotage", 100, Track.SabotageWins),
+        // The game's "Master Saboteur" title, for the "Master Saboteur" achievement.
+        new(1110, G, "ico_ach_win_hundred_sabotage", 100, Track.SabotageWins, Title: 102530),
         new(1114, G, "ico_ach_use_unchained_scrollE", 150, Track.SabotageCardUse, Stat: "unchainedteam_unchainedscroll", Item: 102220),
         new(1115, G, "ico_ach_use_tubiforeE", 50, Track.SabotageCardUse, Stat: "tubifore_regular", Item: 102208),
         new(1116, G, "ico_ach_use_swifty", 75, Track.SabotageCardUse, Stat: "swiftyhooves_regular", Item: 102204),

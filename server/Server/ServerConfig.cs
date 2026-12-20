@@ -175,6 +175,8 @@ public sealed class ServerConfig
         public uint GibsTrapsChest { get; set; } = 4000;
         public uint GibsPartsChest { get; set; } = 4000;
         public uint GibsGrandVanityChest { get; set; } = 2500;
+        // Grand Vanity Chest: chance of an avatar, background or title instead of a skin or dye.
+        public double ProfileVanityChance { get; set; } = 0.5;
         public uint GibsStarterVanityChest { get; set; } = 1500;
         public uint GibsCostumeChest { get; set; } = 3500;
         public uint StartSkulls { get; set; } = 1000;   // Skulls: upgrades (shown as SoftCurrency)

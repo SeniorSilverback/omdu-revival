@@ -16,7 +16,8 @@ public static class ChatCommands
     private static readonly string[] Help =
     {
         "/giveall - everything: heroes, items, skins, max traps, consumables and currency",
-        "/giveall heroes | items | skins | traps | consumables | currency - one part of it",
+        "/giveall heroes | items | skins | vanity | traps | consumables | currency - one part of it",
+        "/givevanity <item> [player] - give an avatar, background, badge or title (e.g. Streamer, founder_level_1)",
         "/gold <n>, /skulls <n>, /gibs <n> - add that much",
         "/level <n> - set your account level (1-100)",
         "/sabotage reset - clear your Sabotage rating",
@@ -45,6 +46,7 @@ public static class ChatCommands
         {
             case "help": case "?": return Help.ToList();
             case "giveall": return GiveAll(arg);
+            case "givevanity": return GiveVanity(s, w);
             case "gold": return AddCurrency("gold", w);
             case "skulls": return AddCurrency("skulls", w);
             case "gibs": return AddCurrency("gibs", w);
@@ -127,13 +129,13 @@ public static class ChatCommands
     private static List<string> GiveAll(string part)
     {
         bool all = part == "";
-        string[] parts = { "heroes", "items", "skins", "traps", "consumables", "currency" };
+        string[] parts = { "heroes", "items", "skins", "vanity", "traps", "consumables", "currency" };
         if (!all && !parts.Contains(part)) return new() { $"Unknown part \"{part}\". Parts: {string.Join(", ", parts)}." };
         var said = new List<string>();
         var cfg = ServerConfig.Current.Progression;
         PlayerState.Mutate(p =>
         {
-            int heroes = 0, items = 0, skins = 0, traps = 0, cons = 0;
+            int heroes = 0, items = 0, skins = 0, traps = 0, cons = 0, profile = 0;
             if (all || part == "heroes")
                 foreach (var h in Progression.Heroes.Values)
                     if (!p.Owned.ContainsKey(h.Guid)) { p.Owned[h.Guid] = new PlayerState.OwnedItem { Count = 1, New = true }; heroes++; }
@@ -141,6 +143,13 @@ public static class ChatCommands
             foreach (var d in Progression.Gated.Values)
             {
                 bool isSkin = skinGuids.Contains(d.Guid);
+                // Avatars, backgrounds, badges and titles ("vanity"); test items never.
+                if (ProfileVanity.All.TryGetValue(d.Guid, out var pv) && pv.Kind != ProfileVanity.Kind.Achievement)
+                {
+                    if (pv.Kind == ProfileVanity.Kind.Hidden || !(all || part == "vanity")) continue;
+                    if (!p.Owned.ContainsKey(d.Guid)) { p.Owned[d.Guid] = new PlayerState.OwnedItem { Count = 1, New = true }; profile++; }
+                    continue;
+                }
                 if (d.IsTrap)
                 {
                     if (!(all || part == "items" || part == "traps")) continue;
@@ -171,10 +180,37 @@ public static class ChatCommands
             if (heroes > 0) said.Add($"{heroes} heroes");
             if (items > 0) said.Add($"{items} items");
             if (skins > 0) said.Add($"{skins} skins and dyes");
+            if (profile > 0) said.Add($"{profile} avatars, backgrounds, badges and titles");
             if (traps > 0) said.Add($"{traps} traps to max tier");
             if (cons > 0) said.Add($"{cons} consumables to 99");
             if (all || part == "currency") said.Add("1,000,000 gold and skulls, 100,000 gibs");
         });
         return new() { said.Count == 0 ? "You already have all of that." : "Given: " + string.Join(", ", said) + "." };
+    }
+
+    // An admin gives one avatar, background, badge or title (by name or number) to a player (or
+    // themselves): for the community, staff and founder items nobody can earn.
+    private static List<string> GiveVanity(Session s, string[] w)
+    {
+        if (w.Length < 2) return new() { "Usage: /givevanity <item name or number> [player name or number]" };
+        ProfileVanity.Item item = ProfileVanity.Find(w[1]);
+        if (item == null) return new() { $"No avatar, background, badge or title called \"{w[1]}\"." };
+        if (item.Kind == ProfileVanity.Kind.Free) return new() { $"{item.Name} is free for everyone already." };
+        Accounts.Account to = w.Length > 2 ? Accounts.Find(string.Join(' ', w[2..])) : s.Account;
+        if (to == null) return new() { $"No account \"{string.Join(' ', w[2..])}\"." };
+        bool had = Accounts.With(to, () =>
+        {
+            if (PlayerState.Current.Owned.ContainsKey(item.Guid)) return true;
+            PlayerState.Mutate(p => p.Owned[item.Guid] = new PlayerState.OwnedItem { Count = 1, New = true });
+            return false;
+        });
+        if (had) return new() { $"{to.Name} already has {item.Name}." };
+        Log.Info($"{s.Account.Name} gave {item.Type} {item.Name} to {to.Name}");
+        if (Accounts.IsOnline(to.Suid))
+            Accounts.Push(to.Suid, Accounts.With(to, () => new PushPlayerInventoryUpdate
+            {
+                Items = GameData.CurrentInventory().Where(e => e.InventoryProtoGUID == item.Guid).ToList(),
+            }));
+        return new() { $"Gave {item.Type.ToLowerInvariant()} {item.Name} to {to.Name}." };
     }
 }

@@ -185,7 +185,9 @@ number or name. Account 1, the first one made on the server (normally the host's
 to start with. Type /help for the list:
   /giveall                        every hero, item, skin and dye, traps at max tier, 99 of each
                                   consumable, and plenty of gold, skulls and gibs
-  /giveall heroes|items|skins|traps|consumables|currency   just that part
+  /giveall heroes|items|skins|vanity|traps|consumables|currency   just that part
+  /givevanity <item> [player]     give an avatar, background, badge or title to a player (or
+                                  yourself), e.g. /givevanity Streamer Friend One
   /gold <n>  /skulls <n>  /gibs <n>   add currency
   /level <n>                      set your account level
   /sabotage reset                 clear your Sabotage rating
@@ -262,6 +264,10 @@ Works:
   - Daily quests and the daily login calendar.
   - Endless mode with wave stars and milestone rewards; the weekly challenges in rotation.
   - Achievements, title rewards, the post-match stats page and map leaderboards.
+  - Profile items (avatars, backgrounds, badges, titles): the Standard and starter ones are
+    free; Premium and event ones come from the Grand Vanity Chest (half the time instead of a
+    skin or dye); some titles are achievement rewards; community, staff and founder items are
+    given by an admin (/givevanity). What you had equipped before stays yours.
   - Consumables: potions and scrolls are bought in packs with skulls and used up in matches.
     New accounts start with 50 Health and 25 Mana Potions.
   - Multiplayer: accounts, friends, parties of up to 3, results for every player.

@@ -87,6 +87,7 @@ public static class Accounts
         bool fresh = PlayerState.Activate(Path.Combine(dir, "player.json"));
         Decks.Activate(Path.Combine(dir, "decks.json"));
         if (fresh) FirstLoad(a);
+        ProfileVanity.KeepEquipped();   // cheap; a no-op once the equipped items are owned
     }
 
     public static void Enter(Session s)

@@ -357,14 +357,17 @@ public sealed class PlayerState
 
     public static IEnumerable<BotNetMessage> UpdateNameplate(RequestUpdateNameplate r)
     {
+        // Only items you own (the Dashboard offers only those; anything else keeps what you had).
         lock (Gate)
         {
-            Current.Avatar = r.SelectedAvatar;
-            Current.Background = r.SelectedBackground;
-            Current.Badge = r.SelectedBadge;
-            Current.Title = r.SelectedTitle;
+            if (ProfileVanity.MayUse(r.SelectedAvatar)) Current.Avatar = r.SelectedAvatar;
+            if (ProfileVanity.MayUse(r.SelectedBackground)) Current.Background = r.SelectedBackground;
+            if (ProfileVanity.MayUse(r.SelectedBadge)) Current.Badge = r.SelectedBadge;
+            if (ProfileVanity.MayUse(r.SelectedTitle)) Current.Title = r.SelectedTitle;
             Save();
         }
+        foreach (ulong g in new[] { r.SelectedAvatar, r.SelectedBackground, r.SelectedBadge, r.SelectedTitle })
+            if (!ProfileVanity.MayUse(g)) Log.Warn($"Nameplate: {Accounts.CurrentName} doesn't own {g}; not changed");
         Log.Info($"Nameplate saved (avatar {r.SelectedAvatar}, badge {r.SelectedBadge}, background {r.SelectedBackground}, title {r.SelectedTitle})");
         yield return Reply.To(r, new ResponseUpdateNameplate { Status = eNameplateOperationStatus.Success });
     }

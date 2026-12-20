@@ -117,6 +117,8 @@ public static class Progression
         // Titles that are achievement rewards: locked until the achievement is done.
         foreach (ulong t in Achievements.RewardTitles)
             gated[t] = new Droppable { Guid = t, Name = $"Title {t}", Type = eInventoryProtoType.Vanity, SourceMask = 0 };
+        // Avatars, backgrounds, badges and titles that aren't free (ProfileVanity.cs).
+        ProfileVanity.Load(root, gated);
         Gated = gated;
         Log.Info($"Progression: {gated.Count} items earned from chests ({gated.Values.Count(d => d.IsTrap)} traps), " +
                  $"{Recipes.Count} trap upgrade recipes");
@@ -287,6 +289,11 @@ public static class Progression
             return OpenFromPool(pool, 2, 1000, 4);
         }
         var vanity = VanityPool(chest).Where(d => !PlayerState.Current.Owned.ContainsKey(d.Guid)).ToList();
+        // The Grand Vanity Chest also holds avatars, backgrounds and titles: one of those instead of a
+        // skin or dye with ProfileVanityChance (or always, once you have every skin and dye).
+        if (chest == ChestGrandVanity && ProfileVanity.ChestPool() is var profile && profile.Count > 0
+            && (vanity.Count == 0 || Rng.NextDouble() < ServerConfig.Current.Progression.ProfileVanityChance))
+            vanity = profile;
         if (vanity.Count == 0)
         {
             uint refund = ChestOffers().FirstOrDefault(o => o.Chest == chest).Gibs;

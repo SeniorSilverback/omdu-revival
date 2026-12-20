@@ -210,7 +210,13 @@ if (args.Length > 1 && args[1] == "--cards")
     Send(new RequestStoreData()); Drain(800);
     Send(new RequestSendChat { ChatID = 1, ChatString = "/skulls 5000" }); Drain(800);
     allMsgs.Clear();
-    Send(new RequestVirtualCurrencyTransaction { OfferID = 9000 + 5014, CurrencyType = ePriceCurrencyType.Skulls, Quantity = 1 }); Drain(1200);
+    if (Environment.GetEnvironmentVariable("CHEST_OFFER") is string co)
+    {
+        Send(new RequestSendChat { ChatID = 1, ChatString = "/gibs 50000" }); Drain(800);
+        for (int k = 0; k < int.Parse(Environment.GetEnvironmentVariable("CHEST_COUNT") ?? "1"); k++)
+        { Send(new RequestVirtualCurrencyTransaction { OfferID = ulong.Parse(co), CurrencyType = ePriceCurrencyType.Gibs, Quantity = 1 }); Drain(900); }
+    }
+    else { Send(new RequestVirtualCurrencyTransaction { OfferID = 9000 + 5014, CurrencyType = ePriceCurrencyType.Skulls, Quantity = 1 }); Drain(1200); }
     Console.WriteLine($"   messages after buying: {string.Join(",", allMsgs)}");
     foreach (ulong id in allMsgs.ToList()) { Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(1000); }
     foreach (string id in (Environment.GetEnvironmentVariable("CLAIM") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) { Send(new RequestClaimMessageItems { PlayerMessageID = ulong.Parse(id) }); Drain(1000); }
