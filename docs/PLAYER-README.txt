@@ -173,6 +173,13 @@ to start with. Type /help for the list:
                                   friends, guild and name, and save a backup of your old save as
                                   player.json.before-reset-<date> next to it; restart the Dashboard after)
 
+Steam achievements: set "SteamAchievements": true in server\config.json (and restart the
+server) to unlock achievements you complete on your real Steam account too, as the original
+servers did. The Dashboard unlocks them when you log in. Off by default, because Steam can't
+undo an unlock, and everything the server counts as done unlocks, including what chat commands
+like /level or /giveall gave you. To unlock only what you earn, turn it on after /reset all.
+The six chest achievements (24 Karat and the like) were never Steam achievements.
+
 
 6. UNINSTALL
 ------------

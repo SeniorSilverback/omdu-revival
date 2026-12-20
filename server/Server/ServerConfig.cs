@@ -16,6 +16,10 @@ public sealed class ServerConfig
     // true = the six Prologue missions (and the Survival tutorial the Dashboard starts right
     // after them) are marked completed when the server starts, so you go straight to the menus.
     public bool SkipPrologue { get; set; } = true;
+    // true = achievements you complete also unlock on your real Steam account (the Dashboard does it
+    // on login, as with the original servers). Steam unlocks can't be undone from Steam itself, and
+    // chat commands such as /level or /giveall count too. Off by default.
+    public bool SteamAchievements { get; set; } = false;
 
     public uint XpPerWin { get; set; } = 400;
     public uint XpPerLoss { get; set; } = 100;
