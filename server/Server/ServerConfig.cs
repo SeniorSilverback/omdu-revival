@@ -27,6 +27,9 @@ public sealed class ServerConfig
     // game. Needs the game installed on this PC and TCP port DedicatedPort (and the ones after
     // it, one per match) open to the players. false = the leader's game hosts the match.
     public bool DedicatedMatches { get; set; } = false;
+    // Sabotage on match servers too (with DedicatedMatches): one per team, on DedicatedPort and
+    // DedicatedPort + 10 (7777 and 7787). New; false = the leader's game hosts its team as before.
+    public bool DedicatedSabotage { get; set; } = false;
     public uint DedicatedPort { get; set; } = 7777;
     public uint MaxDedicatedMatches { get; set; } = 2;
     public uint DedicatedStartSeconds { get; set; } = 120;

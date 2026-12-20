@@ -102,7 +102,11 @@ Match servers (optional, new): with "DedicatedMatches": true in server\config.js
   every player, the leader included, joins it. Results come from that match server's own log, so
   no player's game can change them, and the match goes on when the leader leaves. It needs the
   game on the host's PC and about 1-2 GB of memory per match; up to 2 run at once
-  (MaxDedicatedMatches), on ports 7777 and 7778. Sabotage still runs the usual way.
+  (MaxDedicatedMatches), on ports 7777 and 7778.
+  Sabotage on match servers too: also set "DedicatedSabotage": true. Each team then gets its own
+  match server, the second on the first's port + 10 (7777 and 7787; a second Sabotage at the same
+  time uses 7778 and 7788), and each team's result comes from its own server. Testing alone with
+  "Sabotage Probe Join.bat" still works: the probe player gets the leader's loadout.
 
 Sabotage (in testing):
   Two teams of 1 to 3 play the same map at the same time, each on its own copy of the map, and
@@ -279,7 +283,7 @@ Known limits:
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.
   - Playing with friends over the internet is new and has had little testing, as are match
-    servers (tested alone on one PC so far; Sabotage doesn't use them yet).
+    servers (tested alone on one PC so far, Sabotage on match servers with the probe player).
 
 
 9. LICENCE

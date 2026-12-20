@@ -255,7 +255,14 @@ if (args.Length > 1 && args[1] == "--dedicated")
     Send(new SteamLoginRequest()); Drain(800);
     Send(new RequestPostLoginPackets()); Drain(1200);
     joinKey = 0;
-    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "DEDICATED", IsPrivate = false, GameType = eGameType.PVEDirectSurvival, MapGUID = 40001 }); Drain(800);
+    bool sab = Environment.GetEnvironmentVariable("SAB") == "1";
+    if (sab)
+    {
+        Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "DEDICATED SABOTAGE", IsPrivate = false, GameType = eGameType.DirectSabotage, MapGUID = 40001 }); Drain(800);
+        Send(new RequestLobbySelectTeam { LobbyID = lobbyId, Team = 1 }); Drain(400);
+        Send(new RequestLobbyLockTeams { LobbyID = lobbyId }); Drain(600);
+    }
+    else { Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "DEDICATED", IsPrivate = false, GameType = eGameType.PVEDirectSurvival, MapGUID = 40001 }); Drain(800); }
     Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
     Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true });
     for (int i = 0; i < 30 && joinKey == 0; i++) Drain(500);

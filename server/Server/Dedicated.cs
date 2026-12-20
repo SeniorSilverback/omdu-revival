@@ -7,8 +7,12 @@
 // The results come from that game server's own log, so a player's game can't change them; what a
 // player's launcher reports only says that their game has closed.
 //
-// Matches start one at a time (each reads the shared match settings when it starts) and run side
-// by side once started, each on its own port.
+// Sabotage (config DedicatedSabotage) gets two: one per team, linked by the hook through shared
+// memory (omdu_sabotage.txt), the second on the first's port + 10 (7777 -> 7787), as the original
+// servers ran it. Each team's results come from its own server's log.
+//
+// Matches start one at a time (each server reads the shared match settings when it starts) and run
+// side by side once started, each on its own port.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -24,18 +28,32 @@ namespace OMDU.Server;
 
 public static class Dedicated
 {
-    public static bool For(Lobby l) => ServerConfig.Current.DedicatedMatches && !l.IsSabotage;
+    public static bool For(Lobby l) =>
+        ServerConfig.Current.DedicatedMatches && (!l.IsSabotage || ServerConfig.Current.DedicatedSabotage);
+
+    // Sabotage's second team plays on the first server's port + this.
+    public const int SecondTeamOffset = GameLaunch.SabotageSecondPort - 7777;
+
+    sealed class Srv
+    {
+        public int Port;
+        public string Name = "";                  // for the log: "match server", "team 1 server" ...
+        public List<Lobby.Member> Members = new();
+        public string LogPath = "";
+        public Process Proc;
+        public MatchLog Result;
+    }
 
     sealed class Match
     {
         public ulong LobbyId;
         public string Map = "";
-        public int Port;
-        public string LogPath = "";
+        public bool Sabotage;
+        public List<Srv> Servers = new();
         public List<Lobby.Member> Members = new();
         public readonly ConcurrentDictionary<int, bool> Open = new();   // join keys not settled yet
-        public Process Proc;
         public volatile bool Over;
+        public IEnumerable<int> Ports => Servers.Select(s => s.Port);
     }
 
     static readonly ConcurrentDictionary<int, Match> ByKey = new();     // every join key of a running match
@@ -46,136 +64,184 @@ public static class Dedicated
     static string LogDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
         "My Games", "Orcs Must Die Unchained", "SpitfireGame", "Logs");
 
-    // A free port, or an error when MaxDedicatedMatches are already running.
-    public static string Reserve(out int port)
+    // Free ports for a match (two for Sabotage), or an error when MaxDedicatedMatches are running.
+    public static string Reserve(Lobby l, out List<int> ports)
     {
         var cfg = ServerConfig.Current;
         for (int i = 0; i < Math.Max(1, cfg.MaxDedicatedMatches); i++)
         {
-            port = (int)cfg.DedicatedPort + i;
-            if (PortOpen(port)) continue;   // something else uses it (a match hosted the old way)
-            if (ByPort.TryAdd(port, null)) return null;
+            int p = (int)cfg.DedicatedPort + i;
+            ports = l.IsSabotage ? new List<int> { p, p + SecondTeamOffset } : new List<int> { p };
+            if (ports.Any(PortOpen)) continue;   // something else uses it (a match hosted the old way)
+            var taken = new List<int>();
+            foreach (int x in ports) { if (ByPort.TryAdd(x, null)) taken.Add(x); else break; }
+            if (taken.Count == ports.Count) return null;
+            foreach (int x in taken) ByPort.TryRemove(x, out _);
         }
-        port = 0;
+        ports = new List<int>();
         return $"the server is already running {cfg.MaxDedicatedMatches} match(es); try again when one has ended";
     }
 
-    public static void Release(int port) => ByPort.TryRemove(port, out _);
+    public static void Release(IEnumerable<int> ports) { foreach (int p in ports) ByPort.TryRemove(p, out _); }
 
     // The game server's command line (after SpitfireGame.exe).
-    public static string ServerArgs(string mapName, int players, int port, ulong lobbyId) =>
-        $"server {mapName}?PlayerReadyCount={Math.Max(1, players)} -seekfreeloadingpcconsole -port={port} -log=OMDUMatch_{lobbyId}.log";
+    public static string ServerArgs(string mapName, int players, int port, string logName) =>
+        $"server {mapName}?PlayerReadyCount={Math.Max(1, players)} -seekfreeloadingpcconsole -port={port} -log={logName}";
 
-    // Starts the match's game server and, once it is ready, sends every player to it. Runs in the
-    // background; on failure the players are returned to the Dashboard.
-    public static void Start(Lobby l, List<Lobby.Member> members, string mapName, int port)
+    // Starts the match's game server(s) and, once they are ready, sends every player to theirs.
+    // Runs in the background; on failure the players are returned to the Dashboard.
+    public static void Start(Lobby l, List<Lobby.Member> members, string mapName, List<int> ports)
     {
-        var m = new Match { LobbyId = l.Id, Map = mapName, Port = port, Members = members.ToList(),
-                            LogPath = Path.Combine(LogDir, $"OMDUMatch_{l.Id}.log") };
-        ByPort[port] = m;
+        var m = new Match { LobbyId = l.Id, Map = mapName, Sabotage = l.IsSabotage, Members = members.ToList() };
+        if (l.IsSabotage)
+        {
+            // The leader's team first (it becomes side 0 of the link), then the other team.
+            uint first = members[0].Team;
+            m.Servers.Add(NewSrv(l, ports[0], $"team {first} server", members.Where(x => x.Team == first)));
+            m.Servers.Add(NewSrv(l, ports[1], "other team's server", members.Where(x => x.Team != first)));
+        }
+        else m.Servers.Add(NewSrv(l, ports[0], "match server", members));
+        foreach (Srv s in m.Servers) ByPort[s.Port] = m;
         foreach (Lobby.Member x in members) { ByKey[x.JoinKey] = m; m.Open[x.JoinKey] = true; }
-        _ = Task.Run(() => Run(l, m));
+        _ = Task.Run(() => Run(m));
     }
 
-    static async Task Run(Lobby l, Match m)
+    static Srv NewSrv(Lobby l, int port, string name, IEnumerable<Lobby.Member> members) => new()
+    {
+        Port = port, Name = name, Members = members.ToList(),
+        LogPath = Path.Combine(LogDir, $"OMDUMatch_{l.Id}{(l.IsSabotage ? "_" + port : "")}.log"),
+    };
+
+    static async Task Run(Match m)
     {
         string launcher = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", "SpitfireOMDU.exe");
-        bool ready = false;
+        bool ready = true;
         await StartGate.WaitAsync();
         try
         {
             if (!File.Exists(launcher)) throw new FileNotFoundException($"{launcher} not found (run Install.bat)");
-            try { if (File.Exists(m.LogPath)) File.Delete(m.LogPath); } catch { }
-            var psi = new ProcessStartInfo(launcher, (ServerConfig.Current.DedicatedShowConsole ? "-omdudedicatedshow " : "-omdudedicated ") + ServerArgs(m.Map, m.Members.Count, m.Port, m.LobbyId))
+            foreach (Srv s in m.Servers)
             {
-                UseShellExecute = false, CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(launcher),
-            };
-            Log.Info($"Lobby {m.LobbyId}: starting the match server on port {m.Port}: {psi.Arguments}");
-            m.Proc = Process.Start(psi);
-            var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, ServerConfig.Current.DedicatedStartSeconds));
-            while (DateTime.UtcNow < deadline && !m.Proc.HasExited)
-            {
-                await Task.Delay(500);
-                // Ready once its network port is open (the log is written in 4 KB blocks, so its
-                // "ready" line can show up much later).
-                if (PortOpen(m.Port) || ReadLog(m.LogPath).Contains("Initializing Game Engine Completed"))
-                {
-                    await Task.Delay(1500);   // let it finish setting up
-                    ready = !m.Proc.HasExited;
-                    break;
-                }
+                // Starting coin is the map's coin shared by the team size the server expects; each
+                // server reads it from DefaultGame.ini when it starts.
+                GameLaunch.SetPlayerCount(Math.Max(1, s.Members.Count));
+                if (!await StartOne(m, s, launcher)) { ready = false; break; }
             }
         }
-        catch (Exception e) { Log.Error($"Lobby {m.LobbyId}: could not start the match server: {e.Message}"); }
+        catch (Exception e) { Log.Error($"Lobby {m.LobbyId}: could not start the match server: {e.Message}"); ready = false; }
         finally { StartGate.Release(); }
 
         if (!ready)
         {
-            Log.Error($"Lobby {m.LobbyId}: the match server did not come up" + (m.Proc?.HasExited == true ? $" (it exited, code {m.Proc.ExitCode})" : "") + $"; see {m.LogPath}");
             Stop(m);
-            SettleRest(m, null);
+            SettleRest(m);
             return;
         }
 
-        Log.Info($"Lobby {m.LobbyId}: match server ready on port {m.Port}, sending {m.Members.Count} player(s) to it");
-        foreach (Lobby.Member x in m.Members)
+        foreach (Srv s in m.Servers)
         {
-            uint ip = AddressFor(x.Session);
-            var start = new DataStartGame
+            Log.Info($"Lobby {m.LobbyId}: {s.Name} ready on port {s.Port}, sending {s.Members.Count} player(s) to it");
+            foreach (Lobby.Member x in s.Members)
             {
-                TargetIP = ip, Port = (uint)m.Port, PlayerJoinKey = x.JoinKey,
-                GameStateID = Guid.NewGuid(), AdditionaGameLaunchParams = "",
-            };
-            _ = x.Session.Connection.Send(Reply.Push(x.Session, start));
-            Log.Info($"Lobby {m.LobbyId}: {x.Account?.Name ?? "player"} joins at {new IPAddress(ip)}:{m.Port}");
+                uint ip = AddressFor(x.Session);
+                var start = new DataStartGame
+                {
+                    TargetIP = ip, Port = (uint)s.Port, PlayerJoinKey = x.JoinKey,
+                    GameStateID = Guid.NewGuid(), AdditionaGameLaunchParams = "",
+                };
+                _ = x.Session.Connection.Send(Reply.Push(x.Session, start));
+                Log.Info($"Lobby {m.LobbyId}: {x.Account?.Name ?? "player"} joins at {new IPAddress(ip)}:{s.Port}");
+            }
         }
 
-        // Watch the log for the end of the match; give up after DedicatedMaxMinutes.
+        // Watch the logs for the end of the match; give up after DedicatedMaxMinutes. Sabotage's two
+        // servers end together; the second gets up to 20 s after the first.
         var end = DateTime.UtcNow.AddMinutes(Math.Max(5, ServerConfig.Current.DedicatedMaxMinutes));
-        MatchLog result = null;
+        DateTime? firstDone = null;
         while (!m.Over && DateTime.UtcNow < end)
         {
             await Task.Delay(1000);
-            if (m.Proc.HasExited && !MatchLog.HasEndStats(ReadLog(m.LogPath))) break;
-            string text = ReadLog(m.LogPath);
-            if (MatchLog.HasEndStats(text)) { result = MatchLog.Parse(text); break; }
-            if (m.Open.IsEmpty) { Log.Info($"Lobby {m.LobbyId}: every player has left; closing the match server"); break; }
+            foreach (Srv s in m.Servers.Where(x => x.Result == null))
+            {
+                string text = ReadLog(s.LogPath);
+                if (MatchLog.HasEndStats(text)) { s.Result = MatchLog.Parse(text); firstDone ??= DateTime.UtcNow; }
+            }
+            if (m.Servers.All(s => s.Result != null)) break;
+            if (firstDone != null && DateTime.UtcNow - firstDone > TimeSpan.FromSeconds(20)) break;
+            if (firstDone == null && m.Servers.Any(s => s.Proc.HasExited)) break;
+            if (m.Open.IsEmpty) { Log.Info($"Lobby {m.LobbyId}: every player has left; closing the match server(s)"); break; }
         }
-        if (result != null)
+        if (m.Servers.Any(s => s.Result != null))
         {
-            Log.Info($"Lobby {m.LobbyId}: match over ({result.Result}, rift points {result.RiftLeft}/{result.RiftStart}, " +
-                     $"{result.Players.Count} player object(s) in the server's report)");
-            SettleRest(m, result);
-            // The hook closes the game server a few seconds after the stats; make sure.
-            for (int i = 0; i < 30 && !m.Proc.HasExited; i++) await Task.Delay(1000);
+            foreach (Srv s in m.Servers.Where(x => x.Result != null))
+                Log.Info($"Lobby {m.LobbyId}: {s.Name}: match over ({s.Result.Result}, rift points {s.Result.RiftLeft}/{s.Result.RiftStart}, " +
+                         $"{s.Result.Players.Count} player object(s) in its report)");
+            SettleRest(m);
+            // The hook closes each game server a few seconds after its stats; make sure.
+            for (int i = 0; i < 30 && m.Servers.Any(s => !s.Proc.HasExited); i++) await Task.Delay(1000);
         }
         else
         {
             if (!m.Over && DateTime.UtcNow >= end) Log.Warn($"Lobby {m.LobbyId}: the match ran over {ServerConfig.Current.DedicatedMaxMinutes} minutes; closing it");
-            else if (m.Proc.HasExited) Log.Warn($"Lobby {m.LobbyId}: the match server exited before the match ended (code {m.Proc.ExitCode})");
-            SettleRest(m, null);
+            else if (m.Servers.Any(s => s.Proc.HasExited)) Log.Warn($"Lobby {m.LobbyId}: a match server exited before the match ended");
+            SettleRest(m);
         }
         Stop(m);
     }
 
-    // Every player still waiting gets their result: from the server's report, or nothing (no
-    // report: the server failed or the match never ended).
-    static void SettleRest(Match m, MatchLog r)
+    // Starts one game server and waits until it takes players.
+    static async Task<bool> StartOne(Match m, Srv s, string launcher)
     {
-        foreach (Lobby.Member x in m.Members)
+        try { if (File.Exists(s.LogPath)) File.Delete(s.LogPath); } catch { }
+        var psi = new ProcessStartInfo(launcher, (ServerConfig.Current.DedicatedShowConsole ? "-omdudedicatedshow " : "-omdudedicated ")
+                                                 + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath)))
         {
-            if (!m.Open.TryRemove(x.JoinKey, out _)) continue;
-            Settled[x.JoinKey] = true;
-            if (r == null) { GameLaunch.Ended(x.JoinKey, "unknown"); continue; }
-            MatchLog.Player p = r.Find(x.Account?.Suid ?? 0, x.Account?.Name ?? "");
-            if (p == null) Log.Warn($"Lobby {m.LobbyId}: no stats for {x.Account?.Name ?? "a player"} in the server's report");
-            MatchStats stats = r.StatsOf(p);
-            uint coin = p?.Coin ?? 0, traps = p?.Traps ?? 0;
-            if (coin == 0 && stats.Has("TotalCoin")) coin = stats.U("TotalCoin");
-            if (traps == 0 && stats.Has("TrapsBuilt")) traps = stats.U("TrapsBuilt");
-            try { GameLaunch.Ended(x.JoinKey, r.Result, r.RiftLeft, r.RiftStart, r.Seconds, coin, traps, r.WaveSeconds, stats); }
-            catch (Exception e) { Log.Error($"Lobby {m.LobbyId}: results for {x.Account?.Name}: {e.Message}"); }
+            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(launcher),
+        };
+        Log.Info($"Lobby {m.LobbyId}: starting the {s.Name} on port {s.Port}: {psi.Arguments}");
+        s.Proc = Process.Start(psi);
+        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, ServerConfig.Current.DedicatedStartSeconds));
+        while (DateTime.UtcNow < deadline && !s.Proc.HasExited)
+        {
+            await Task.Delay(500);
+            // Ready once its network port is open (the log is written in blocks, so its "ready"
+            // line can show up later).
+            if (PortOpen(s.Port) || ReadLog(s.LogPath).Contains("Initializing Game Engine Completed"))
+            {
+                await Task.Delay(1500);   // let it finish setting up
+                if (!s.Proc.HasExited) return true;
+                break;
+            }
+        }
+        Log.Error($"Lobby {m.LobbyId}: the {s.Name} did not come up" + (s.Proc.HasExited ? $" (it exited, code {s.Proc.ExitCode})" : "") + $"; see {s.LogPath}");
+        return false;
+    }
+
+    // Every player still waiting gets their result: from their server's report; for Sabotage, a
+    // team whose server wrote none gets the opposite of the other team's; otherwise nothing.
+    static void SettleRest(Match m)
+    {
+        foreach (Srv s in m.Servers)
+        {
+            MatchLog r = s.Result;
+            string result = r?.Result ?? "unknown";
+            if (r == null && m.Sabotage && m.Servers.FirstOrDefault(o => o != s && o.Result != null)?.Result is MatchLog other)
+                result = other.Result == "win" ? "loss" : other.Result == "loss" ? "win" : "unknown";
+            foreach (Lobby.Member x in s.Members)
+            {
+                if (!m.Open.TryRemove(x.JoinKey, out _)) continue;
+                Settled[x.JoinKey] = true;
+                if (result == "unknown") { GameLaunch.Ended(x.JoinKey, "unknown"); continue; }
+                MatchLog.Player p = r?.Find(x.Account?.Suid ?? 0, x.Account?.Name ?? "");
+                if (r != null && p == null) Log.Warn($"Lobby {m.LobbyId}: no stats for {x.Account?.Name ?? "a player"} in the {s.Name}'s report");
+                MatchStats stats = r != null ? r.StatsOf(p) : new MatchStats();
+                uint coin = p?.Coin ?? 0, traps = p?.Traps ?? 0;
+                if (coin == 0 && stats.Has("TotalCoin")) coin = stats.U("TotalCoin");
+                if (traps == 0 && stats.Has("TrapsBuilt")) traps = stats.U("TrapsBuilt");
+                try { GameLaunch.Ended(x.JoinKey, result, r?.RiftLeft ?? -1, r?.RiftStart ?? -1, r?.Seconds ?? 0, coin, traps, r?.WaveSeconds ?? 0, stats); }
+                catch (Exception e) { Log.Error($"Lobby {m.LobbyId}: results for {x.Account?.Name}: {e.Message}"); }
+            }
         }
     }
 
@@ -197,10 +263,13 @@ public static class Dedicated
     static void Stop(Match m)
     {
         m.Over = true;
-        try { if (m.Proc != null && !m.Proc.HasExited) { m.Proc.Kill(entireProcessTree: true); Log.Info($"Lobby {m.LobbyId}: closed the match server"); } }
-        catch (Exception e) { Log.Warn($"Lobby {m.LobbyId}: closing the match server: {e.Message}"); }
+        foreach (Srv s in m.Servers)
+        {
+            try { if (s.Proc != null && !s.Proc.HasExited) { s.Proc.Kill(entireProcessTree: true); Log.Info($"Lobby {m.LobbyId}: closed the {s.Name}"); } }
+            catch (Exception e) { Log.Warn($"Lobby {m.LobbyId}: closing the {s.Name}: {e.Message}"); }
+        }
         foreach (Lobby.Member x in m.Members) if (!Settled.ContainsKey(x.JoinKey)) ByKey.TryRemove(x.JoinKey, out _);
-        ByPort.TryRemove(m.Port, out _);
+        Release(m.Ports);
     }
 
     // On server shutdown.

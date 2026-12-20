@@ -131,6 +131,12 @@ public static class GameLaunch
 
     // ---------------------------------------------------------------- prepare
 
+    // The team size a game server expects (each player's starting coin is the map's coin shared by
+    // it), read from DefaultGame.ini when the server starts. Dedicated Sabotage sets it per team.
+    public static void SetPlayerCount(int n) =>
+        Ini.SetKeys(Path.Combine(MatchRoot, "SpitfireGame", "Config", "DefaultGame.ini"), ReplicationSection,
+                    new Dictionary<string, string> { ["PlayerCountOverride"] = n.ToString() });
+
     // Loadout lines whose items the hook loads at map start (see Prepare).
     private static readonly string[] PreloadKeys = { "PlaceableGuardians=", "Consumables=", "EquippableInventory=" };
 
@@ -190,6 +196,9 @@ public static class GameLaunch
                     List<string> loadout = LoadoutLines(hero, cards, tierOverride, m.SkinGuid, m.DyeId, noParts: challenge != null);
                     string guid = m == members[0] && !Dedicated.For(l) ? PlayerGuid : m.JoinKey.ToString();
                     Ini.ReplaceSection(charData, $"RCharacterData_{guid} RCharacterData", loadout);
+                    // Match servers: the leader joins with their join key; their loadout also stays
+                    // under OMDU, which the solo test player ("Sabotage Probe Join.bat") joins with.
+                    if (m == members[0] && guid != PlayerGuid) Ini.ReplaceSection(charData, $"RCharacterData_{PlayerGuid} RCharacterData", loadout);
                     foreach (string line in loadout.Where(x => PreloadKeys.Any(k => x.StartsWith(k))))
                     {
                         var g = System.Text.RegularExpressions.Regex.Match(line, "ItemTemplateName=\"([A-Za-z0-9_]+\\.[A-Za-z0-9_]+)\"");

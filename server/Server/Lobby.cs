@@ -389,10 +389,10 @@ public sealed class Lobby
         foreach (var x in l.Broadcast(s, null)) yield return x;
 
         bool dedicated = Dedicated.For(l);
-        int matchPort = 0;
-        string error2 = dedicated ? Dedicated.Reserve(out matchPort) : null;
+        List<int> matchPorts = new();
+        string error2 = dedicated ? Dedicated.Reserve(l, out matchPorts) : null;
         error2 ??= GameLaunch.Prepare(l);
-        if (error2 != null && dedicated && matchPort != 0) Dedicated.Release(matchPort);
+        if (error2 != null && dedicated) Dedicated.Release(matchPorts);
         if (error2 != null)
         {
             Log.Error($"Lobby {l.Id}: could not prepare the game: {error2}");
@@ -414,7 +414,7 @@ public sealed class Lobby
         // Dedicated match: this server starts a game server and sends everyone to it once it's up.
         if (dedicated)
         {
-            Dedicated.Start(l, members, GameData.FindMap(l.MapId).MapName, matchPort);
+            Dedicated.Start(l, members, GameData.FindMap(l.MapId).MapName, matchPorts);
             Log.Info($"Lobby {l.Id}: dedicated match starting ({members.Count} player{(members.Count == 1 ? "" : "s")})");
             yield break;
         }
