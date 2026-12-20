@@ -155,6 +155,8 @@ static const wchar_t *g_stats[] = {
     L"RGameReplicationInfo GameEndingWave", L"RGameReplicationInfo WeeklyChallenge",
     /* consumables used: low byte of the pawn's state words 25 and 26 (the two consumable slots) */
     L"RPawnPlayer UseableState", L"RPawnPlayer PlayerReplicationInfo", L"RPlayerReplicationInfo AccountSUID",
+    /* who each player entry belongs to (Sabotage games hold many besides the players) */
+    L"RPlayerReplicationInfo Owner", L"RPlayerReplicationInfo PlayerIndex",
 };
 
 /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush() (vtable +0x38 and
