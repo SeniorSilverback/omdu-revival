@@ -20,7 +20,12 @@ public static class ChatCommands
         "/gold <n>, /skulls <n>, /gibs <n> - add that much",
         "/level <n> - set your account level (1-100)",
         "/sabotage reset - clear your Sabotage rating",
+        "/reset all - start your account over, Prologue included (asks to confirm)",
+        "/reset keepprologue - start over but keep the Prologue and tutorials done (asks to confirm)",
     };
+
+    // Resets waiting for "/reset ... confirm": account -> (which reset, asked when).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, (string Mode, DateTime At)> PendingReset = new();
 
     // Runs a command line for the current account (the session's). Returns the answer lines.
     public static List<string> Run(Session s, string line)
@@ -43,12 +48,42 @@ public static class ChatCommands
                 if (w.Length < 2 || !uint.TryParse(w[1], out uint lv) || lv < 1 || lv > 100) return new() { "Usage: /level <1-100>" };
                 PlayerState.Mutate(p => { p.XP = Handlers.XpForLevel(lv); p.Level = lv; });
                 return new() { $"Account level set to {lv}." };
+            case "reset": return Reset(s, arg, w.Length > 2 ? w[2].ToLowerInvariant() : "");
             case "sabotage" when arg == "reset":
                 PlayerState.Mutate(p => { p.SabotageMmr = -1; p.SabotageGames = 0; p.SabotageWins = 0; });
                 return new() { "Sabotage rating cleared (unranked)." };
             default:
                 return new() { $"Unknown command \"/{w[0]}\". Type /help for the list." };
         }
+    }
+
+    private static List<string> Reset(Session s, string mode, string confirm)
+    {
+        if (mode is not ("all" or "keepprologue")) return new() { "Usage: /reset all, or /reset keepprologue" };
+        ulong me = s.Account.Suid;
+        if (confirm != "confirm")
+        {
+            PendingReset[me] = (mode, DateTime.UtcNow);
+            return new()
+            {
+                mode == "all"
+                    ? "This wipes EVERYTHING on your account: level, heroes, items, cards, currency, chests, quests, achievements, Chaos keys, Sabotage rating, decks, and the Prologue."
+                    : "This wipes everything on your account except the Prologue and tutorials: level, heroes, items, cards, currency, chests, quests, achievements, Chaos keys, Sabotage rating and decks.",
+                "Friends, guild and your name stay. A backup of your save is kept next to it.",
+                $"To go ahead, type: /reset {mode} confirm   (within 60 seconds)",
+            };
+        }
+        if (!PendingReset.TryRemove(me, out var p) || p.Mode != mode || DateTime.UtcNow - p.At > TimeSpan.FromSeconds(60))
+            return new() { $"Type /reset {mode} first, then /reset {mode} confirm within 60 seconds." };
+        string backup = PlayerState.ResetAll(keepPrologue: mode == "keepprologue");
+        Decks.ResetToStarter();
+        Accounts.FirstLoad(s.Account);   // starter heroes, items and potions, as for a new account
+        Log.Info($"Account {s.Account.Name} reset ({mode}){(backup != "" ? $", old save kept as {System.IO.Path.GetFileName(backup)}" : "")}");
+        return new()
+        {
+            mode == "all" ? "Your account has been reset. The Prologue will play again." : "Your account has been reset; the Prologue stays done.",
+            "Please restart the Dashboard now, so it shows the fresh account.",
+        };
     }
 
     public static bool IsAdmin(Accounts.Account a) =>

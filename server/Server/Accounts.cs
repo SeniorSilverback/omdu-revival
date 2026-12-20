@@ -151,7 +151,7 @@ public static class Accounts
 
     // What the server does at start-up for the original save, for any other account the first time
     // its save is loaded: hero unlocks, consumables, the starter set.
-    private static void FirstLoad(Account a)
+    public static void FirstLoad(Account a)
     {
         bool starter = PlayerState.Current.StarterPending;
         Progression.InitHeroes();

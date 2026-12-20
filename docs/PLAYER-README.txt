@@ -159,6 +159,11 @@ to start with. Type /help for the list:
   /gold <n>  /skulls <n>  /gibs <n>   add currency
   /level <n>                      set your account level
   /sabotage reset                 clear your Sabotage rating
+  /reset all                      start your account over, Prologue included
+  /reset keepprologue             start over, but keep the Prologue and tutorials done
+                                  (both ask you to type the command again with "confirm"; they keep
+                                  friends, guild and name, and save a backup of your old save as
+                                  player.json.before-reset-<date> next to it; restart the Dashboard after)
 
 
 6. UNINSTALL

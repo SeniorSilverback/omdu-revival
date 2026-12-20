@@ -79,6 +79,18 @@ public static class Decks
         File.Move(tmp, _path, overwrite: true);
     }
 
+    // After a full reset: just the starter deck again (the old decks are kept in a backup file).
+    public static void ResetToStarter()
+    {
+        lock (Gate)
+        {
+            try { if (File.Exists(_path)) File.Copy(_path, _path + ".before-reset-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"), overwrite: true); }
+            catch (Exception e) { Log.Warn($"Reset: could not back up {_path}: {e.Message}"); }
+            _decks = new List<Deck> { new Deck { Id = 1, ProtoGuid = StarterDeckProto, Name = "Starter Deck", Icon = "None" } };
+            Save();
+        }
+    }
+
     public static Deck Find(ulong id) { lock (Gate) return _decks.FirstOrDefault(d => d.Id == id); }
     public static ulong FirstId() { lock (Gate) return _decks.FirstOrDefault()?.Id ?? 0; }
     public static List<Deck> All() { lock (Gate) return _decks.ToList(); }

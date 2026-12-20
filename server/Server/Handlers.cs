@@ -204,6 +204,12 @@ public static class Handlers
     // as completed in player.json. Only adds; never removes progress.
     public static void SkipPrologue()
     {
+        if (PlayerState.Current.ReplayPrologue)
+        {
+            if (PrologueMissionIds.All(id => PlayerState.MissionStatus(1, id) == eMissionStatus.Completed))
+                PlayerState.Mutate(p => p.ReplayPrologue = false);   // played through again
+            else { Log.Info("SkipPrologue: this account was reset to replay the Prologue, so it isn't skipped"); return; }
+        }
         int added = 0;
         foreach (ulong id in PrologueMissionIds)
             if (PlayerState.MissionStatus(1, id) != eMissionStatus.Completed)

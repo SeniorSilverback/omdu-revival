@@ -109,6 +109,7 @@ public sealed class PlayerState
     public double SabotageMmr { get; set; } = -1;   // -1 = not ranked yet (no Sabotage match played)
     public uint SabotageGames { get; set; }
     public uint SabotageWins { get; set; }
+    public bool ReplayPrologue { get; set; }   // after /reset all: SkipPrologue leaves this account's Prologue alone until it's played
     public Dictionary<string, uint> SabotageCardUses { get; set; } = new();   // card (archetype, lower case) -> times played
     public sealed class PendingChest
     {
@@ -216,6 +217,36 @@ public sealed class PlayerState
         }
         Log.Info($"Player state loaded from {path} ({Current.TrapParts.Count} traps with parts, level {Current.Level}, " +
                  $"{Current.Missions.Count(m => m.Value == eMissionStatus.Completed)} missions completed, {Current.Games} games / {Current.Wins} wins)");
+    }
+
+    // /reset all and /reset keepprologue: the current account starts over, as a new account. The
+    // Prologue (missions, tutorials) is kept if asked. Friends, guild and name live elsewhere and stay.
+    // The old save is copied next to it first (player.json.before-reset-<time>).
+    public static string ResetAll(bool keepPrologue)
+    {
+        lock (Gate)
+        {
+            string backup = _path + ".before-reset-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            try { if (File.Exists(_path)) File.Copy(_path, backup, overwrite: true); } catch (Exception e) { Log.Warn($"Reset: could not back up {_path}: {e.Message}"); backup = ""; }
+            PlayerState old = Current;
+            var start = ServerConfig.Current.Progression;
+            var fresh = new PlayerState
+            {
+                ProgressVersion = CurrentProgressVersion,
+                Skulls = start.StartSkulls, Gold = start.StartGold, Gibs = start.StartGibs,
+                StarterPending = true, ConsumablesVersion = 0,
+            };
+            if (keepPrologue)
+            {
+                fresh.Missions = new(old.Missions.Where(kv => kv.Key.StartsWith("1:")));
+                fresh.Tutorials = old.Tutorials;
+                fresh.CompletedOfflineTutorialMaps = old.CompletedOfflineTutorialMaps;
+            }
+            else fresh.ReplayPrologue = true;
+            Current = fresh;
+            Save();
+            return backup;
+        }
     }
 
     // ------------------------------------------------------------ progression helpers
