@@ -88,8 +88,9 @@ In the game:
   - Sabotage: see "Sabotage" below.
 
 Without Tailscale (over the internet, ports forwarded):
-  The host forwards these TCP ports on the router to the host's PC: 2302 (Dashboard), 8302
-  (status and match reports), 7777 and 7778 (matches) and 7787 (Sabotage). In
+  The host forwards these ports on the router to the host's PC: TCP 2302 (Dashboard) and TCP
+  8302 (status and match reports), and UDP 7777, 7778, 7787 and 7788 (the matches themselves;
+  the game sends match traffic over UDP). In
   server\config.json the host sets "ListenAddress": "0.0.0.0" and "PublicAddress" to the public
   IP address or a DNS name for it (Install.bat asks for it). Friends enter that address or name
   when they run Install.bat. Players on Tailscale or the same home network keep working as before.
@@ -175,6 +176,7 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   ban <name or number> [reason]   ban an account (disconnected now, refused at login); unban
   banip <ip>   unbanip <ip>       refuse / allow connections from an IP address
   bans                            list banned accounts and IPs
+  skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account
@@ -193,7 +195,7 @@ to start with. Type /help for the list:
   /sabotage reset                 clear your Sabotage rating
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
-  /online  /kick  /ban  /unban  /banip  /unbanip  /bans   the server window's commands above
+  /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
                                   (both ask you to type the command again with "confirm"; they keep

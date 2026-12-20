@@ -34,7 +34,18 @@ public static class PostGame
         public MatchScore Score;
         public Chaos.Key FoundKey;    // a Chaos Key found after this match
         public Chaos.Outcome Chaos;
-        public Sabotage.Outcome Sabotage;   // Sabotage: rating before and after   // Chaos Trials: what happened to the key
+        public Sabotage.Outcome Sabotage;   // Sabotage: rating before and after
+        public List<Mate> Mates = new();    // the other players in the match (match servers)
+    }
+
+    // Another player in the match, for the stats page (from the match server's report).
+    public sealed class Mate
+    {
+        public string Name = "", GuildTag = "", GuildName = "";
+        public ulong Hero, Avatar, Background, Badge, Title;
+        public uint Level, Coin, Traps;
+        public bool SameTeam = true;
+        public MatchStats Stats = new();
     }
 
     // The game's own end-of-match score (RGameState.UpdatePVEScore), as the hook reports it:
@@ -77,50 +88,31 @@ public static class PostGame
     {
         GameMap map = GameData.FindMap(m.Map);
         var cfg = ServerConfig.Current;
-        var player = new DataPlayerStats
+        var player = PlayerStats(new Mate
         {
-            Name = Accounts.CurrentName, GuildTag = Guilds.MyTag, GuildName = Guilds.MyName, Class = "", ComputerName = "",
-            CharacterGUID = m.Hero, PlayerLevel = m.LevelAfter,
-            TrapsBuilt = m.Traps, CoinEarned = m.Coin,
-            ExperiencePointsGained = m.XpBase + m.XpWin, SoftCurrencyWon = m.Skulls,
-            SelectedAvatar = PlayerState.Current.Avatar, SelectedBackground = PlayerState.Current.Background,
-            SelectedBadge = PlayerState.Current.Badge, SelectedTitle = PlayerState.Current.Title,
-            PlayerBoosts = new List<PlayerBoostStatus>(),
-        };
-        var st = m.Stats;
-        player.PlayerKills = st.U("Kills"); player.PlayerDeaths = st.U("Deaths"); player.Assists = st.U("Assists");
-        player.MinionKills = st.U("MinionKills"); player.TrapKills = st.U("TrapKills");
-        player.TrapsSold = st.U("TrapsSold");
-        if (st.Has("TrapsBuilt")) player.TrapsBuilt = st.U("TrapsBuilt");
-        if (st.Has("TotalCoin")) player.CoinEarned = st.U("TotalCoin");
-        player.ComboCoinEarned = st.U("ComboCoinEarned"); player.PlayerCombos = st.U("CombosEarned"); player.PlayerBestCombo = st.U("BestCombo");
-        player.PrimaryAbilityUsed = st.U("PrimaryAbilityUseCount"); player.SecondaryAbilityUsed = st.U("SecondaryAbilityUseCount");
-        player.DamageDealtMobs = st.U("MobDamageDealt"); player.DamageDealtPlayers = st.U("PlayerDamageDealt");
-        player.TotalDamageDealt = st.U("MobDamageDealt") + st.U("PlayerDamageDealt");
-        player.ActualDamageDealtMobs = player.DamageDealtMobs; player.ActualTotalDamageDealt = player.TotalDamageDealt;
-        player.PlayerTrapDamage = st.U("TrapDamageDealt"); player.PlayerHealingDone = st.U("HealingDone");
-        player.PlayerDamageTaken = st.U("DamageTaken"); player.PlayerDamageTakenActual = st.U("DamageTaken"); player.CoinSpent = st.U("TrapCoinSpent"); player.DamageMitigated = st.U("DamageMitigated");
-        player.PlayerBattleLevel = st.U("BattleLevel");
-        if (m.Score?.FromGame == true)
-        {
-            var sc = m.Score;
-            player.Score = sc.Total; player.KillScore = sc.Kill; player.ComboBonusScore = sc.Combo;
-            player.HeroSurvivalBonusScoreMultiplier = sc.Deaths;
-            player.TimeBonusScoreMultiplier = m.Endless ? 0 : sc.Time;
-            player.RiftPointBonusScoreMultiplier = m.Endless ? 0 : sc.Rift;
-            player.WaveBonusScoreMultiplier = m.Endless ? sc.Waves : 0;
-        }
+            Name = Accounts.CurrentName, GuildTag = Guilds.MyTag, GuildName = Guilds.MyName,
+            Hero = m.Hero, Level = m.LevelAfter, Coin = m.Coin, Traps = m.Traps,
+            Avatar = PlayerState.Current.Avatar, Background = PlayerState.Current.Background,
+            Badge = PlayerState.Current.Badge, Title = PlayerState.Current.Title, Stats = m.Stats,
+        }, m.Score, m.Endless);
+        player.ExperiencePointsGained = m.XpBase + m.XpWin; player.SoftCurrencyWon = m.Skulls;
+        var mine = new List<DataPlayerStats> { player };
+        var theirs = new List<DataPlayerStats>();
+        foreach (Mate x in m.Mates)
+            (x.SameTeam ? mine : theirs).Add(PlayerStats(x,
+                m.Sabotage != null ? null : ScoreOf(x.Stats, m.Won, m.Endless, m.Seconds, m.ParSeconds), m.Endless));
         DataTeamStats Team(bool winner, uint rift, List<DataPlayerStats> players) => new()
         {
             IsWinner = winner, RemainingRiftPoints = rift, PlayerStats = players,
-            TrapMoneyEarned = players.Count > 0 ? m.Coin : 0, TeamCoinEarned = players.Count > 0 ? (int)m.Coin : 0,
+            TrapMoneyEarned = players.Count > 0 ? (uint)players.Sum(p => (long)p.CoinEarned) : 0,
+            TeamCoinEarned = (int)players.Sum(p => (long)p.CoinEarned),
             MinionKills = (uint)players.Sum(p => (long)p.MinionKills), PlayerKills = (uint)players.Sum(p => (long)p.PlayerKills),
             TeamTrapKills = (int)players.Sum(p => p.TrapKills), TeamBestCombo = (int)players.Select(p => p.PlayerBestCombo).DefaultIfEmpty(0u).Max(),
             TeamCombosEarned = (int)players.Sum(p => p.PlayerCombos),
             // Chaos Trials: the results page reads the key's change from the first award entry.
-            IsKeystoneGame = m.Chaos != null && players.Count > 0,
-            TeamKeystoneInfo = (players.Count > 0 ? m.Chaos?.Before : null) ?? new KeystoneDetailPacket(),
-            TeamKeystoneAwards = players.Count > 0 && m.Chaos?.Entry != null ? new List<BaseAwardEntry> { m.Chaos.Entry } : new List<BaseAwardEntry>(),
+            IsKeystoneGame = m.Chaos != null && players == mine,
+            TeamKeystoneInfo = (players == mine ? m.Chaos?.Before : null) ?? new KeystoneDetailPacket(),
+            TeamKeystoneAwards = players == mine && m.Chaos?.Entry != null ? new List<BaseAwardEntry> { m.Chaos.Entry } : new List<BaseAwardEntry>(),
         };
         return new DataGameResults
         {
@@ -135,10 +127,48 @@ public static class PostGame
             DisplayStarResults = !m.Endless && m.Chaos == null && m.Sabotage == null,
             TeamStats = new List<DataTeamStats>
             {
-                Team(m.Won, (uint)Math.Max(0, m.RiftLeft), new List<DataPlayerStats> { player }),
-                Team(!m.Won, 0, new List<DataPlayerStats>()),
+                Team(m.Won, (uint)Math.Max(0, m.RiftLeft), mine),
+                Team(!m.Won, 0, theirs),
             },
         };
+    }
+
+    // One player's line on the stats page.
+    static DataPlayerStats PlayerStats(Mate x, MatchScore score, bool endless)
+    {
+        var player = new DataPlayerStats
+        {
+            Name = x.Name, GuildTag = x.GuildTag, GuildName = x.GuildName, Class = "", ComputerName = "",
+            CharacterGUID = x.Hero, PlayerLevel = x.Level,
+            TrapsBuilt = x.Traps, CoinEarned = x.Coin,
+            SelectedAvatar = x.Avatar, SelectedBackground = x.Background,
+            SelectedBadge = x.Badge, SelectedTitle = x.Title,
+            PlayerBoosts = new List<PlayerBoostStatus>(),
+        };
+        var st = x.Stats;
+        player.PlayerKills = st.U("Kills"); player.PlayerDeaths = st.U("Deaths"); player.Assists = st.U("Assists");
+        player.MinionKills = st.U("MinionKills"); player.TrapKills = st.U("TrapKills");
+        player.TrapsSold = st.U("TrapsSold");
+        if (st.Has("TrapsBuilt")) player.TrapsBuilt = st.U("TrapsBuilt");
+        if (st.Has("TotalCoin")) player.CoinEarned = st.U("TotalCoin");
+        player.ComboCoinEarned = st.U("ComboCoinEarned"); player.PlayerCombos = st.U("CombosEarned"); player.PlayerBestCombo = st.U("BestCombo");
+        player.PrimaryAbilityUsed = st.U("PrimaryAbilityUseCount"); player.SecondaryAbilityUsed = st.U("SecondaryAbilityUseCount");
+        player.DamageDealtMobs = st.U("MobDamageDealt"); player.DamageDealtPlayers = st.U("PlayerDamageDealt");
+        player.TotalDamageDealt = st.U("MobDamageDealt") + st.U("PlayerDamageDealt");
+        player.ActualDamageDealtMobs = player.DamageDealtMobs; player.ActualTotalDamageDealt = player.TotalDamageDealt;
+        player.PlayerTrapDamage = st.U("TrapDamageDealt"); player.PlayerHealingDone = st.U("HealingDone");
+        player.PlayerDamageTaken = st.U("DamageTaken"); player.PlayerDamageTakenActual = st.U("DamageTaken"); player.CoinSpent = st.U("TrapCoinSpent"); player.DamageMitigated = st.U("DamageMitigated");
+        player.PlayerBattleLevel = st.U("BattleLevel");
+        if (score?.FromGame == true)
+        {
+            var sc = score;
+            player.Score = sc.Total; player.KillScore = sc.Kill; player.ComboBonusScore = sc.Combo;
+            player.HeroSurvivalBonusScoreMultiplier = sc.Deaths;
+            player.TimeBonusScoreMultiplier = endless ? 0 : sc.Time;
+            player.RiftPointBonusScoreMultiplier = endless ? 0 : sc.Rift;
+            player.WaveBonusScoreMultiplier = endless ? sc.Waves : 0;
+        }
+        return player;
     }
 
     public static PlayerAwardNotification Awards(Summary m)

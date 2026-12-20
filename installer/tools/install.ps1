@@ -226,7 +226,7 @@ if ($Join) {
     if ($friendsMayJoin) {
         Say "Friends can join your server: give them your address (Tailscale, or your public IP/name) and let" Green
         Say "them pick 'Join a friend' when they run Install.bat. Allow dotnet and SpitfireGame.exe in Windows" Green
-        Say "Firewall when asked. Over the internet, forward TCP ports 2302, 8302, 7777-7778 and 7787 to this PC." Green
+        Say "Firewall when asked. Over the internet, forward TCP 2302 and 8302, and UDP 7777-7778 and 7787-7788, to this PC." Green
     }
 }
 Say "Backups of the original game files are in $backup" Gray

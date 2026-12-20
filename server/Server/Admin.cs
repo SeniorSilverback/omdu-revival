@@ -21,6 +21,7 @@ public static class Admin
         "unban <name or number>",
         "banip <ip>  /  unbanip <ip>     refuse / allow connections from an IP",
         "bans                      list banned accounts and IPs",
+        "skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player",
     };
 
     // Runs a moderation command; null if w[0] isn't one.
@@ -75,6 +76,21 @@ public static class Admin
                 if (!Accounts.SetIpBanned(who, ban)) return new() { $"\"{who}\" is not an IP address." };
                 Log.Info($"IP {who} {(ban ? "banned" : "unbanned")} by {by}");
                 return new() { ban ? $"Connections from {who} are refused." : $"{who} may connect again." };
+            }
+            case "skipprologue":
+            {
+                if (named is not Accounts.Account a) return new() { NoSuch(who) };
+                bool done = Accounts.With(a, () =>
+                {
+                    bool before = Handlers.PrologueDone();
+                    Handlers.SkipPrologue(force: true);
+                    return before;
+                });
+                if (done) return new() { $"{a.Name} has already finished the Prologue." };
+                Log.Info($"Prologue skipped for {a.Name} by {by}");
+                // Online: their Prologue page and home page update now.
+                if (Accounts.IsOnline(a.Suid)) Accounts.Push(a.Suid, Accounts.With(a, Handlers.CampaignProgress));
+                return new() { $"{a.Name} skips the Prologue{(Accounts.IsOnline(a.Suid) ? "" : " (from their next login)")}." };
             }
             case "bans":
             {

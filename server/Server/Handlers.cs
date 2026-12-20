@@ -208,8 +208,9 @@ public static class Handlers
 
     // Marks the Prologue and the Survival tutorial (map 444048, tutorial check Campaign/tab 1)
     // as completed in player.json. Only adds; never removes progress.
-    public static void SkipPrologue()
+    public static void SkipPrologue(bool force = false)
     {
+        if (force && PlayerState.Current.ReplayPrologue) PlayerState.Mutate(p => p.ReplayPrologue = false);
         if (PlayerState.Current.ReplayPrologue)
         {
             if (PrologueMissionIds.All(id => PlayerState.MissionStatus(1, id) == eMissionStatus.Completed))
@@ -613,6 +614,9 @@ public static class Handlers
             replies.AddRange(Quests.AddAndPush(s, new Quests.Progress { DecksCreated = 1 }));
         return replies;
     }
+
+    public static bool PrologueDone() =>
+        PrologueMissionIds.All(id => PlayerState.MissionStatus(1, id) == eMissionStatus.Completed);
 
     public static PushPlayerCampaignProgress CampaignProgress()
     {

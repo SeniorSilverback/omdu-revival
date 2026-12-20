@@ -49,8 +49,8 @@ public sealed class ServerConfig
     public string ListenAddress { get; set; } = "127.0.0.1";
     // For friends who connect over the internet (ports forwarded on your router, no Tailscale):
     // your public IP address or a DNS name for it. Their games join matches on this PC there.
-    // Not needed for Tailscale or your own network. Forward TCP 2302, 8302, 7777-7778 (and 7787
-    // for Sabotage) to this PC.
+    // Not needed for Tailscale or your own network. Forward TCP 2302 and 8302, and UDP 7777-7778
+    // and 7787-7788 (matches), to this PC.
     public string PublicAddress { get; set; } = "";
     // Logins from other PCs must carry the Steam ticket the Dashboard sends (signed by Steam, for
     // this game and that Steam account), so nobody can log in as someone else. Logins over the

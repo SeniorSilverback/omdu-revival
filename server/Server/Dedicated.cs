@@ -222,6 +222,35 @@ public static class Dedicated
     // team whose server wrote none gets the opposite of the other team's; otherwise nothing.
     static void SettleRest(Match m)
     {
+        // Everyone's line for the stats page, from their own server's report.
+        var lines = new List<(Lobby.Member X, PostGame.Mate Mate)>();
+        foreach (Srv s in m.Servers)
+            foreach (Lobby.Member x in s.Members)
+            {
+                if (x.Account == null) continue;
+                MatchLog.Player p = s.Result?.Find(x.Account.Suid, x.Account.Name);
+                MatchStats st = s.Result != null ? s.Result.StatsOf(p) : new MatchStats();
+                var mate = Accounts.With(x.Account, () => new PostGame.Mate
+                {
+                    Name = x.Account.Name, GuildTag = Guilds.TagOf(x.Account.Suid), GuildName = Guilds.NameOf(x.Account.Suid),
+                    Hero = x.HeroGuid, Level = PlayerState.Current.Level,
+                    Avatar = PlayerState.Current.Avatar, Background = PlayerState.Current.Background,
+                    Badge = PlayerState.Current.Badge, Title = PlayerState.Current.Title,
+                });
+                mate.Stats = st;
+                mate.Coin = p?.Coin ?? 0; mate.Traps = p?.Traps ?? 0;
+                if (mate.Coin == 0 && st.Has("TotalCoin")) mate.Coin = st.U("TotalCoin");
+                if (mate.Traps == 0 && st.Has("TrapsBuilt")) mate.Traps = st.U("TrapsBuilt");
+                lines.Add((x, mate));
+            }
+        foreach (var (x, _) in lines)
+            GameLaunch.MatesFor[x.JoinKey] = lines.Where(l => l.X != x).Select(l => new PostGame.Mate
+            {
+                Name = l.Mate.Name, GuildTag = l.Mate.GuildTag, GuildName = l.Mate.GuildName, Hero = l.Mate.Hero,
+                Avatar = l.Mate.Avatar, Background = l.Mate.Background, Badge = l.Mate.Badge, Title = l.Mate.Title,
+                Level = l.Mate.Level, Coin = l.Mate.Coin, Traps = l.Mate.Traps, Stats = l.Mate.Stats,
+                SameTeam = l.X.Team == x.Team,
+            }).ToList();
         foreach (Srv s in m.Servers)
         {
             MatchLog r = s.Result;

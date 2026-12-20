@@ -25,6 +25,7 @@ public static class ChatCommands
         "/reset keepprologue - start over but keep the Prologue and tutorials done (asks to confirm)",
         "/reset achievements - clear all achievements and their counters (asks to confirm)",
         "/online - who is connected; /kick <who>; /ban <who> [reason]; /unban <who>",
+        "/skipprologue <who> - mark the Prologue and Survival tutorial done for a player",
         "/banip <ip>; /unbanip <ip>; /bans - list bans   (<who> = account name or number)",
     };
 

@@ -433,6 +433,9 @@ public static class GameLaunch
 
     // Called by the status web server when SpitfireOMDU.exe reports that the game has exited.
     // result is "win", "loss" or "unknown" (game closed before the end), read from the game's log.
+    // The other players of a match-server match, per join key, for the stats page (set just before Ended).
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<int, List<PostGame.Mate>> MatesFor = new();
+
     public static void Ended(int joinKey, string result, int riftLeft = -1, int riftStart = -1, uint seconds = 0, uint coin = 0, uint traps = 0, uint waveSeconds = 0, MatchStats stats = null,
                              string players = "")
     {
@@ -498,6 +501,7 @@ public static class GameLaunch
         ulong playedMap = 0;
         uint skullsEarned = 0;
         PostGame.Summary summary = null;
+        MatesFor.TryRemove(joinKey, out List<PostGame.Mate> mates);
         stats ??= new MatchStats();
         if (stats.Count > 0)
         {
@@ -595,6 +599,7 @@ public static class GameLaunch
             summary.Score = sabotage ? PostGame.ScoreOf(new MatchStats(), won, false, 0, 0)
                 : PostGame.ScoreOf(stats, won, endless, waveSeconds > 0 ? waveSeconds : seconds, summary.ParSeconds);
             summary.Sabotage = sabotageResult;
+            if (mates != null) summary.Mates = mates;
             if (summary.Score.FromGame)
                 Log.Info($"  score {summary.Score.Total:N0} = (kills {summary.Score.Kill:N0} + combos {summary.Score.Combo:N0}) x deaths {summary.Score.Deaths} x " +
                          (endless ? $"waves {summary.Score.Waves}" : $"time {summary.Score.Time} x rift {summary.Score.Rift}"));
