@@ -229,8 +229,11 @@ public static class Achievements
 
     public static bool HasChest(PlayerState.PendingChest c) => c.Kind == PlayerState.ChestKind.Achievement && c.Bucket != 0;
     // The opened chest of an achievement reward, for PlayerAwardNotification.
-    public static AchievementAward Opened(PlayerState.PendingChest c, List<BaseAwardEntry> contents) =>
-        new() { AchievementGUID = c.AchievementId, GameStateID = Guid.Empty, Awards = contents };
+    // The chest screen waits for an AchievementAwardChestItem (RDBAchievementChestReward, a chest
+    // reward); a plain AchievementAward is a non-chest reward and leaves the chest screen hanging.
+    public static BaseAwardItem Opened(PlayerState.PendingChest c, List<BaseAwardEntry> contents) => HasChest(c)
+        ? new AchievementAwardChestItem { AchievementGUID = c.AchievementId, EventChestGUID = c.Bucket, BucketID = c.Bucket, Awards = contents }
+        : new AchievementAward { AchievementGUID = c.AchievementId, GameStateID = Guid.Empty, Awards = contents };
 
     public static ResponseAchievementsProto Definitions() => new()
     {

@@ -93,6 +93,7 @@ void Drain(int ms) {
         if (m is ResponseSabotageGuildInfo sgx) Console.WriteLine($"   SABOTAGE GUILDS: {sgx.Status} {string.Join(", ", sgx.GuildList.Select(x => $"[{x.GuildTag}] {x.GuildName} {x.MMRValue}"))}");
         if (m is PushPlayerMessages spm) foreach (var am in spm.Messages.OfType<NetworkAchievementAwardMessage>()) { achMsgs.Add(am.PlayerMessageID); Console.WriteLine($"   ACHIEVEMENT MESSAGE {am.AchievementGUID}: {string.Join(",", am.Items.OfType<AchievementAward>().SelectMany(i => i.Awards).Select(w => w.GetType().Name))}"); }
         if (m is PlayerAwardNotification pan1) foreach (var aa in pan1.Items.OfType<AchievementAward>()) Console.WriteLine($"   OPENED ACHIEVEMENT {aa.AchievementGUID} CHEST: {aa.Awards.Count} items");
+        if (m is PlayerAwardNotification pan2) foreach (var acx in pan2.Items.OfType<AchievementAwardChestItem>()) Console.WriteLine($"   OPENED ACHIEVEMENT {acx.AchievementGUID} CHEST (chest item, chest {acx.EventChestGUID}): {acx.Awards.Count} items");
         if (m is ResponseSabotagePlayerInfo spi) Console.WriteLine($"   SABOTAGE LEADERBOARD: {spi.Status} {string.Join(", ", spi.PlayerList.Select(x => $"{x.PlayerName} {x.MMRValue}"))}");
         if (m is DataGameResults sgr && sgr.GameType == eGameType.DirectSabotage) Console.WriteLine($"   SABOTAGE RESULT SCREEN: stars shown={sgr.DisplayStarResults}, winner={sgr.TeamStats[0].IsWinner}, score {sgr.PVEScore}");
         if (m is GuildPresenceChanged gpc) Console.WriteLine($"   guild presence: {gpc.PlayerName} {gpc.Presence}");
