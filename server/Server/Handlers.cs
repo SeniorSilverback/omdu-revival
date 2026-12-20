@@ -45,7 +45,7 @@ public static class Handlers
             RequestPlayerChangeDeckMeta r => Decks.ChangeMeta(s, r),
             RequestPlayerDeleteDeck r => Decks.Delete(s, r),
 
-            RequestDirectLobbyCreate r => Lobby.Create(s, r),
+            RequestDirectLobbyCreate r => Party.WithParty(s, Lobby.Create(s, r).ToList()),
             RequestCreateLobbyKeystone r => Lobby.CreateKeystone(s, r),
             RequestLobbyDeckList r => Lobby.DeckList(s, r),
             RequestLobbySelectDeck r => Lobby.SelectDeck(s, r),
@@ -85,6 +85,7 @@ public static class Handlers
             CurrentWeeklyChallengeViewed => ChallengeViewed(s),
             _ when Guilds.Handles(msg) => Guilds.Handle(s, msg).ToList(),
             _ when Chat.Handles(msg) => Chat.Handle(s, msg).ToList(),
+            _ when Party.Handles(msg) => Party.Handle(s, msg).ToList(),
             _ when Social.Handles(msg) => Social.Handle(s, msg).ToList(),
             ServerInviteToLobby r => Lobby.Invite(s, r).ToList(),
             ResponseServerInviteToLobby r => Lobby.AnswerInvite(s, r).ToList(),

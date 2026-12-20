@@ -18,7 +18,7 @@ byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetB
 var tcp = new TcpClient(Environment.GetEnvironmentVariable("OMDU_HOST") ?? "127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
 ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var allMsgs = new System.Collections.Generic.HashSet<ulong>();
-var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
+var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0; ulong inviteParty = 0;
 
 void Send(BotNetMessage m) {
     byte[] d = m.SerializeMessage();
@@ -128,6 +128,8 @@ void Drain(int ms) {
         if (m is ResponseGetFriendRequests gfr) Console.WriteLine($"   friend requests: {string.Join(",", gfr.FriendRequests.Select(x => $"{x.PlayerName}({x.AccountSUID})"))}");
         if (m is ResponseAcceptFriendRequest afr) Console.WriteLine($"   accept: {afr.Status}");
         if (m is ResponseGetFriends gf) Console.WriteLine($"   FRIENDS: {string.Join(",", gf.Friends.Select(x => $"{x.PlayerName} lvl {x.Level} {x.Presence}"))}");
+        if (m is RecipientRequestInviteToParty rp) { inviteParty = rp.PartyID; Console.WriteLine($"   PARTY INVITE {rp.PartyID} from {rp.Leader?.PlayerName}"); }
+        if (m.GetType().Name.Contains("Party") || m is PushLobbyJoined) Console.WriteLine($"   got {m.GetType().Name}");
         if (m is RecipientRequestInviteToLobby ri) { inviteLobby = ri.LobbyID; Console.WriteLine($"   INVITE from {ri.LeaderName} to lobby {ri.LobbyID}"); }
         if (m is ServerAckInviteToLobby sa) Console.WriteLine($"   invite sent: {sa.Status}");
         if (m is ResponseServerAckInviteToLobby rsa) Console.WriteLine($"   invite answer: {rsa.Status} joined {rsa.DidJoin}");
@@ -164,6 +166,30 @@ if (args.Length > 1 && args[1] == "--friend")
     Send(new RequestCreateFriendRequestByName { PlayerName = "Nobody" }); Drain(500);
     Send(new RequestCreateFriendRequestByName { PlayerName = "Orc Slayer" }); Drain(500);
     Send(new RequestCreateFriendRequestByName { PlayerName = "Orc Slayer" }); Drain(500);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--pinv-leader")
+{
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(800);
+    Thread.Sleep(2500);
+    Send(new ServerInviteToParty { PlayerName = "Friend One" }); Drain(3000);
+    Send(new RequestPartyStatus()); Drain(600);
+    Send(new RequestPartyChatID()); Drain(600);
+    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "P", IsPrivate = true, GameType = eGameType.PVEDirectSurvival, MapGUID = 10001 }); Drain(2500);
+    Send(new RequestLobbyLeave { LobbyID = lobbyId }); Drain(800);
+    Send(new ServerLeaveParty()); Drain(1500);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--pinv-friend")
+{
+    Thread.Sleep(1500);
+    Send(new SteamLoginRequest { SteamID = 76561198000000042 }); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    for (int i = 0; i < 20 && inviteParty == 0; i++) Drain(500);
+    Send(new ResponseServerInviteToParty { PartyID = inviteParty, DidJoin = true }); Drain(6000);
     tcp.Close();
     return;
 }

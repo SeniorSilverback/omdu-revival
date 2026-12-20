@@ -579,4 +579,17 @@ public sealed class Lobby
         foreach (var x in l.Broadcast(s, null)) yield return x;
         Chat.PartyChanged(l);
     }
+
+    // A party member follows their leader into a lobby (no invite needed).
+    public static void JoinParty(Session s, Lobby l)
+    {
+        if (l.InGame || l.Members.Count >= l.Capacity) return;
+        if (s.Lobby != null && s.Lobby != l) RemoveMember(s, "followed the party leader");
+        l.AddMember(s, l.Challenge?.DeckId ?? Decks.FirstId());
+        Log.Info($"Lobby {l.Id}: {s.Account?.Name} joined with the party ({l.Members.Count} players)");
+        if (s.Account != null) Social.PresenceChanged(s.Account, ePlayerPresence.PlayerPresence_InLobby);
+        _ = s.Connection.Send(Reply.Push(s, l.Joined(s)));
+        foreach (var x in l.Broadcast(s, null)) _ = s.Connection.Send(x);
+        Chat.PartyChanged(l);
+    }
 }

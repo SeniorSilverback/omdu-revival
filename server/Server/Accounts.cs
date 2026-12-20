@@ -175,6 +175,7 @@ public static class Accounts
     public static void Disconnected(Session s)
     {
         Lobby.RemoveMember(s, "disconnected");
+        Party.Disconnected(s);
         Chat.Forget(s);
         if (s.Account == null) return;
         if (Online.TryGetValue(s.Account.Suid, out Session cur) && cur == s) Online.TryRemove(s.Account.Suid, out _);

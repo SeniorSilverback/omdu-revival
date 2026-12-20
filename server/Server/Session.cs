@@ -11,6 +11,7 @@ public sealed class Session
     public ulong AccountSUID { get; set; } = 1;
     public string Name { get; set; } = "Player";
     public Lobby Lobby { get; set; }
+    public Party Party { get; set; }        // friends-list party, between matches
     public Accounts.Account Account { get; set; }   // set at login
     public ulong SteamId { get; set; }
 

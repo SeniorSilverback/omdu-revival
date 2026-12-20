@@ -118,6 +118,18 @@ public static class Chat
 
     public static void LeftParty(Session s, ulong lobbyId) => Leave(s, PartyRoom(lobbyId));
 
+    // A friends-list party (between matches) has its own party room.
+    private const ulong PartyGroupBase = PartyBase + 900_000;
+    public static ulong PartyGroupRoom(Party p) => PartyGroupBase + p.Id;
+
+    public static void PartyGroupChanged(Party p)
+    {
+        if (p.Members.Count < 2) return;
+        foreach (ulong m in p.Members.ToList()) Join(Accounts.SessionOf(m), PartyGroupRoom(p), "Party");
+    }
+
+    public static void LeftPartyGroup(Session s, Party p) => Close(s, PartyGroupRoom(p));
+
     public static void PartyClosed(IEnumerable<Session> members, ulong lobbyId)
     {
         foreach (Session s in members) Close(s, PartyRoom(lobbyId));
@@ -142,8 +154,9 @@ public static class Chat
             case RequestPartyChatID r:
                 yield return Reply.To(r, new ResponsePartyChatID
                 {
-                    PartyID = r.PartyID, ChatID = s.Lobby != null ? PartyRoom(s.Lobby.Id) : 0,
-                    Status = s.Lobby != null ? ePartyOperationStatus.Success : ePartyOperationStatus.Failure,
+                    PartyID = r.PartyID,
+                    ChatID = s.Lobby != null ? PartyRoom(s.Lobby.Id) : s.Party != null ? PartyGroupRoom(s.Party) : 0,
+                    Status = s.Lobby != null || s.Party != null ? ePartyOperationStatus.Success : ePartyOperationStatus.Failure,
                 });
                 break;
             case RequestCreateChatRoom r:      // custom rooms are not offered
@@ -188,6 +201,11 @@ public static class Chat
                 to = Guilds.MembersOf(Guilds.IdOf(s.Account.Suid)).Select(Accounts.SessionOf);
                 break;
             case eChatRoomType.Party:
+                if (s.Party != null && PartyGroupRoom(s.Party) == room)
+                {
+                    to = s.Party.Members.ToList().Select(Accounts.SessionOf).Where(x => x != null).ToList();
+                    break;
+                }
                 if (s.Lobby == null || PartyRoom(s.Lobby.Id) != room) return;
                 lock (s.Lobby.Members) to = s.Lobby.Members.Select(m => m.Session).ToList();
                 break;
