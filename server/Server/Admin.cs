@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of OMDU Revival. Free software: see LICENSE.txt.
+//
+// Moderation commands, shared by the server window and admins' chat commands:
+//   online | kick <who> | ban <who> [reason] | unban <who> | banip <ip> | unbanip <ip> | bans
+// <who> is an account number or name. A banned account is refused at login (and kicked now);
+// a banned IP can't connect.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace OMDU.Server;
+
+public static class Admin
+{
+    public static readonly string[] Help =
+    {
+        "online                    who is connected (account, IP, lobby)",
+        "kick <name or number>     disconnect a player",
+        "ban <name or number> [reason]   ban an account (kicked now, refused at login)",
+        "unban <name or number>",
+        "banip <ip>  /  unbanip <ip>     refuse / allow connections from an IP",
+        "bans                      list banned accounts and IPs",
+    };
+
+    // Runs a moderation command; null if w[0] isn't one.
+    public static List<string> Run(string[] w, string by)
+    {
+        string cmd = w[0].ToLowerInvariant();
+        string who = w.Length > 1 ? w[1] : "";
+        // Names can have spaces: the longest run of words that names an account (the rest is the reason).
+        Accounts.Account named = null;
+        int after = 2;
+        for (int k = w.Length; k > 1 && named == null; k--)
+            if (Accounts.Find(string.Join(' ', w[1..k])) is Accounts.Account f) { named = f; after = k; who = string.Join(' ', w[1..k]); }
+        switch (cmd)
+        {
+            case "online":
+            {
+                var list = Accounts.OnlineSessions.OrderBy(x => x.Account?.Suid ?? 0).ToList();
+                if (list.Count == 0) return new() { "Nobody is connected." };
+                var lines = new List<string> { $"{list.Count} connected:" };
+                foreach (Session s in list)
+                    lines.Add($"  #{s.Account?.Suid} {s.Account?.Name}  {Net.V4(s.Connection.RemoteAddress)}" +
+                              (s.Lobby != null ? $"  lobby {s.Lobby.Id}{(s.Lobby.InGame ? " (in a match)" : "")}" : ""));
+                return lines;
+            }
+            case "kick":
+            {
+                if (named is not Accounts.Account a) return new() { NoSuch(who) };
+                return new() { Accounts.Kick(a, $"kicked by {by}") ? $"{a.Name} was disconnected." : $"{a.Name} is not online." };
+            }
+            case "ban":
+            {
+                if (named is not Accounts.Account a) return new() { NoSuch(who) };
+                if (ChatCommands.IsAdmin(a)) return new() { $"{a.Name} is an admin; remove them from ChatCommands.Admins first." };
+                string reason = w.Length > after ? string.Join(' ', w.Skip(after)) : "";
+                Accounts.SetBanned(a, true, reason);
+                Log.Info($"{a.Name} banned by {by}{(reason != "" ? $": {reason}" : "")}");
+                return new() { $"{a.Name} is banned." };
+            }
+            case "unban":
+            {
+                if (named is not Accounts.Account a) return new() { NoSuch(who) };
+                Accounts.SetBanned(a, false);
+                Log.Info($"{a.Name} unbanned by {by}");
+                return new() { $"{a.Name} is no longer banned." };
+            }
+            case "banip":
+            case "unbanip":
+            {
+                bool ban = cmd == "banip";
+                if (ban && System.Net.IPAddress.TryParse(who, out var ip) && System.Net.IPAddress.IsLoopback(ip))
+                    return new() { "That's this PC; not banning it." };
+                if (!Accounts.SetIpBanned(who, ban)) return new() { $"\"{who}\" is not an IP address." };
+                Log.Info($"IP {who} {(ban ? "banned" : "unbanned")} by {by}");
+                return new() { ban ? $"Connections from {who} are refused." : $"{who} may connect again." };
+            }
+            case "bans":
+            {
+                var (accounts, ips) = Accounts.Bans();
+                var lines = new List<string>();
+                lines.Add(accounts.Count == 0 ? "No banned accounts." : "Banned accounts:");
+                lines.AddRange(accounts.Select(a => $"  #{a.Suid} {a.Name}{(a.BanReason != "" ? $"  ({a.BanReason})" : "")}"));
+                lines.Add(ips.Count == 0 ? "No banned IPs." : "Banned IPs: " + string.Join(", ", ips));
+                return lines;
+            }
+            default:
+                return null;
+        }
+    }
+
+    static string NoSuch(string who) => who == "" ? "Say who: an account number or name." : $"No account \"{who}\". Type \"online\" or \"accounts\".";
+}

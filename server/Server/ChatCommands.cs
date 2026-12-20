@@ -23,6 +23,8 @@ public static class ChatCommands
         "/reset all - start your account over, Prologue included (asks to confirm)",
         "/reset keepprologue - start over but keep the Prologue and tutorials done (asks to confirm)",
         "/reset achievements - clear all achievements and their counters (asks to confirm)",
+        "/online - who is connected; /kick <who>; /ban <who> [reason]; /unban <who>",
+        "/banip <ip>; /unbanip <ip>; /bans - list bans   (<who> = account name or number)",
     };
 
     // Resets waiting for "/reset ... confirm": account -> (which reset, asked when).
@@ -38,6 +40,7 @@ public static class ChatCommands
         if (w.Length == 0) return Help.ToList();
         string arg = w.Length > 1 ? w[1].ToLowerInvariant() : "";
         Log.Info($"Chat command from {s.Account.Name}: {line}");
+        if (Admin.Run(w, s.Account.Name) is List<string> answer) return answer;
         switch (w[0].ToLowerInvariant())
         {
             case "help": case "?": return Help.ToList();

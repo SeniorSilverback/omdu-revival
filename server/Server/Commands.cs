@@ -29,11 +29,14 @@ public static class Commands
     private static void Run(string line)
     {
         if (line.Length == 0) return;
-        string[] w = line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        string[] w = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (Admin.Run(w, "the server window") is List<string> answer) { foreach (string a in answer) Log.Info(a); return; }
+        if (w[0].Equals("sabotage", StringComparison.OrdinalIgnoreCase)) w = line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
         switch (w[0].ToLowerInvariant())
         {
             case "help":
                 Log.Info("Commands:");
+                foreach (string h in Admin.Help) Log.Info("  " + h);
                 Log.Info("  accounts                         list the accounts on this server");
                 Log.Info("  sabotage reset <account name>    clear that account's Sabotage rating (unranked again)");
                 Log.Info("  sabotage reset all               the same for every account");

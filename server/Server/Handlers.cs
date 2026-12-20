@@ -22,6 +22,10 @@ public static class Handlers
     // otherwise the Prologue page shows the "you unlocked a trap" workshop tutorial.
     private const ulong PrologueCraftedItem = 100040;
 
+    // What a Dashboard may send before it has logged in.
+    public static bool AllowedBeforeLogin(BotNetMessage m) => m is SteamLoginRequest or RequestValidateAccountForSteam
+        or ClientPingRequest or RequestClientHandshake or RequestServerProtoData;
+
     public static IEnumerable<BotNetMessage> Handle(Session s, BotNetMessage msg)
     {
         s.Remember(msg);
@@ -179,14 +183,16 @@ public static class Handlers
 
     // Result of the last offline game (prologue / tutorial), reported by SpitfireOMDU.exe from the
     // game's log just before the Dashboard sends RequestOfflineTutorialCompleted.
-    public static volatile string LastOfflineResult = "unknown";
+    // Kept per PC (the launcher reports from the same PC as its Dashboard), so one player's
+    // report can't decide another's.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> OfflineResults = new();
+    public static void SetOfflineResult(System.Net.IPAddress from, string result) => OfflineResults[from?.ToString() ?? ""] = result;
 
     // The Dashboard sends this whenever a prologue/tutorial game closes, won or not. We only
     // count it as completed when the game's log does not show a loss.
     private static IEnumerable<BotNetMessage> OfflineTutorialCompleted(Session s, RequestOfflineTutorialCompleted r)
     {
-        string result = LastOfflineResult;
-        LastOfflineResult = "unknown";
+        string result = OfflineResults.TryRemove(Net.V4(s.Connection.RemoteAddress)?.ToString() ?? "", out string r0) ? r0 : "unknown";
         bool done = result != "loss";
         Log.Info($"Offline game ended: map {r.GameMapID}, campaign {r.CampaignID}, mission {r.MissionID}, result {result}" +
                  (done ? " -> completed" : " -> not completed (lost)"));

@@ -598,6 +598,42 @@ static void sabotage_register_players(void *gri)
     if (!done) logf_("sabotage: no players to register yet (%d in the game)", n);
 }
 
+/* ---- Packages every player of the match needs (their guardians). The game loads a guardian's
+ * package only when its owner logs in, after joining: a joined player is then never told to load
+ * it and can't place the guardian (or see someone else's). Loaded on the hosting game at map start,
+ * before anyone joins, they reach every player (as the Sabotage cards do). The OMDU server writes
+ * the archetypes (Pawn_GuardianLion.Placeable_Lion) to omdu_preload.txt next to SpitfireGame.exe. */
+static char g_preload_file[MAX_PATH];
+static int g_preload_done;
+
+static void preload_packages(void *gri)
+{
+    if (g_preload_done) return;
+    g_preload_done = 1;
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* a joined player: the server does it */
+    FILE *f = fopen(g_preload_file, "r");
+    if (!f) return;
+    char line[128];
+    int n = 0, loaded = 0;
+    while (n < 64 && fgets(line, sizeof line, f))
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        char *dot = strchr(line, '.');
+        if (!line[0] || line[0] == '#' || !dot || dot - line > 80) continue;
+        int ok = 1;
+        for (char *c = line; c < dot; c++) if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) ok = 0;
+        if (!ok) continue;
+        wchar_t pkg[96];
+        swprintf(pkg, 96, L"%.*hs_SF", (int)(dot - line), line);
+        n++;
+        if (((load_package_t)(g_base + RVA_LOAD_PACKAGE))(0, pkg, 0x2002)) loaded++;
+        else logf_("preload: package %ls not found", pkg);
+    }
+    fclose(f);
+    if (n) logf_("preload: %d of %d packages loaded at map start", loaded, n);
+}
+
 static void sabotage_setup(void *gri)
 {
     if (g_sab_done) return;
@@ -736,6 +772,7 @@ static void gri_set_ending_wave(void *self, int value)
     for (int i = 0; i < g_ending_nvts; i++) if (g_ending_vts[i].vt == vt) orig = g_ending_vts[i].orig;
     if (orig) orig(self, value);
     chaos_setup(self);
+    preload_packages(self);
     sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
@@ -855,6 +892,9 @@ static int dedicated_main(void *commandlet, void *params)
         else next = now;
         ((engine_tick_t)(g_base + RVA_ENGINE_LOOP_TICK))((void *)(g_base + RVA_ENGINE_LOOP));
         if (++ticks <= 3 || ticks % 1800 == 0) logf_("dedicated server: tick %llu", (unsigned long long)ticks);
+        /* The game writes its log in 4 KB blocks; write it out every 2 s so the log is current
+           (the OMDU server reads it) and nothing is lost if the server is closed. */
+        if (ticks % 60 == 0) glog_flush();
     }
     *running = 0;
     *pacing = saved_pacing; *yield = saved_yield;
@@ -1131,6 +1171,7 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_log, sizeof g_log, "%s\\omdu_hook.txt", exe);
         snprintf(g_chaos_file, sizeof g_chaos_file, "%s\\omdu_chaos.txt", exe);
         snprintf(g_sab_file, sizeof g_sab_file, "%s\\omdu_sabotage.txt", exe);
+        snprintf(g_preload_file, sizeof g_preload_file, "%s\\omdu_preload.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
         if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
         else if (wcsstr(GetCommandLineW(), L" -omduclient"))

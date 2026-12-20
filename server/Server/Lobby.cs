@@ -388,7 +388,11 @@ public sealed class Lobby
         l.State = eLobbyState.LobbyState_Game_Launching;
         foreach (var x in l.Broadcast(s, null)) yield return x;
 
-        string error2 = GameLaunch.Prepare(l);
+        bool dedicated = Dedicated.For(l);
+        int matchPort = 0;
+        string error2 = dedicated ? Dedicated.Reserve(out matchPort) : null;
+        error2 ??= GameLaunch.Prepare(l);
+        if (error2 != null && dedicated && matchPort != 0) Dedicated.Release(matchPort);
         if (error2 != null)
         {
             Log.Error($"Lobby {l.Id}: could not prepare the game: {error2}");
@@ -406,6 +410,13 @@ public sealed class Lobby
         {
             GameLaunch.Expect(x.JoinKey, x.Session, l, x, members);
             if (x.Account != null) Social.PresenceChanged(x.Account, ePlayerPresence.PlayerPresence_InGame);
+        }
+        // Dedicated match: this server starts a game server and sends everyone to it once it's up.
+        if (dedicated)
+        {
+            Dedicated.Start(l, members, GameData.FindMap(l.MapId).MapName, matchPort);
+            Log.Info($"Lobby {l.Id}: dedicated match starting ({members.Count} player{(members.Count == 1 ? "" : "s")})");
+            yield break;
         }
         // The leader's game hosts the map (our launcher swaps 127.0.0.1 for the map prepared above);
         // everyone else connects to the leader's PC.
@@ -431,12 +442,10 @@ public sealed class Lobby
     // to reach the server (e.g. its Tailscale address).
     private static uint HostAddressFor(Session host, Session other)
     {
-        IPAddress a = host.Connection.RemoteAddress;
-        if (a == null || IPAddress.IsLoopback(a)) a = other.Connection.LocalAddress;
-        if (a == null) return 0x0100007Fu;
-        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
-        byte[] b = a.GetAddressBytes();
-        return b.Length == 4 ? BitConverter.ToUInt32(b, 0) : 0x0100007Fu;
+        IPAddress a = Net.V4(host.Connection.RemoteAddress);
+        // The leader plays on this server's PC: the other player reaches that PC (see Net).
+        if (a == null || IPAddress.IsLoopback(a)) return Net.ServerAddressFor(other);
+        return Net.Pack(a);
     }
 
     public static IEnumerable<BotNetMessage> Leave(Session s, RequestLobbyLeave r)

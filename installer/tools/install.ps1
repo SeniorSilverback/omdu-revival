@@ -86,18 +86,26 @@ if (-not $Join) {
     Say "  2  Join a friend: your friend runs the OMDU server and you connect to their PC"
     $mode = Read-Host "Type 1 or 2 and press Enter"
     if ($mode.Trim() -eq "2") {
-        $Join = Read-Host "Your friend's address (their Tailscale address, it starts with 100.)"
+        $Join = Read-Host "Your friend's address (their Tailscale address, their public IP, or a name like orcs.example.net)"
     }
 }
 if ($Join) {
     $Join = $Join.Trim()
-    if ($Join -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw "That doesn't look like an address (four numbers with dots, like 100.64.12.34): $Join" }
+    if ($Join -notmatch '^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+)$') { throw "That doesn't look like an address (four numbers with dots like 100.64.12.34, or a name like orcs.example.net): $Join" }
     $serverAddr = $Join
     if (Test-Server $serverAddr) { Say "Found your friend's OMDU server at $serverAddr." Green }
-    else { Say "Could not reach an OMDU server at $serverAddr right now (it may be off, or Tailscale not connected). Installing anyway." Yellow }
+    else { Say "Could not reach an OMDU server at $serverAddr right now (it may be off, or not reachable yet). Installing anyway." Yellow }
 } else {
-    $answer = Read-Host "Let friends connect to your server over Tailscale or your network? (y/n)"
+    $answer = Read-Host "Let friends connect to your server (Tailscale, your network, or the internet)? (y/n)"
     $friendsMayJoin = $answer.Trim().ToLower().StartsWith("y")
+    $publicAddr = ""
+    if ($friendsMayJoin) {
+        $publicAddr = (Read-Host "Friends over the internet (ports forwarded, no Tailscale): your public IP or DNS name. Press Enter to skip").Trim()
+        if ($publicAddr -and $publicAddr -notmatch '^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+)$') {
+            Say "That doesn't look like an address; skipped (set PublicAddress in server\config.json later)." Yellow
+            $publicAddr = ""
+        }
+    }
 
     # .NET runtime: only the PC that runs the server needs it.
     $hasDotnet = $false
@@ -207,16 +215,18 @@ if ($Join) {
     if (Test-Path $serverCfg) {
         $c = Get-Content $serverCfg -Raw | ConvertFrom-Json
         $c | Add-Member -NotePropertyName ListenAddress -NotePropertyValue $listen -Force
+        if ($publicAddr) { $c | Add-Member -NotePropertyName PublicAddress -NotePropertyValue $publicAddr -Force }
         $c | ConvertTo-Json -Depth 20 | Set-Content $serverCfg -Encoding UTF8
     } else {
-        $json = '{ "DashboardDataPath": "' + ($data -replace '\\', '\\') + '", "ListenAddress": "' + $listen + '" }'
+        $json = '{ "DashboardDataPath": "' + ($data -replace '\\', '\\') + '", "ListenAddress": "' + $listen + '", "PublicAddress": "' + $publicAddr + '" }'
         Set-Content $serverCfg $json -Encoding UTF8
     }
     Say ""
     Say "Installed. Start the game with 'Play OMDU.bat' (it starts the server, then the game through Steam)." Green
     if ($friendsMayJoin) {
-        Say "Friends can join your server: give them your Tailscale address and let them pick 'Join a friend'" Green
-        Say "when they run Install.bat. Allow dotnet and SpitfireGame.exe in Windows Firewall when asked." Green
+        Say "Friends can join your server: give them your address (Tailscale, or your public IP/name) and let" Green
+        Say "them pick 'Join a friend' when they run Install.bat. Allow dotnet and SpitfireGame.exe in Windows" Green
+        Say "Firewall when asked. Over the internet, forward TCP ports 2302, 8302, 7777-7778 and 7787 to this PC." Green
     }
 }
 Say "Backups of the original game files are in $backup" Gray

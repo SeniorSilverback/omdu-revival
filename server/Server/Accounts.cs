@@ -28,6 +28,8 @@ public static class Accounts
         public string Folder { get; set; } = "";       // "" = the server folder (the original save)
         public DateTime Created { get; set; }
         public DateTime LastLogin { get; set; }
+        public bool Banned { get; set; }
+        public string BanReason { get; set; } = "";
     }
 
     private sealed class Store
@@ -36,6 +38,7 @@ public static class Accounts
         public List<Account> Accounts { get; set; } = new();
         public List<ulong[]> Friends { get; set; } = new();          // pairs of account SUIDs
         public List<ulong[]> FriendRequests { get; set; } = new();   // [from, to]
+        public List<string> BannedIps { get; set; } = new();
     }
 
     private static readonly object Gate = new();
@@ -104,6 +107,54 @@ public static class Accounts
         }
     }
 
+    // ---------------------------------------------------------------- bans
+
+    // An account by number or name.
+    public static Account Find(string who) =>
+        ulong.TryParse(who, out ulong n) && BySuid(n) is Account a ? a : ByName(who);
+
+    public static void SetBanned(Account a, bool banned, string reason = "")
+    {
+        lock (Gate) { a.Banned = banned; a.BanReason = banned ? reason ?? "" : ""; Save(); }
+        if (banned) Kick(a, "banned");
+    }
+
+    public static bool IsIpBanned(System.Net.IPAddress ip)
+    {
+        string k = Net.V4(ip)?.ToString();
+        lock (Gate) return k != null && _store.BannedIps.Contains(k);
+    }
+
+    public static bool SetIpBanned(string ip, bool banned)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        string k = Net.V4(addr).ToString();
+        lock (Gate)
+        {
+            _store.BannedIps.Remove(k);
+            if (banned) _store.BannedIps.Add(k);
+            Save();
+        }
+        if (banned)
+            foreach (Session s in OnlineSessions.Where(x => Net.V4(x.Connection.RemoteAddress)?.ToString() == k).ToList())
+                s.Connection.Close($"IP {k} banned");
+        return true;
+    }
+
+    public static (List<Account> Accounts, List<string> Ips) Bans()
+    {
+        lock (Gate) return (_store.Accounts.Where(a => a.Banned).ToList(), _store.BannedIps.ToList());
+    }
+
+    // Disconnects the account's Dashboard, if it's online. Returns whether it was.
+    public static bool Kick(Account a, string why)
+    {
+        Session s = SessionOf(a.Suid);
+        if (s == null) return false;
+        s.Connection.Close(why);
+        return true;
+    }
+
     // ---------------------------------------------------------------- who is online
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, Session> Online = new();
@@ -168,6 +219,12 @@ public static class Accounts
 
     public static IEnumerable<BotNetMessage> Login(Session s, SteamLoginRequest r)
     {
+        if (SteamTicket.Refuse(s, r.SteamID, r.AuthToken) is string why)
+        {
+            Log.Warn($"Login refused for Steam ID {r.SteamID} from {s.Connection.RemoteAddress}: {why}");
+            yield return Reply.To(r, NewLoginResponse(r, eAuthLoginUserStatus.AuthLoginUserStatus_SteamAuthenticationFailed, null));
+            yield break;
+        }
         Account a;
         lock (Gate)
         {
@@ -181,6 +238,12 @@ public static class Accounts
                 Log.Info($"Account {a.Name} created for Steam ID {r.SteamID} (the existing save)");
             }
             if (a != null) { a.LastLogin = DateTime.UtcNow; Save(); }
+        }
+        if (a != null && a.Banned)
+        {
+            Log.Warn($"Login refused: {a.Name} is banned{(a.BanReason != "" ? $" ({a.BanReason})" : "")}");
+            yield return Reply.To(r, NewLoginResponse(r, eAuthLoginUserStatus.AuthLoginUserStatus_Banned, null));
+            yield break;
         }
         if (a == null)
         {
@@ -210,6 +273,12 @@ public static class Accounts
     // straight after a success.
     public static IEnumerable<BotNetMessage> CreateWithNickname(Session s, RequestValidateAccountForSteam r)
     {
+        if (SteamTicket.Refuse(s, r.SteamID, r.AuthToken) is string why)
+        {
+            Log.Warn($"New account refused for Steam ID {r.SteamID} from {s.Connection.RemoteAddress}: {why}");
+            yield return Reply.To(r, new ResponseValidateAccountForSteam { Status = eAuthLoginUserStatus.AuthLoginUserStatus_SteamAuthenticationFailed });
+            yield break;
+        }
         string name = (r.Nickname ?? "").Trim();
         eAuthLoginUserStatus st;
         lock (Gate)

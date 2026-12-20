@@ -4,7 +4,8 @@ OMDU REVIVAL
 Brings back Orcs Must Die! Unchained with its full Dashboard (menus, Store, Workshop, loadouts,
 heroes, chests, quests, daily rewards, guilds, chat) after the official servers closed on
 8 April 2019. A small server plays the part of the old official one. One player runs it (the
-host), alone or with friends connecting to it, and the host's PC also hosts the matches.
+host), alone or with friends connecting to it, and the host's PC also hosts the matches: in the
+leader's game, or (optional) in a separate match server, as the original servers did.
 
 This package contains only our own code. It changes your own Steam copy of the game, backs up
 every game file it touches, and can be undone completely.
@@ -86,8 +87,22 @@ In the game:
   - Guilds, whispers, party chat and guild chat work between all players on the server.
   - Sabotage: see "Sabotage" below.
 
-Ports on the host (only needed without Tailscale): TCP 2302 and 8302, UDP 7777, and for
-Sabotage also UDP 7787.
+Without Tailscale (over the internet, ports forwarded):
+  The host forwards these TCP ports on the router to the host's PC: 2302 (Dashboard), 8302
+  (status and match reports), 7777 and 7778 (matches) and 7787 (Sabotage). In
+  server\config.json the host sets "ListenAddress": "0.0.0.0" and "PublicAddress" to the public
+  IP address or a DNS name for it (Install.bat asks for it). Friends enter that address or name
+  when they run Install.bat. Players on Tailscale or the same home network keep working as before.
+  Anyone on the internet can then reach the server, so logins are checked (see section 5). Until
+  you need more, it's wise to limit those Windows Firewall rules to your friends' IP addresses
+  (the rule's Scope tab).
+
+Match servers (optional, new): with "DedicatedMatches": true in server\config.json, the server
+  starts a game server for every Survival, Endless, Chaos Trial and weekly challenge match, and
+  every player, the leader included, joins it. Results come from that match server's own log, so
+  no player's game can change them, and the match goes on when the leader leaves. It needs the
+  game on the host's PC and about 1-2 GB of memory per match; up to 2 run at once
+  (MaxDedicatedMatches), on ports 7777 and 7778. Sabotage still runs the usual way.
 
 Sabotage (in testing):
   Two teams of 1 to 3 play the same map at the same time, each on its own copy of the map, and
@@ -130,9 +145,9 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      E9FDEB03AD4BAC5E254C3A958C86781BFF9DB60A06AEA8BB0AE9941C07AC607B
-  SpitfireOMDU64.exe   5CD6C9779FBB7058F6B25FEAA011A29ABF92D6C535365F11080F51E237DC879E
-  SpitfireOMDU32.exe   C75B369809282BD647279A45445425491F401D52B60F4DD48FD10E896BA3C1BB
+  x3daudio1_7.dll      BFA62CFDBEB951E34148A59B9D4E9593FDEC1297F50CFD568ED5D0CDF63A0530
+  SpitfireOMDU64.exe   CA4B145259116E93B2C7E04E213EB31BD43B1480E65D8FF74EB507EEF065C75E
+  SpitfireOMDU32.exe   08B7F104B6397C211568C8CA136F1DED8350AA46565C1BC93BBC6DFF2338F9F6
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
 
 
@@ -151,6 +166,11 @@ Everything is in the server folder of the host:
 Back up the server folder to keep your progress.
 
 The server window takes a few commands (type them and press Enter; "help" lists them):
+  online                          who is connected (account, IP, lobby)
+  kick <name or number>           disconnect a player
+  ban <name or number> [reason]   ban an account (disconnected now, refused at login); unban
+  banip <ip>   unbanip <ip>       refuse / allow connections from an IP address
+  bans                            list banned accounts and IPs
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account
@@ -167,11 +187,23 @@ to start with. Type /help for the list:
   /sabotage reset                 clear your Sabotage rating
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
+  /online  /kick  /ban  /unban  /banip  /unbanip  /bans   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
                                   (both ask you to type the command again with "confirm"; they keep
                                   friends, guild and name, and save a backup of your old save as
                                   player.json.before-reset-<date> next to it; restart the Dashboard after)
+
+Logins: every login must carry the Steam login ticket the Dashboard sends, signed by Steam, for
+this game and for the Steam account it logs in as, so nobody can log in as someone else (this
+includes logins from the host's own PC). Over the internet the ticket must also have been issued
+to the IP address the login comes from; if a friend's IP changed, restarting Steam gets a new
+ticket ("LoginIpMatch": false turns this part off). Nothing else is answered before a login.
+
+Limits (config.json, "Limits"): a connection that sends junk, floods messages (more than 200 at
+once or 20 a second; a Dashboard sends at most about 15), doesn't log in within 60 seconds or
+goes silent for 3 minutes is disconnected. At most 5 connections per IP address (none for the
+host's own PC) and 200 in all.
 
 Steam achievements: set "SteamAchievements": true in server\config.json (and restart the
 server) to unlock achievements you complete on your real Steam account too, as the original
@@ -199,6 +231,11 @@ restores the game.
   Windows Firewall must allow dotnet on the host.
 - The match doesn't start or ends at once: look at the files below and send them to whoever
   helps you.
+- "Steam authentication failed" at login: the server log says why. Steam must be running; if your
+  IP address changed, restart Steam. An account the host banned gets "Banned".
+- Match servers: the match server's log is
+  Documents\My Games\Orcs Must Die Unchained\SpitfireGame\Logs\OMDUMatch_<number>.log, and its
+  hook log Binaries\Win64\omdu_hook_server.txt. "DedicatedShowConsole": true shows its window.
 - To change your answers (host/join, friend's address), run Install.bat again.
 
 Logs:
@@ -241,7 +278,8 @@ Known limits:
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.
-  - Playing with friends over the internet is new and has had little testing.
+  - Playing with friends over the internet is new and has had little testing, as are match
+    servers (tested alone on one PC so far; Sabotage doesn't use them yet).
 
 
 9. LICENCE

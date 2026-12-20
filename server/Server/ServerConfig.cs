@@ -21,6 +21,19 @@ public sealed class ServerConfig
     // chat commands such as /level or /giveall count too. Off by default.
     public bool SteamAchievements { get; set; } = false;
 
+    // Dedicated matches: true = this server starts a game server for every match (Survival,
+    // Endless, Chaos Trials, weekly challenges; not Sabotage yet) and every player, the party
+    // leader included, joins it. Results then come from that game server, not from a player's
+    // game. Needs the game installed on this PC and TCP port DedicatedPort (and the ones after
+    // it, one per match) open to the players. false = the leader's game hosts the match.
+    public bool DedicatedMatches { get; set; } = false;
+    public uint DedicatedPort { get; set; } = 7777;
+    public uint MaxDedicatedMatches { get; set; } = 2;
+    public uint DedicatedStartSeconds { get; set; } = 120;
+    public uint DedicatedMaxMinutes { get; set; } = 120;
+    // true = show each match server's log window (for troubleshooting).
+    public bool DedicatedShowConsole { get; set; } = false;
+
     public uint XpPerWin { get; set; } = 400;
     public uint XpPerLoss { get; set; } = 100;
 
@@ -28,8 +41,22 @@ public sealed class ServerConfig
     public uint TrapTier { get; set; } = 1;
     // Progression: chests, cards, currencies. Everything here is tunable.
     public ProgressionSettings Progression { get; set; } = new();
-    // 127.0.0.1: only this PC can connect. 0.0.0.0: friends can connect too (Tailscale / LAN).
+    // 127.0.0.1: only this PC can connect. 0.0.0.0: friends can connect too (Tailscale, your
+    // network, or the internet with ports forwarded).
     public string ListenAddress { get; set; } = "127.0.0.1";
+    // For friends who connect over the internet (ports forwarded on your router, no Tailscale):
+    // your public IP address or a DNS name for it. Their games join matches on this PC there.
+    // Not needed for Tailscale or your own network. Forward TCP 2302, 8302, 7777-7778 (and 7787
+    // for Sabotage) to this PC.
+    public string PublicAddress { get; set; } = "";
+    // Logins from other PCs must carry the Steam ticket the Dashboard sends (signed by Steam, for
+    // this game and that Steam account), so nobody can log in as someone else. Logins over the
+    // internet must also come from the IP the ticket was issued to (LoginIpMatch).
+    public bool VerifySteamLogins { get; set; } = true;
+    public bool LoginIpMatch { get; set; } = true;
+    // true = logins from this PC need no Steam ticket (only for the test client: a tunnel or proxy
+    // running on this PC would let anyone in).
+    public bool TrustLocalLogins { get; set; } = false;
     // A friend's match results wait this long for the host's game report (which has their stats).
     public uint PartyResultWaitSeconds { get; set; } = 180;
     // Players in one lobby (Survival was played by up to 3).
@@ -38,6 +65,22 @@ public sealed class ServerConfig
     public ChaosSettings Chaos { get; set; } = new();
     public SabotageSettings Sabotage { get; set; } = new();
     public ChatCommandSettings ChatCommands { get; set; } = new();
+    public LimitSettings Limits { get; set; } = new();
+
+    // Protection against a client that floods the server or sends junk. A Dashboard sends about
+    // 15 messages a second at most (just after logging in), and a ping every few seconds.
+    public sealed class LimitSettings
+    {
+        public uint MaxPacketKB { get; set; } = 1024;        // one message from a Dashboard
+        public uint MaxUnpackedKB { get; set; } = 8192;      // a compressed message unpacked
+        public uint MessageBurst { get; set; } = 200;        // messages sent at once ...
+        public uint MessagesPerSecond { get; set; } = 20;    // ... and then per second
+        public uint MaxBadPackets { get; set; } = 20;        // undecodable messages before disconnecting
+        public uint LoginSeconds { get; set; } = 60;         // time to log in after connecting
+        public uint IdleSeconds { get; set; } = 180;         // silence before disconnecting
+        public uint MaxConnectionsPerIp { get; set; } = 5;   // this PC (127.0.0.1) has no limit
+        public uint MaxConnections { get; set; } = 200;
+    }
 
     // Commands typed into chat starting with "/" (/help lists them). Only the accounts listed in
     // Admins may use them: account numbers or names. Account 1 is the first account made on this

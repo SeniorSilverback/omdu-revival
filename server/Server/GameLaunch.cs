@@ -33,10 +33,13 @@ public static class GameLaunch
         string.IsNullOrWhiteSpace(ServerConfig.Current.MatchGameRoot) ? GameRoot : ServerConfig.Current.MatchGameRoot;
 
     private static readonly ConcurrentDictionary<int, Session> Running = new();
+    // The IP each match's player plays from: only that PC's launcher may report the match.
+    private static readonly ConcurrentDictionary<int, System.Net.IPAddress> Reporters = new();
+    public static System.Net.IPAddress ReporterOf(int joinKey) => Reporters.TryGetValue(joinKey, out var ip) ? ip : null;
 
     public static void Expect(int joinKey, Session s, Lobby l, Lobby.Member m, List<Lobby.Member> party = null)
     {
-        if (party != null && party.Count > 1)
+        if (party != null && party.Count > 1 && !Dedicated.For(l))
         {
             Party pt = PartyOf(party);
             if (l.IsSabotage && !pt.Sabotage)
@@ -48,6 +51,7 @@ public static class GameLaunch
         }
         if (l.IsSabotage) SabotageMatches[joinKey] = (m.Team, OpponentsOf(l, m, party));
         Running[joinKey] = s;
+        if (Net.V4(s.Connection.RemoteAddress) is System.Net.IPAddress ip) Reporters[joinKey] = ip;
         Matches[joinKey] = (l.MapId, m.HeroGuid);
         if (m.Account != null) MatchAccounts[joinKey] = m.Account;
         if (l.KeystoneId != 0 && (party ?? new List<Lobby.Member> { m }).FirstOrDefault()?.Account is Accounts.Account owner)
@@ -127,6 +131,9 @@ public static class GameLaunch
 
     // ---------------------------------------------------------------- prepare
 
+    // Loadout lines whose items the hook loads at map start (see Prepare).
+    private static readonly string[] PreloadKeys = { "PlaceableGuardians=", "Consumables=", "EquippableInventory=" };
+
     public const int SabotageSecondPort = 7787;
 
     public static string Prepare(Lobby l)
@@ -162,6 +169,7 @@ public static class GameLaunch
             // everyone else joins with their own join key as PlayerGUID.
             string charData = Path.Combine(config, "DefaultCharacterData.ini");
             Backup(charData);
+            var preload = new List<string>();   // every player's item packages, for omdu_preload.txt
             foreach (Lobby.Member m in members)
             {
                 string error = Accounts.With(m.Account, () =>
@@ -180,14 +188,29 @@ public static class GameLaunch
                     else if (!challenge.heroes.Contains(m.HeroGuid))
                         return $"{hero.Name} is not one of this challenge's heroes";
                     List<string> loadout = LoadoutLines(hero, cards, tierOverride, m.SkinGuid, m.DyeId, noParts: challenge != null);
-                    string guid = m == members[0] ? PlayerGuid : m.JoinKey.ToString();
+                    string guid = m == members[0] && !Dedicated.For(l) ? PlayerGuid : m.JoinKey.ToString();
                     Ini.ReplaceSection(charData, $"RCharacterData_{guid} RCharacterData", loadout);
+                    foreach (string line in loadout.Where(x => PreloadKeys.Any(k => x.StartsWith(k))))
+                    {
+                        var g = System.Text.RegularExpressions.Regex.Match(line, "ItemTemplateName=\"([A-Za-z0-9_]+\\.[A-Za-z0-9_]+)\"");
+                        if (g.Success && !g.Groups[1].Value.StartsWith("SpitfireGame.") && !preload.Contains(g.Groups[1].Value)) preload.Add(g.Groups[1].Value);
+                    }
+                    // Traits are in the game's package, but their assets come in Trait_SF (loaded at login).
+                    if (loadout.Any(x => x.StartsWith("PassiveUpgrades=") && x.Length > 16) && !preload.Contains("Trait.Trait")) preload.Add("Trait.Trait");
                     Log.Info($"Loadout for {Accounts.CurrentName} ({hero.Name}) as RCharacterData_{guid}:");
                     foreach (string line in loadout) Log.Info("  " + line);
                     return null;
                 });
                 if (error != null) return $"{m.Account?.Name ?? "player"}: {error}";
             }
+
+            // Items in packages of their own (guardians, potions, gear, weapons): the game loads them
+            // when their owner logs in, after joining, so other games are never told to load them.
+            // The hook loads them at map start instead, so every player's game gets them when it joins
+            // (omdu_preload.txt next to SpitfireGame.exe). Traps and traits are in the game's own package.
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_preload.txt"),
+                "# packages to load at map start\r\n" + string.Join("\r\n", preload) + "\r\n", new UTF8Encoding(false));
+            if (preload.Count > 0) Log.Info($"Item packages for this match: {string.Join(", ", preload)}");
 
             // Chaos Trials: the key's tier and lives for the game, its modifiers for the hook
             // (omdu_chaos.txt next to SpitfireGame.exe; written empty for every other match).
@@ -238,7 +261,9 @@ public static class GameLaunch
                 .Replace("PlayerReadyCount=1", $"PlayerReadyCount={hostTeamCount}");
             // Line 1: the URL to start with. Line 2: which SpitfireGame.exe to start. Line 3 (Sabotage):
             // the arguments for the other team's server, which the launcher starts next to the match.
-            File.WriteAllText(Path.Combine(binaries, "omdu_launch.txt"), url + "\r\n" + matchExe + "\r\n" + secondServer + "\r\n", new UTF8Encoding(false));
+            // Dedicated match: "join" tells the launcher that 127.0.0.1 is a match server to join.
+            File.WriteAllText(Path.Combine(binaries, "omdu_launch.txt"), Dedicated.For(l) ? "join\r\n"
+                : url + "\r\n" + matchExe + "\r\n" + secondServer + "\r\n", new UTF8Encoding(false));
 
             if (challenge != null) Log.Info($"Weekly challenge: {challenge.name} (code {challenge.waveCode}, par {challenge.parSeconds / 60}:{challenge.parSeconds % 60:D2})");
             Log.Info($"Game prepared: {map.MapDisplayName} for {members.Count} player(s), enemy level {enemyLevel}, player level {(challenge != null ? enemyLevel : matchLevel)}, " +
@@ -402,6 +427,13 @@ public static class GameLaunch
     public static void Ended(int joinKey, string result, int riftLeft = -1, int riftStart = -1, uint seconds = 0, uint coin = 0, uint traps = 0, uint waveSeconds = 0, MatchStats stats = null,
                              string players = "")
     {
+        // A report for a match this server didn't start (or already settled) changes nothing.
+        if (!MatchAccounts.ContainsKey(joinKey) && !Running.ContainsKey(joinKey) && !Matches.ContainsKey(joinKey))
+        {
+            Log.Warn($"Game {joinKey}: report for a match this server isn't running; ignored");
+            return;
+        }
+        Reporters.TryRemove(joinKey, out _);
         // The result belongs to the account that started this match.
         if (MatchAccounts.TryRemove(joinKey, out Accounts.Account owner)) Accounts.Use(owner);
 

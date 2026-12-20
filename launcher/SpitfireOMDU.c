@@ -19,6 +19,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <wchar.h>
 #include <stdio.h>
@@ -59,8 +60,8 @@ static int is_connect_url(const wchar_t *tok, size_t len)
 }
 
 /* The OMDU server's address: ServerIPAddr from the Dashboard's DashboardConfig.xml in this install
-   (127.0.0.1 when you run the server yourself, the host's Tailscale address when you joined a
-   friend's server). Read once at start-up into g_server. */
+   (127.0.0.1 when you run the server yourself; when you joined a friend's server, their
+   address or a name for it). Read once at start-up into g_server. */
 static unsigned long g_server = 0x7F000001;   /* host byte order */
 static void read_server_address(const wchar_t *root)
 {
@@ -75,8 +76,27 @@ static void read_server_address(const wchar_t *root)
     const char *t = strstr(xml, "<ServerIPAddr>");
     if (!t) return;
     unsigned a, b, c, d;
-    if (sscanf(t + 14, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 && a < 256 && b < 256 && c < 256 && d < 256)
+    char tail;
+    const char *e = strstr(t + 14, "</ServerIPAddr>");
+    if (sscanf(t + 14, "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) == 5 && tail == '<' && a < 256 && b < 256 && c < 256 && d < 256)
         g_server = (a << 24) | (b << 16) | (c << 8) | d;
+    else if (e && e - (t + 14) > 0 && e - (t + 14) < 254)
+    {
+        /* A name (a dynamic-DNS name, say), as the Dashboard also accepts: look it up. */
+        char host[256];
+        snprintf(host, sizeof host, "%.*s", (int)(e - (t + 14)), t + 14);
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
+        struct addrinfo hints = { 0 }, *res = NULL;
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo(host, NULL, &hints, &res) == 0 && res)
+        {
+            g_server = ntohl(((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr);
+            freeaddrinfo(res);
+        }
+        WSACleanup();
+    }
 }
 
 /* Sends "GET <path>" to the OMDU server's status port. */
@@ -580,7 +600,7 @@ static void patch_upk_client_type(const wchar_t *root, unsigned char value)
     UnmapViewOfFile(b);
     CloseHandle(map);
     CloseHandle(f);
-    logw(L"client-type patch (%ls): %d of 4 found, %d changed", value == 2 ? L"host" : L"offline", found, changed);
+    logw(L"client-type patch (%ls): %d of 4 found, %d changed", value == 2 ? L"host" : value == 1 ? L"dedicated server" : L"offline", found, changed);
 }
 
 /* The game's script package ships LZO-compressed; the patches above need it unpacked. Done once
@@ -666,10 +686,66 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
     size_t firstLen = wcscspn(args, L" \t");
     logw(L"started with: %ls", args);
 
+    /* Dedicated match (started by the OMDU server, not the Dashboard):
+           SpitfireOMDU.exe -omdudedicated server <map>?... -port=... -log=...
+       runs SpitfireGame.exe as a game server with the rest of the line. The script package's
+       offline-settings checks compare WorldInfo.NetMode with a byte (0 in the shipped game:
+       standalone only); a dedicated server runs in NetMode 1, so they get 1. The server is put in
+       a job, so it closes when this launcher is closed (the OMDU server closes it that way). */
+    int showConsole = !wcsncmp(args, L"-omdudedicatedshow ", 19);
+    if (showConsole || !wcsncmp(args, L"-omdudedicated ", 15))
+    {
+        const wchar_t *rest = args + (showConsole ? 19 : 15);
+        wchar_t thisExe[MAX_PATH], root[MAX_PATH];
+        GetModuleFileNameW(NULL, thisExe, MAX_PATH);
+        install_root(thisExe, root);
+        if (ensure_upk_unpacked(root)) patch_upk_client_type(root, 1);
+        wchar_t hook[MAX_PATH];
+        swprintf(hook, MAX_PATH, L"%ls\\Binaries\\Win64\\x3daudio1_7.dll", root);
+        if (GetFileAttributesW(hook) == INVALID_FILE_ATTRIBUTES)
+            logw(L"WARNING: %ls is missing; the match server will start without loadouts", hook);
+        static wchar_t cmd[32768];
+        swprintf(cmd, 32768, L"\"%ls\" %ls", realExe, rest);
+        logw(L"dedicated match server: %ls", cmd);
+        HANDLE job = CreateJobObjectW(NULL, NULL);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+        /* The game opens a log console for -log; it starts hidden unless asked for. */
+        STARTUPINFOW si = { sizeof si };
+        if (!showConsole) { si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; }
+        PROCESS_INFORMATION pi;
+        if (!CreateProcessW(realExe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED | (showConsole ? 0 : CREATE_NO_WINDOW), NULL, dir, &si, &pi))
+        {
+            logw(L"could not start the match server (error %lu)", GetLastError());
+            return 1;
+        }
+        if (job && !AssignProcessToJobObject(job, pi.hProcess)) logw(L"note: could not put the match server in a job (error %lu)", GetLastError());
+        ResumeThread(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        logw(L"match server exited with code %lu", code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return (int)code;
+    }
+
     static wchar_t newArgs[32768];
     long joinKey = 0; int haveKey = 0;
 
+    /* 127.0.0.1 means "host the match yourself", unless the OMDU server wrote "join" as the
+       first line of omdu_launch.txt: then a match server on this PC hosts it (dedicated match). */
     int joining = is_connect_url(args, firstLen) && wcsncmp(args, L"127.0.0.1:", 10) != 0;
+    if (!joining && is_connect_url(args, firstLen))
+    {
+        wchar_t lf[MAX_PATH], first[64] = L"";
+        swprintf(lf, MAX_PATH, L"%ls\\omdu_launch.txt", binaries);
+        FILE *f = _wfopen(lf, L"r, ccs=UTF-8");
+        if (f) { fgetws(first, 64, f); fclose(f); }
+        first[wcscspn(first, L"\r\n")] = 0;
+        if (!wcscmp(first, L"join")) joining = 1;
+    }
     if (joining)
     {
         /* A friend hosts this match: join their game at the address the server gave us. */
@@ -682,8 +758,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow)
         wchar_t thisExe[MAX_PATH], root[MAX_PATH];
         GetModuleFileNameW(NULL, thisExe, MAX_PATH);
         install_root(thisExe, root);
-        /* Joining a host: the package keeps its original (non-host) setting. */
-        if (ensure_upk_unpacked(root)) patch_upk_client_type(root, 0);
+        /* Joining a host: the package's NetMode checks never apply to a joining player's game
+           (NetMode 3), so the package is left as it is. On the PC running dedicated matches, a
+           match server may be reading it. */
+        (void)root;
         logw(L"match: joining the host at %.*ls", (int)firstLen, args);
     }
     else if (is_connect_url(args, firstLen))

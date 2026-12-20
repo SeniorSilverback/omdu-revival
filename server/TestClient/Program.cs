@@ -15,7 +15,7 @@ string xml = Regex.Match(all, "<RSAKeyValue>.*?</RSAKeyValue>").Value;
 using var rsa = RSA.Create(); rsa.FromXmlString(xml);
 
 byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetBytes(16);
-var tcp = new TcpClient("127.0.0.1", 2302); var s = tcp.GetStream();
+var tcp = new TcpClient(Environment.GetEnvironmentVariable("OMDU_HOST") ?? "127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
 ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var allMsgs = new System.Collections.Generic.HashSet<ulong>();
 var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0;
@@ -226,6 +226,44 @@ if (args.Length > 1 && args[1] == "--chatcmd")
         Console.WriteLine($"== typed: {c}");
         Send(new RequestSendChat { ChatID = 1, ChatString = c }); Drain(1200);
     }
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--flood")
+{
+    // After logging in, N pings as fast as possible: the server should disconnect us.
+    Send(new SteamLoginRequest()); Drain(800);
+    int n = int.Parse(Environment.GetEnvironmentVariable("FLOOD") ?? "400"), sent = 0;
+    try { for (; sent < n; sent++) Send(new ClientPingRequest()); Drain(1500); Send(new ClientPingRequest()); Drain(800); Console.WriteLine($"   flood: sent {sent}, still connected"); }
+    catch (Exception e) { Console.WriteLine($"   flood: disconnected after {sent} ({e.GetType().Name})"); }
+    return;
+}
+if (args.Length > 1 && args[1] == "--login")
+{
+    // Login checks: a request before logging in, then a login with STEAMID and the ticket in TICKET_FILE.
+    Send(new RequestPlayerDecks()); Drain(800);
+    ulong sid = ulong.Parse(Environment.GetEnvironmentVariable("STEAMID") ?? "0");
+    string tk = Environment.GetEnvironmentVariable("TICKET_FILE") is string tf ? File.ReadAllText(tf).Trim() : "";
+    Send(new SteamLoginRequest { SteamID = sid, AuthToken = tk }); Drain(1200);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--dedicated")
+{
+    // Dedicated match: the server starts a match server (a stand-in in tests) and sends us to it;
+    // results come from that server's log. Our own report afterwards must change nothing.
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1200);
+    joinKey = 0;
+    Send(new RequestDirectLobbyCreate { PlayerName = "Orc Slayer", LobbyName = "DEDICATED", IsPrivate = false, GameType = eGameType.PVEDirectSurvival, MapGUID = 40001 }); Drain(800);
+    Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(500);
+    Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true });
+    for (int i = 0; i < 30 && joinKey == 0; i++) Drain(500);
+    Console.WriteLine($"== dedicated: join key {joinKey}");
+    Drain(int.Parse(Environment.GetEnvironmentVariable("WAIT_MS") ?? "8000"));
+    string fake = Environment.GetEnvironmentVariable("REPORT") ?? "win";
+    using (var http = new System.Net.Http.HttpClient()) http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={fake}&rift=25&riftmax=25&secs=100&stats=MinionKills:99999,TotalDynamicScore:99999999").Wait();
+    Drain(2500);
     tcp.Close();
     return;
 }
