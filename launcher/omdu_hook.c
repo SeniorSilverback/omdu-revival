@@ -1743,6 +1743,16 @@ static int bot_fight(int i, void *bot, void *pawn)
     }
     static int firing[8];
     void *sf = find_func(pawn, L"StartFire"), *stf = find_func(pawn, L"StopFire");
+    static int diag;
+    if (!diag++)
+    {
+        int ow = find_prop(pawn, L"Weapon");
+        void *w = ow > 0 ? *(void **)((uint8_t *)pawn + ow) : 0;
+        static const wchar_t *names[] = { L"StartFire", L"StopFire", L"BotFire", L"Fire", L"BeginFire", L"StartUse", L"FireAmmunition", L"SetRotation", L"SetFocalPoint" };
+        for (int k = 0; k < 9; k++)
+            logf_("bots: %ls: pawn %p, controller %p, weapon %p", names[k], find_func(pawn, names[k]), find_func(bot, names[k]), w ? find_func(w, names[k]) : 0);
+        char wn[64]; class_name(w, wn, sizeof wn); logf_("bots: the bot's weapon is %p (%s), Weapon prop %d", w, wn, ow);
+    }
     if (g_bot_on_break == 1) best = 0;   /* build phase: no fighting */
     /* stick with the current target while it is still a live minion in our base */
     if (best && g_bot_fighting[i] && g_bot_fighting[i] != best)
