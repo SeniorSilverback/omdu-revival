@@ -1744,6 +1744,26 @@ static int bot_fight(int i, void *bot, void *pawn)
     static int firing[8];
     void *sf = find_func(pawn, L"StartFire"), *stf = find_func(pawn, L"StopFire");
     if (g_bot_on_break == 1) best = 0;   /* build phase: no fighting */
+    /* stick with the current target while it is still a live minion in our base */
+    if (best && g_bot_fighting[i] && g_bot_fighting[i] != best)
+    {
+        int alive = 0;
+        for (int l = 0; l < 16 && !alive; l++)
+        {
+            wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", l);
+            void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            int om = lane ? find_prop(lane, L"Minions") : -1;
+            if (om < 0) continue;
+            TArray *a = (TArray *)((uint8_t *)lane + om);
+            for (int k = 0; k < a->num && a->data && !alive; k++) if (((void **)a->data)[k] == g_bot_fighting[i]) alive = 1;
+        }
+        if (alive)
+        {
+            float *p = (float *)((uint8_t *)g_bot_fighting[i] + off_loc);
+            float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
+            if (rx * rx + ry * ry <= 4000.f * 4000.f) best = g_bot_fighting[i];
+        }
+    }
     if (!best)
     {
         g_bot_fighting[i] = 0;
@@ -1754,7 +1774,7 @@ static int bot_fight(int i, void *bot, void *pawn)
     {
         float *mp = (float *)((uint8_t *)best + off_loc);
         float dx = mp[0] - bp[0], dy = mp[1] - bp[1];
-        if (dx * dx + dy * dy < 450.f * 450.f)
+        if (dx * dx + dy * dy < 1200.f * 1200.f)
         {
             int32_t rot[3] = { 0, (int32_t)(atan2f(dy, dx) * 65536.f / (2.f * 3.14159265f)), 0 };
             void *sr = find_func(pawn, L"SetRotation");
