@@ -1947,7 +1947,7 @@ build:
  * hero's passive: Hogarth's ANGRY!, Bloodspike's Bloodbath) and AncestorSoulCount (Oziel's souls); the
  * highest seen is written with the stats as PeakPassiveStacks / PeakAncestorSoulCount. */
 static void *g_peak_gri;
-static struct { void *pri; int stacks, souls, info[2]; } g_peaks[24];
+static struct { void *pri; int stacks, souls, info[2], maxed, at_max[2]; } g_peaks[24];
 static int g_npeaks, g_off_pstacks = -2, g_off_souls = -2, g_off_pinfo = -2;
 
 static void peaks_setup(void *gri)
@@ -1975,17 +1975,24 @@ static void peaks_check(void)
         if (g_off_pstacks == -2) { g_off_pstacks = find_prop(pri, L"PassiveStacks"); g_off_souls = find_prop(pri, L"AncestorSoulCount"); g_off_pinfo = find_prop(pri, L"PassiveStackInfos"); }
         int st = g_off_pstacks > 0 ? *(int32_t *)((uint8_t *)pri + g_off_pstacks) : 0, so = g_off_souls > 0 ? *(int32_t *)((uint8_t *)pri + g_off_souls) : 0;
         int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
-        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_npeaks++; }
+        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_peaks[k].maxed = 0; g_peaks[k].at_max[0] = g_peaks[k].at_max[1] = 0; g_npeaks++; }
         /* PassiveStackInfos[2]: { TemplateHolder PassiveObject (8 bytes); int StackCount } */
         /* generic resources (Oziel's souls are one: GiveSoulResource): mGenericResourceNames[2] (FName),
            mGenericResourceCurrent[2] (float) */
-        static int off_gn = -2, off_gc = -2; static int named[24];
-        if (off_gn == -2) { off_gn = find_prop(pri, L"mGenericResourceNames"); off_gc = find_prop(pri, L"mGenericResourceCurrent"); }
+        static int off_gn = -2, off_gc = -2, off_gm = -2; static int named[24];
+        if (off_gn == -2) { off_gn = find_prop(pri, L"mGenericResourceNames"); off_gc = find_prop(pri, L"mGenericResourceCurrent"); off_gm = find_prop(pri, L"mGenericResourceMax"); }
         for (int q = 0; q < 2 && off_gc > 0; q++)
         {
             float f = *(float *)((uint8_t *)pri + off_gc + q * 4);
             int c = f > 0 && f < 100000.f ? (int)(f + 0.5f) : 0;
             if (c > g_peaks[k].info[q]) g_peaks[k].info[q] = c;
+            /* times the bar reached its maximum (Temper's max rage); again only after dropping below 90% */
+            float mx = off_gm > 0 ? *(float *)((uint8_t *)pri + off_gm + q * 4) : 0;
+            if (mx > 0 && mx < 100000.f)
+            {
+                if (!g_peaks[k].at_max[q] && f >= mx - 0.5f) { g_peaks[k].at_max[q] = 1; g_peaks[k].maxed++; }
+                else if (g_peaks[k].at_max[q] && f < mx * 0.9f) g_peaks[k].at_max[q] = 0;
+            }
         }
         if (off_gn > 0 && !named[k] && (g_peaks[k].info[0] || g_peaks[k].info[1]))
         {
@@ -2014,6 +2021,7 @@ static void peaks_write(void *glog)
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakAncestorSoulCount = %d", k, nm, g_peaks[k].souls);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource0 = %d", k, nm, g_peaks[k].info[0]);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource1 = %d", k, nm, g_peaks[k].info[1]);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.GenericResourceMaxed = %d", k, nm, g_peaks[k].maxed);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource = %d", k, nm, g_peaks[k].info[0] > g_peaks[k].info[1] ? g_peaks[k].info[0] : g_peaks[k].info[1]);
     }
 }

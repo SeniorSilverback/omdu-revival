@@ -164,7 +164,7 @@ public static class Achievements
         new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
         new(1101, I, "ico_ach_Rift_Points_Saved", 50),
         new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500),
-        new(1103, H, "ico_ach_Temper_Gain_Rage", 50),
+        new(1103, H, "ico_ach_Temper_Gain_Rage", 50, Track.HeroLifetime, "GenericResourceMaxed", "Temper"),   // max rage reached (hook: his rage bar, a generic resource, at its max)
         new(1125, I, "ico_ach_win_one_chaos_trial", 1, Track.ChaosWins),
         new(1126, I, "ico_ach_win_five_chaos_trialI", 5, Track.ChaosWins),
         new(1127, I, "ico_ach_win_fifteen_chaos_trial", 15, Track.ChaosWins),
