@@ -1608,6 +1608,27 @@ static void bot_place_guardian(int i, void *bot)
  * (false), SetMoveToActor(actor). It moves to an actor, so each bot has an invisible marker
  * (Engine.EmitterSpawnable, no template) that is moved to the next spot. */
 static void *g_bot_marker[8], *g_bot_moveto[8];
+static wchar_t g_bot_marker_name[8][64], g_bot_moveto_name[8][64];
+
+/* An object the hook keeps between ticks is still the live one: found under its name (a destroyed
+   actor is gone from the name lookup once collected) and not being deleted (bDeleteMe). The game
+   tears actors down when a round or the match ends; using one after that crashed the server. */
+static wchar_t *remember_name(void *obj, wchar_t *out)
+{
+    char n[64]; obj_name(obj, n, sizeof n);
+    swprintf(out, 64, L"%hs", n);
+    return out;
+}
+static int still_there(void *obj, const wchar_t *name)
+{
+    static int off_outer = -2;
+    if (!obj || !name[0]) return 0;
+    if (off_outer == -2) off_outer = find_prop(obj, L"Outer");
+    /* looked up inside its own outer: every bot's behaviours have the same names (RBotRBMoveTo_0) */
+    void *outer = off_outer > 0 ? *(void **)((uint8_t *)obj + off_outer) : (void *)-1;
+    if (((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, outer ? outer : (void *)-1, name, 0) != obj) return 0;
+    return read_bool(obj, L"bDeleteMe") != 1;
+}
 static vec3 g_bot_goal[8]; static int g_bot_has_goal[8]; static ULONGLONG g_bot_goal_since[8];
 
 static void call_obj(void *obj, const wchar_t *fname, void *arg)
@@ -1620,6 +1641,8 @@ static void call_obj(void *obj, const wchar_t *fname, void *arg)
 
 static int bot_walk_to(int i, void *bot, void *pawn, vec3 goal)
 {
+    if (g_bot_moveto[i] && !still_there(g_bot_moveto[i], g_bot_moveto_name[i])) g_bot_moveto[i] = 0;
+    if (g_bot_marker[i] && !still_there(g_bot_marker[i], g_bot_marker_name[i])) g_bot_marker[i] = 0;
     if (!g_bot_moveto[i])
     {
         void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"SpitfireGame.RBotRBMoveTo", 0);
@@ -1630,6 +1653,7 @@ static int bot_walk_to(int i, void *bot, void *pawn, vec3 goal)
                    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0); int o = fn_parm_off(get, L"ReturnValue"); if (o >= 0) g_bot_moveto[i] = *(void **)(q + o); }
         if (!g_bot_moveto[i]) { memset(q, 0, sizeof q); *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) g_bot_moveto[i] = *(void **)(q + o); }
         if (!g_bot_moveto[i]) { logf_("bots: no move-to behaviour"); return 0; }
+        remember_name(g_bot_moveto[i], g_bot_moveto_name[i]);
     }
     if (!g_bot_marker[i])
     {
@@ -1643,6 +1667,7 @@ static int bot_walk_to(int i, void *bot, void *pawn, vec3 goal)
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sp, q, 0);
         g_bot_marker[i] = *(void **)(q + o_ret);
         if (!g_bot_marker[i]) { logf_("bots: marker spawn failed"); return 0; }
+        remember_name(g_bot_marker[i], g_bot_marker_name[i]);
     }
     /* move the marker to the goal: Actor.SetLocation(NewLocation) */
     void *sl = find_func(g_bot_marker[i], L"SetLocation");
@@ -1667,9 +1692,11 @@ static float pawn_dist2(void *pawn, vec3 v)
  * same move-to behaviour, following the actor), so its own attack behaviours (MeleeAttack,
  * RangedAttack) have something in reach. Returns 1 while it is fighting. */
 static void *g_bot_fighting[8], *g_bot_atk[8];
+static wchar_t g_bot_atk_name[8][64];
 static void bot_release(int i)
 {
     void *a = g_bot_atk[i]; if (!a) return;
+    if (!still_there(a, g_bot_atk_name[i])) { g_bot_atk[i] = 0; return; }
     void *rel = find_func(a, L"ReleaseTrigger"); uint8_t q[16] = {0};
     if (rel) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(a, rel, q, 0);
 }
@@ -1772,7 +1799,7 @@ static int bot_fight(int i, void *bot, void *pawn)
                 if (rel && firing[i]) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, rel, q, 0);
                 if (pull) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, pull, q, 0);
                 if (!firing[i]) { static int lg; char cn[64]; class_name(atk, cn, sizeof cn); if (lg++ < 4) logf_("bots: bot %d attacks with %s (pull %p)", i, cn, pull); }
-                firing[i] = 1; g_bot_atk[i] = atk;
+                firing[i] = 1; if (g_bot_atk[i] != atk) remember_name(atk, g_bot_atk_name[i]); g_bot_atk[i] = atk;
             }
         }
         else { if (firing[i]) bot_release(i); firing[i] = 0; }
