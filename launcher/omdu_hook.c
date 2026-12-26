@@ -1990,6 +1990,24 @@ static void peaks_check(void)
             if (off_ppri == -2) { off_ppri = find_prop(pw, L"PlayerReplicationInfo"); off_gc = find_prop(pw, L"GenericResourceCurrent"); off_gm = find_prop(pw, L"GenericResourceMax"); off_gr = find_prop(pw, L"GenericResources"); }
             if (off_ppri > 0 && *(void **)((uint8_t *)pw + off_ppri) == pri) hero = pw;
         }
+        /* the hero's passive stacks (Bloodspike's Bloodbath, Hogarth's ANGRY!): RPawnPlayer.PassiveStacks
+           and each of RPawnPlayer.Passives[].Stacks (RPlayerPassive) */
+        static int off_hps = -2, off_hpl = -2, off_pst = -2;
+        if (hero)
+        {
+            if (off_hps == -2) { off_hps = find_prop(hero, L"PassiveStacks"); off_hpl = find_prop(hero, L"Passives"); }
+            int hs = off_hps > 0 ? *(int32_t *)((uint8_t *)hero + off_hps) : 0;
+            if (hs > 0 && hs < 100000 && hs > st) st = hs;
+            TArray *pl = off_hpl > 0 ? (TArray *)((uint8_t *)hero + off_hpl) : 0;
+            for (int q = 0; pl && q < pl->num && q < 8 && pl->data; q++)
+            {
+                void *pa = ((void **)pl->data)[q];
+                if (!pa) continue;
+                if (off_pst == -2) off_pst = find_prop(pa, L"Stacks");
+                int ps = off_pst > 0 ? *(int32_t *)((uint8_t *)pa + off_pst) : 0;
+                if (ps > 0 && ps < 100000 && ps > st) st = ps;
+            }
+        }
         for (int q = 0; hero && q < 2 && off_gc > 0; q++)
         {
             float f = *(float *)((uint8_t *)hero + off_gc + q * 4);
