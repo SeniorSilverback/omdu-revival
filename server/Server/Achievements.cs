@@ -121,7 +121,7 @@ public static class Achievements
         new(1056, H, "ico_ach_bionka_rifts_50", 50),
         new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000, Track.HeroLifetime, "Kill_*Kobold*", "Bionka"),
         new(1058, H, "ico_ach_stinkeye_secondary", 1_000),
-        new(1059, H, "ico_ach_dobbin_eA", 150),
+        new(1059, H, "ico_ach_dobbin_eA", 150, Track.BestInMatch, "KillByArch_Dynamite_ThrownObject_Dobbin", "Dobbin"),   // Spare Dynamite, in 1 match
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
         new(1061, H, "ico_ach_hogarth_passive", 50),
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
