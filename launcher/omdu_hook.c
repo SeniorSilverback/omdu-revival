@@ -1445,11 +1445,29 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
         vec3 v0 = g_spots[g_spot_next[i]++ % g_nspots], v;
-        if (!surface_spot(pawn, v0, surface, g_spot_next[i], &v))
+        if (surface != 0)
         {
-            if (surface != 0) { g_trap_tries[i]++; g_trap_fails[i][ri]++; continue; }
-            v = v0; v.z -= 40.f;   /* floor: the route point itself, as before */
+            /* walls and ceilings: PlaceTrap checks each guess itself, so try a few around the point
+               (out to the sides at wall height, or straight up) until one takes */
+            static const float dirs[4][2] = { {1, 0}, {0, 1}, {-1, 0}, {0, -1} };
+            void *placed = 0; vec3 at = v0;
+            for (int g = 0; g < 16 && !placed; g++)
+            {
+                vec3 c = v0;
+                if (surface == 1) { const float *d = dirs[g & 3]; float r = 300.f + 230.f * (g >> 2); c.x += d[0] * r; c.y += d[1] * r; c.z += 120.f; }
+                else c.z += 300.f + 40.f * g;
+                uint8_t pp[96] = {0};
+                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+                placed = *(void **)(pp + p_ret); at = c;
+            }
+            g_trap_tries[i]++;
+            char in2[64]; arch_name(item, in2, sizeof in2); if (!strcmp(in2, "-")) class_name(item, in2, sizeof in2);
+            if (placed) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in2, surface == 1 ? "wall" : "ceiling", at.x, at.y, at.z, g_traps_placed[i]); return; }
+            g_trap_fails[i][ri]++;
+            continue;
         }
+        if (!surface_spot(pawn, v0, 0, g_spot_next[i], &v)) { v = v0; v.z -= 40.f; }   /* floor: the route point itself */
         uint8_t pp[96] = {0};
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
