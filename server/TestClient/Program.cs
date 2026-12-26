@@ -17,7 +17,7 @@ using var rsa = RSA.Create(); rsa.FromXmlString(xml);
 byte[] key = RandomNumberGenerator.GetBytes(32), iv = RandomNumberGenerator.GetBytes(16);
 var tcp = new TcpClient(Environment.GetEnvironmentVariable("OMDU_HOST") ?? "127.0.0.1", 2302); var s = tcp.GetStream();
 bool enc = false;
-ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var allMsgs = new System.Collections.Generic.HashSet<ulong>();
+ulong lobbyId = 0; int joinKey = 0; ulong guildInvite = 0, guildApp = 0; System.Collections.Generic.List<KeystoneDetailPacket> keys = new(); ulong boughtKey = 0; decimal skulls = 0; var allMsgs = new System.Collections.Generic.HashSet<ulong>(); var sabChests = new System.Collections.Generic.HashSet<ulong>();
 var achMsgs = new System.Collections.Generic.HashSet<ulong>(); var rooms = new System.Collections.Generic.Dictionary<eChatRoomType, ulong>(); PacketChallenge challenge = null; ulong inviteLobby = 0; ulong inviteParty = 0;
 
 void Send(BotNetMessage m) {
@@ -93,6 +93,7 @@ void Drain(int ms) {
         if (m is ResponseSabotageBuckets sbk) Console.WriteLine($"   SABOTAGE BUCKETS: {string.Join(" | ", sbk.Buckets.Select(b => $"{b.BucketID}: {string.Join(",", b.GameMaps)}"))}");
         if (m is ResponseSabotageGuildInfo sgx) Console.WriteLine($"   SABOTAGE GUILDS: {sgx.Status} {string.Join(", ", sgx.GuildList.Select(x => $"[{x.GuildTag}] {x.GuildName} {x.MMRValue}"))}");
         if (m is PushPlayerMessages allm) foreach (var mm in allm.Messages) allMsgs.Add(mm.PlayerMessageID);
+        if (m is PushPlayerMessages sabm) foreach (var sbm in sabm.Messages.OfType<NetworkStarAwardMessage>().Where(x => x.GameType == eGameType.DirectSabotage)) { sabChests.Add(sbm.PlayerMessageID); Console.WriteLine($"   SABOTAGE CHEST MESSAGE {sbm.PlayerMessageID}: {string.Join(",", sbm.Items.Select(x => x.GetType().Name))}"); }
         if (m is PlayerAwardNotification pcard) foreach (var it in pcard.Items.OfType<EventChestAward>()) Console.WriteLine($"   OPENED CHEST {it.EventChestGUID}: " + string.Join(", ", it.Awards.OfType<ItemAward>().Select(w => $"{w.AwardInventoryGUID} x{w.Quantity}")));
         if (m is PushPlayerMessages spm) foreach (var am in spm.Messages.OfType<NetworkAchievementAwardMessage>()) { achMsgs.Add(am.PlayerMessageID); Console.WriteLine($"   ACHIEVEMENT MESSAGE {am.AchievementGUID}: {string.Join(",", am.Items.OfType<AchievementAward>().SelectMany(i => i.Awards).Select(w => w.GetType().Name))}"); }
         if (m is PlayerAwardNotification pan1) foreach (var aa in pan1.Items.OfType<AchievementAward>()) Console.WriteLine($"   OPENED ACHIEVEMENT {aa.AchievementGUID} CHEST: {aa.Awards.Count} items");
@@ -327,6 +328,8 @@ if (args.Length > 1 && args[1] == "--sabotage")
     Send(new RequestSabotagePlayerInfo { SearchType = eLeaderboardSearchType.Top, Filter = eLeaderboardFilter.None }); Drain(600);
     Send(new RequestSabotageGuildInfo { SearchType = eLeaderboardSearchType.Top }); Drain(600);
     foreach (string id in (Environment.GetEnvironmentVariable("CLAIM") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) achMsgs.Add(ulong.Parse(id));
+    // Sabotage chests come as a captionless star message; open them.
+    foreach (ulong id in sabChests.ToList()) { Console.WriteLine($"   opening Sabotage chest {id}"); Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(800); }
     foreach (ulong id in achMsgs.ToList()) { Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(800); }
     tcp.Close();
     return;

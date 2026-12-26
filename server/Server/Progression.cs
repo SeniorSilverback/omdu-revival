@@ -586,6 +586,15 @@ public static class Progression
         if (c.Kind == PlayerState.ChestKind.Chaos)
             return Chaos.ToMessage(c, new List<BaseAwardEntry> { new ChestAward { EventChestGUID = c.ChestGuid, Quantity = 1, HardAwardType = HardAwardTypes.EventChest } });
         var chestEntry = new List<BaseAwardEntry> { new ChestAward { EventChestGUID = ChestGuidOf(c), Quantity = 1, HardAwardType = HardAwardTypes.EventChest } };
+        // Sabotage chests: this Dashboard has no Sabotage reward message (its "Sabotage" texts are
+        // never used), and as a store message the chest says "Purchased in the store". A star
+        // message without a map or tier shows the chest with no caption.
+        if (c.Kind == PlayerState.ChestKind.Store && c.ChestGuid == Consumables.ChestSabotageReward)
+            return new NetworkStarAwardMessage
+            {
+                PlayerMessageID = c.Id, GameMapID = 0, GameType = eGameType.DirectSabotage, BucketID = 0, StarsAwarded = 0,
+                Items = new List<BaseAwardItem> { new EventChestAward { EventChestGUID = c.ChestGuid, Awards = chestEntry } },
+            };
         if (c.Kind == PlayerState.ChestKind.Store)
             return new NetworkStoreAwardMessage
             {
