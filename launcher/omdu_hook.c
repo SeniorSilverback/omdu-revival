@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include <math.h>
 
 /* ---- addresses (offsets from the exe's base) */
 #define RVA_IS_PLAYER_GUID_VALID  0xf216c0
@@ -1055,9 +1056,11 @@ static void scan_rifts(void)
     if (g_nrifts >= 0) return;
     g_nrifts = 0;
     int off_wc = -1, off_loc = -1;
-    for (int i = 0; i < 32 && g_nrifts < 16; i++)
+    static const wchar_t *kinds[] = { L"RRift", L"RRiftDynamic", L"RRiftDefensive" };
+    for (int q = 0; q < 3 * 32 && g_nrifts < 16; q++)
     {
-        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
+        int i = q % 32;
+        wchar_t nm[40]; swprintf(nm, 40, L"%ls_%d", kinds[q / 32], i);
         void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!r) continue;
         if (off_wc < 0) off_wc = find_prop(r, L"IsWarcamp");
@@ -1065,14 +1068,21 @@ static void scan_rifts(void)
         void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
         void *cls = *(void **)((uint8_t *)r + 0x50);
         for (int d = 0; !bp && cls && d < 16; d++) { cls = *(void **)((uint8_t *)cls + 0x78); if (cls) bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"IsWarcamp", 0); }
-        uint32_t m88 = bp ? *(uint32_t *)((uint8_t *)bp + 0x88) : 0, m90 = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 0, m94 = bp ? *(uint32_t *)((uint8_t *)bp + 0x94) : 0;
-        uint32_t mask = (m90 && !(m90 & (m90 - 1))) ? m90 : (m94 && !(m94 & (m94 - 1))) ? m94 : 1;
+        /* UBoolProperty::BitMask: the first single-bit word after UProperty's fields. */
+        uint32_t mask = 0; int mask_at = -1;
+        for (int o = 0x90; bp && o < 0xe0 && !mask; o += 4)
+        {
+            uint32_t w = *(uint32_t *)((uint8_t *)bp + o);
+            if (w && !(w & (w - 1))) { mask = w; mask_at = o; }
+        }
+        if (!mask) mask = 1;
+        uint32_t m88 = mask_at, m90 = 0, m94 = 0;
         uint32_t word = off_wc > 0 ? *(uint32_t *)((uint8_t *)r + off_wc) : 0;
         float *loc = off_loc > 0 ? (float *)((uint8_t *)r + off_loc) : 0;
         g_rifts[g_nrifts] = r; g_rift_wc[g_nrifts] = (word & mask) != 0;
         if (loc) memcpy(g_rift_loc[g_nrifts], loc, 12);
         char cn[64]; class_name(r, cn, sizeof cn);
-        logf_("bots: %ls (%s) IsWarcamp off %#x word %#x masks %#x/%#x/%#x -> %s, at %.0f %.0f %.0f", nm, cn, off_wc, word, m88, m90, m94,
+        logf_("bots: %ls (%s) IsWarcamp off %#x word %#x mask at %#x %#x/%#x -> %s, at %.0f %.0f %.0f", nm, cn, off_wc, word, m88, mask, m90 + m94,
               g_rift_wc[g_nrifts] ? "warcamp" : "rift", loc ? loc[0] : 0, loc ? loc[1] : 0, loc ? loc[2] : 0);
         g_nrifts++;
     }
@@ -1199,7 +1209,7 @@ static void bots_check(void)
  * and has each bot place its traps there with RPawnPlayer.PlaceTrap(item, location), which checks the
  * spot and the coin and returns the trap or None. One try per bot every 2 s. */
 typedef struct { float x, y, z; } vec3;
-static vec3 g_spots[96];
+static vec3 g_spots[240];
 static int g_nspots = -1, g_spot_next[8], g_trap_tries[8], g_traps_placed[8], g_trap_rb_next[8];
 
 static int spot_cmp_d(const void *a, const void *b) { float d = ((const float *)a)[3] - ((const float *)b)[3]; return d < 0 ? -1 : d > 0; }
@@ -1214,6 +1224,7 @@ static void find_spots(void)
     int off_loc = find_prop(g_rifts[ri], L"Location");
     vec3 rl = *(vec3 *)g_rift_loc[ri];
     static float all[1024][4]; int n = 0;
+    int off_nloc = -1;
     for (int i = 0; i < 16; i++)
     {
         wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", i);
@@ -1222,19 +1233,38 @@ static void find_spots(void)
         int off_nodes = find_prop(lane, L"PathNodes");
         if (off_nodes < 0) continue;
         TArray *a = (TArray *)((uint8_t *)lane + off_nodes);
-        for (int k = 0; k < a->num && n < 1024 && a->data; k++)
+        vec3 prev = {0, 0, 0}; int have_prev = 0;
+        for (int k = 0; k < a->num && a->data; k++)
         {
             void *node = ((void **)a->data)[k];
             if (!node) continue;
-            vec3 v = *(vec3 *)((uint8_t *)node + off_loc);
-            float dx = v.x - rl.x, dy = v.y - rl.y, d = dx * dx + dy * dy;
-            if (d < 400.f * 400.f) continue;   /* not on top of the rift */
-            all[n][0] = v.x; all[n][1] = v.y; all[n][2] = v.z; all[n][3] = d; n++;
+            if (off_nloc < 0) off_nloc = find_prop(node, L"Location");
+            if (off_nloc < 0) break;
+            vec3 v = *(vec3 *)((uint8_t *)node + off_nloc);
+            /* points every 200 units from the previous node to this one, and 250 to each side */
+            int steps = 1;
+            float dx = 0, dy = 0, len = 0;
+            if (have_prev) { dx = v.x - prev.x; dy = v.y - prev.y; len = sqrtf(dx * dx + dy * dy); steps = (int)(len / 200.f); if (steps < 1) steps = 1; if (steps > 80) steps = 80; }
+            float sx = len > 1 ? -dy / len : 0, sy = len > 1 ? dx / len : 0;
+            for (int t = have_prev ? 1 : 0; t <= steps && n < 1020; t++)
+            {
+                float f = have_prev ? (float)t / steps : 1.f;
+                vec3 c = { prev.x + (v.x - prev.x) * f, prev.y + (v.y - prev.y) * f, prev.z + (v.z - prev.z) * f };
+                if (!have_prev) c = v;
+                for (int side = -1; side <= 1 && n < 1020; side++)
+                {
+                    float px = c.x + sx * 250.f * side, py = c.y + sy * 250.f * side;
+                    float ddx = px - rl.x, ddy = py - rl.y, d = ddx * ddx + ddy * ddy;
+                    if (d < 400.f * 400.f) continue;
+                    all[n][0] = px; all[n][1] = py; all[n][2] = c.z; all[n][3] = d + (side ? 1.f : 0.f); n++;
+                }
+            }
+            prev = v; have_prev = 1;
         }
     }
     qsort(all, n, sizeof all[0], spot_cmp_d);
-    for (int k = 0; k < n && g_nspots < 96; k++) { g_spots[g_nspots].x = all[k][0]; g_spots[g_nspots].y = all[k][1]; g_spots[g_nspots].z = all[k][2]; g_nspots++; }
-    logf_("bots: %d trap spots from %d path nodes (rift at %.0f %.0f %.0f)", g_nspots, n, rl.x, rl.y, rl.z);
+    for (int k = 0; k < n && g_nspots < 240; k++) { g_spots[g_nspots].x = all[k][0]; g_spots[g_nspots].y = all[k][1]; g_spots[g_nspots].z = all[k][2]; g_nspots++; }
+    logf_("bots: %d trap spots from %d points along the lanes (rift at %.0f %.0f %.0f)", g_nspots, n, rl.x, rl.y, rl.z);
 }
 
 static void bot_place_trap(int i, void *bot, void *pawn)
