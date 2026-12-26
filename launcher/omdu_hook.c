@@ -190,6 +190,8 @@ static const wchar_t *g_stats[] = {
     L"RPawnPlayer UseableState", L"RPawnPlayer PlayerReplicationInfo", L"RPlayerReplicationInfo AccountSUID",
     /* who each player entry belongs to (Sabotage games hold many besides the players) */
     L"RPlayerReplicationInfo Owner", L"RPlayerReplicationInfo PlayerIndex",
+    /* hero passives at the end (the peaks are written separately) */
+    L"RPlayerReplicationInfo PassiveStacks", L"RPlayerReplicationInfo AncestorSoulCount",
 };
 
 /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush() (vtable +0x38 and
@@ -205,6 +207,7 @@ static void glog_flush(void)
 
 static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
 static void kills_write(void *glog);    /* the kill tally (below), written with the stats */
+static void peaks_write(void *glog);    /* highest passive stacks and souls (below) */
 
 static void hooked_flush_network_log(void *world_info)
 {
@@ -222,6 +225,7 @@ static void hooked_flush_network_log(void *world_info)
             exec(cmd, glog);
         }
         kills_write(glog);
+        peaks_write(glog);
         logf(glog, L"OMDU-STATS-END");
         glog_flush();   /* on disk now, so the launcher can report the result before the game closes */
         InterlockedExchange(&g_stats_written, 1);
@@ -1939,6 +1943,55 @@ build:
     }
 }
 
+/* ---- Peaks for achievements that count "at once": every second, each player's PassiveStacks (the
+ * hero's passive: Hogarth's ANGRY!, Bloodspike's Bloodbath) and AncestorSoulCount (Oziel's souls); the
+ * highest seen is written with the stats as PeakPassiveStacks / PeakAncestorSoulCount. */
+static void *g_peak_gri;
+static struct { void *pri; int stacks, souls; } g_peaks[24];
+static int g_npeaks, g_off_pstacks = -2, g_off_souls = -2;
+
+static void peaks_setup(void *gri)
+{
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;
+    g_peak_gri = gri;
+}
+
+static void peaks_check(void)
+{
+    static ULONGLONG next;
+    if (!g_peak_gri || g_stats_written) return;
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 1000;
+    int arr = find_prop(g_peak_gri, L"PRIArray");
+    if (arr < 0) return;
+    void **pris = *(void ***)((uint8_t *)g_peak_gri + arr);
+    int n = *(int32_t *)((uint8_t *)g_peak_gri + arr + 8);
+    for (int i = 0; pris && i < n && i < 64; i++)
+    {
+        void *pri = pris[i];
+        if (!pri) continue;
+        if (g_off_pstacks == -2) { g_off_pstacks = find_prop(pri, L"PassiveStacks"); g_off_souls = find_prop(pri, L"AncestorSoulCount"); }
+        int st = g_off_pstacks > 0 ? *(int32_t *)((uint8_t *)pri + g_off_pstacks) : 0, so = g_off_souls > 0 ? *(int32_t *)((uint8_t *)pri + g_off_souls) : 0;
+        int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
+        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_npeaks++; }
+        if (st > g_peaks[k].stacks) g_peaks[k].stacks = st;
+        if (so > g_peaks[k].souls) g_peaks[k].souls = so;
+    }
+}
+
+static void peaks_write(void *glog)
+{
+    logf_t logf = (logf_t)(g_base + RVA_LOGF);
+    for (int k = 0; k < g_npeaks; k++)
+    {
+        char nm[64]; obj_name(g_peaks[k].pri, nm, sizeof nm);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStacks = %d", k, nm, g_peaks[k].stacks);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakAncestorSoulCount = %d", k, nm, g_peaks[k].souls);
+    }
+}
+
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -1948,6 +2001,7 @@ static void hooked_engine_tick(void *loop)
     rift_hud_check();
     par_check();
     bots_check();
+    peaks_check();
     g_tick_tramp(loop);
 }
 static void install_rift_hud_watch(void)
@@ -1981,6 +2035,7 @@ static void gri_set_ending_wave(void *self, int value)
     par_setup(self);
     kills_setup(self);
     bots_setup(self);
+    peaks_setup(self);
     sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)

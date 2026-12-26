@@ -93,7 +93,7 @@ public static class Achievements
         new(1027, H, "ico_ach_midnight_prowl", 30),
         new(1028, H, "ico_ach_stinkeye_orbs", 250),
         new(1029, H, "ico_ach_zoey_secondary", 1_000),
-        new(1030, H, "ico_ach_oziel_souls", 500),
+        new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakAncestorSoulCount", "Oziel"),   // soul stacks in 1 match (hook: highest AncestorSoulCount)
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
         new(1032, K, "ico_ach_minion_hazards", 1_000),
         new(1033, K, "ico_ach_enviromental_5k", 5_000),
@@ -112,7 +112,7 @@ public static class Achievements
         new(1047, I, "ico_ach_endless_wave_35", 35, Track.EndlessWaves),
         new(1048, I, "ico_ach_endless_wave_45", 45, Track.EndlessWaves, Title: TitleEndless),
         new(1049, H, "ico_ach_oziel_secondary", 1_000),
-        new(1050, H, "ico_ach_oziel_passive", 2_000),
+        new(1050, H, "ico_ach_oziel_passive", 2_000, Track.BestInMatch, "PeakAncestorSoulCount", "Oziel"),
         new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
         new(1052, H, "ico_ach_tundra_e", 5_000),
         new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
@@ -123,7 +123,7 @@ public static class Achievements
         new(1058, H, "ico_ach_stinkeye_secondary", 1_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Stinkeye"),   // Arcane Anomaly = right click (both shots are Bomb_Stinkeye)
         new(1059, H, "ico_ach_dobbin_eA", 150, Track.BestInMatch, "KillByArch_Dynamite_ThrownObject_Dobbin", "Dobbin"),   // Spare Dynamite, in 1 match
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
-        new(1061, H, "ico_ach_hogarth_passive", 50),
+        new(1061, H, "ico_ach_hogarth_passive", 50, Track.BestInMatch, "PeakPassiveStacks", "Hogarth"),   // ANGRY! at once (hook: highest PassiveStacks)
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
         new(1063, H, "ico_ach_blackpaw_passive", 1_000),   // Wound the Prey isn't one of the game's debuff types
         new(1064, H, "ico_ach_blackpaw_secondary", 1_000),   // Pounce (double-tap Space) isn't in any counter the game reports
@@ -159,7 +159,7 @@ public static class Achievements
         new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
         new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500, Track.HeroLifetime, "KillWith_None_by_Pawn_*", "Smolder"),   // From the Ashes: her own fire with no weapon or ability behind it
         new(1096, H, "ico_ach_Zoey_Change_Schools", 250, Track.HeroLifetime, "TertiaryAbilityUseCount", "Zoey"),   // Trial and Error (Shift) changes school
-        new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50),
+        new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50, Track.BestInMatch, "PeakPassiveStacks", "Bloodspike"),   // Bloodbath stacks (hook: highest PassiveStacks)
         new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
         new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
         new(1101, I, "ico_ach_Rift_Points_Saved", 50),
