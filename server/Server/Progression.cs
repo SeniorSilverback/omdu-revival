@@ -91,8 +91,8 @@ public static class Progression
             Heroes[guid] = hero;
             gated[guid] = new Droppable { Guid = guid, Name = name, Type = eInventoryProtoType.PlayerCharacter, SourceMask = 0 };
         }
-        // Skins and heroic dyes: locked. Skins with tier bits drop from Survival chests like other
-        // items; the rest come from the vanity chests in the Store.
+        // Skins and heroic dyes: locked. Skins are sold for skulls and come from the vanity chests in
+        // the Store; tier chests don't hold them.
         Vanity.Clear();
         foreach (XElement e in root.Element("Skins")?.Elements("RDBSkin") ?? Enumerable.Empty<XElement>())
         {
@@ -432,15 +432,17 @@ public static class Progression
     public static List<BaseAwardEntry> OpenChest(uint bucket, int draws, uint skulls)
     {
         uint bit = 8u << (int)(bucket - 1);
-        var pool = Gated.Values.Where(d => (d.SourceMask & bit) != 0).ToList();
+        // Skins are sold for skulls (the Skins tab), so they don't take a draw from traps and parts.
+        var pool = Gated.Values.Where(d => (d.SourceMask & bit) != 0 && d.Type != eInventoryProtoType.Skin).ToList();
         var awards = OpenFromPool(pool, draws, skulls, bucket);
-        // Small chance of a bonus skin or dye you don't own yet, higher in higher tiers.
+        // Small chance of a bonus heroic dye you don't own yet, higher in higher tiers (an extra item;
+        // skins aren't in it since they're sold for skulls).
         var chances = ServerConfig.Current.Progression.VanityDropChance;
         double chance = chances.Length == 0 ? 0 : chances[Math.Min((int)bucket, chances.Length) - 1];
         if (Rng.NextDouble() < chance)
         {
             var vanity = new[] { ChestStarterVanity, ChestGrandVanity, ChestCostume }.SelectMany(VanityPool)
-                .Where(d => !PlayerState.Current.Owned.ContainsKey(d.Guid)).DistinctBy(d => d.Guid).ToList();
+                .Where(d => d.Type != eInventoryProtoType.Skin && !PlayerState.Current.Owned.ContainsKey(d.Guid)).DistinctBy(d => d.Guid).ToList();
             if (vanity.Count > 0)
             {
                 Droppable v = vanity[Rng.Next(vanity.Count)];

@@ -197,7 +197,7 @@ public sealed class ServerConfig
         public double WeightUncommon { get; set; } = 25;
         public double WeightRare { get; set; } = 12;
         public double WeightEpic { get; set; } = 4;
-        public double WeightOther { get; set; } = 10;
+        public double WeightOther { get; set; } = 5;
         // Duplicates: trap cards beyond tier 7, and repeat gear/guardians/traits/parts.
         // Gibs per surplus card of a tier 7 trap (original: common 1, uncommon 2, rare 15, epic 100).
         public uint[] GibsPerSurplusCardByRarity { get; set; } = { 1, 2, 15, 100 };
@@ -320,6 +320,12 @@ public sealed class ServerConfig
             if (Current.Progression.VanityDropChance.SequenceEqual(new[] { 0.05, 0.08, 0.12, 0.15 }))
                 Current.Progression.VanityDropChance = new ServerConfig().Progression.VanityDropChance;
             Current.ConfigVersion = 9;
+        }
+        if (Current.ConfigVersion < 10)
+        {
+            // Traps were only about half of chest draws: other items weigh less now (unless changed by hand).
+            if (Current.Progression.WeightOther == 10) Current.Progression.WeightOther = new ServerConfig().Progression.WeightOther;
+            Current.ConfigVersion = 10;
         }
         if (string.IsNullOrWhiteSpace(Current.DashboardDataPath) || !Directory.Exists(Current.DashboardDataPath))
         {
