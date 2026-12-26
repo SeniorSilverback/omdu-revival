@@ -97,7 +97,7 @@ public sealed class ServerConfig
     public sealed class SabotageSettings
     {
         // Testing alone: lets the team page's Launch go ahead with an empty team (the other team's
-        // server then waits for players; join it with "Sabotage Probe Join.bat").
+        // server then waits for players; the "bots" admin command fills it instead).
         public bool AllowEmptyTeam { get; set; } = false;
         // Ranks: 25 of MmrPerRank each, Bronze 5 (from 0) up to Diamond 1. The original servers'
         // numbers aren't known; these are ours. A player starts unranked at StartMmr; each match moves

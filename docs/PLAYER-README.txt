@@ -108,8 +108,8 @@ Match servers (optional, new): with "DedicatedMatches": true in server\config.js
   (MaxDedicatedMatches), on ports 7777 and 7778.
   Sabotage on match servers too: also set "DedicatedSabotage": true. Each team then gets its own
   match server, the second on the first's port + 10 (7777 and 7787; a second Sabotage at the same
-  time uses 7778 and 7788), and each team's result comes from its own server. Testing alone with
-  "Sabotage Probe Join.bat" still works: the probe player gets the leader's loadout.
+  time uses 7778 and 7788), and each team's result comes from its own server. To test alone, fill
+  the teams with the "bots" admin command.
 
 Sabotage (in testing):
   Two teams of 1 to 3 play the same map at the same time, each on its own copy of the map, and
@@ -152,7 +152,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      D456E15EC44FEF1BC60D13B278E2C836084389EE817A08DF3CA370A6E6C2042A
+  x3daudio1_7.dll      D5FC7535DBA88A86C3E1713F3300C2676D779B3830575252A80D118BF47D27A9
   SpitfireOMDU64.exe   564453367019AFAEF556FF07A11D9F5687032D26CFBC3BC539D0F8FD8E242E5E
   SpitfireOMDU32.exe   E0E5098007E545D888C97A4B7269174C42862E65821AD90F0AF8F31BB98C241D
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -307,7 +307,7 @@ Known limits:
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.
   - Playing with friends over the internet is new and has had little testing, as are match
-    servers (tested alone on one PC so far, Sabotage on match servers with the probe player).
+    servers (tested alone on one PC so far, Sabotage on match servers with test bots).
 
 
 9. LICENCE

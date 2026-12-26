@@ -207,7 +207,6 @@ static void glog_flush(void)
 
 static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
 static void kills_write(void *glog);    /* the kill tally (below), written with the stats */
-static TArray *g_hunts[8]; static int g_nhunts;   /* bots' hunt lists that point at the hook's memory */
 static void peaks_write(void *glog);    /* highest passive stacks and souls (below) */
 
 static void hooked_flush_network_log(void *world_info)
@@ -535,7 +534,7 @@ static void chaos_setup(void *gri)
     }
 }
 
-/* ---- Sabotage probe.
+/* ---- Sabotage link.
  * In Sabotage each team plays on its own game server; the two servers of a match run on the same PC
  * and share a block of memory (URCrossServerDataManager, set up by RSingletonManager.InitHeadToHead
  * with a name both use). The official servers started it from RServerManager.HeadToHeadDataName,
@@ -999,8 +998,6 @@ static void save_walk_file(void);
 static void kills_write(void *glog)
 {
     save_walk_file();
-    for (int h = 0; h < g_nhunts; h++) { g_hunts[h]->data = 0; g_hunts[h]->num = g_hunts[h]->max = 0; }   /* not the game's memory */
-    g_nhunts = 0;
     if (!g_oke_orig) return;
     logf_t logf = (logf_t)(g_base + RVA_LOGF);
     for (int i = 0; i < g_nkills; i++)
@@ -1021,7 +1018,6 @@ static void kills_write(void *glog)
 static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
-static ULONGLONG g_bot_list_at[8];
 static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16], g_type_placed[8][16], g_bot_last_wave_was_set;
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
@@ -1057,14 +1053,14 @@ static int fn_parm_off(void *fn, const wchar_t *name)
     return prop ? *(int32_t *)((uint8_t *)prop + 0x8c) : -1;
 }
 
-/* Rifts on the map: which are warcamps (where waves come from) and which is the team's rift. Logged
-   once with the raw IsWarcamp word, bit mask and location, so a misread shows in the log. */
+/* Rifts on the map: which are warcamps (where waves come from) and which is the team's rift. */
+static int read_bool(void *obj, const wchar_t *name);
 static void *g_rifts[16]; static int g_nrifts = -1, g_rift_wc[16]; static float g_rift_loc[16][3];
 static void scan_rifts(void)
 {
     if (g_nrifts >= 0) return;
     g_nrifts = 0;
-    int off_wc = -1, off_loc = -1;
+    int off_loc = -1;
     static const wchar_t *kinds[] = { L"RRift", L"RRiftDynamic", L"RRiftDefensive" };
     for (int q = 0; q < 3 * 32 && g_nrifts < 16; q++)
     {
@@ -1072,27 +1068,11 @@ static void scan_rifts(void)
         wchar_t nm[40]; swprintf(nm, 40, L"%ls_%d", kinds[q / 32], i);
         void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!r) continue;
-        if (off_wc < 0) off_wc = find_prop(r, L"IsWarcamp");
         if (off_loc < 0) off_loc = find_prop(r, L"Location");
-        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
-        void *cls = *(void **)((uint8_t *)r + 0x50);
-        for (int d = 0; !bp && cls && d < 16; d++) { cls = *(void **)((uint8_t *)cls + 0x78); if (cls) bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"IsWarcamp", 0); }
-        /* UBoolProperty::BitMask: the first single-bit word after UProperty's fields. */
-        uint32_t mask = 0; int mask_at = -1;
-        for (int o = 0x90; bp && o < 0xe0 && !mask; o += 4)
-        {
-            uint32_t w = *(uint32_t *)((uint8_t *)bp + o);
-            if (w && !(w & (w - 1))) { mask = w; mask_at = o; }
-        }
-        if (!mask) mask = 1;
-        uint32_t m88 = mask_at, m90 = 0, m94 = 0;
-        uint32_t word = off_wc > 0 ? *(uint32_t *)((uint8_t *)r + off_wc) : 0;
         float *loc = off_loc > 0 ? (float *)((uint8_t *)r + off_loc) : 0;
-        g_rifts[g_nrifts] = r; g_rift_wc[g_nrifts] = (word & mask) != 0;
+        g_rifts[g_nrifts] = r; g_rift_wc[g_nrifts] = read_bool(r, L"IsWarcamp") == 1;
         if (loc) memcpy(g_rift_loc[g_nrifts], loc, 12);
-        char cn[64]; class_name(r, cn, sizeof cn);
-        logf_("bots: %ls (%s) IsWarcamp off %#x word %#x mask at %#x %#x/%#x -> %s, at %.0f %.0f %.0f", nm, cn, off_wc, word, m88, mask, m90 + m94,
-              g_rift_wc[g_nrifts] ? "warcamp" : "rift", loc ? loc[0] : 0, loc ? loc[1] : 0, loc ? loc[2] : 0);
+        logf_("bots: %ls is a %s at %.0f %.0f %.0f", nm, g_rift_wc[g_nrifts] ? "warcamp" : "rift", loc ? loc[0] : 0, loc ? loc[1] : 0, loc ? loc[2] : 0);
         g_nrifts++;
     }
 }
@@ -1293,31 +1273,6 @@ static void bots_check(void)
             if (off && dis) { uint8_t q[32] = {0}; *(void **)q = off; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, dis, q, 0); }
             logf_("bots: %ls defends (defence role %p, attack role %p switched off)", nm, def, off);
         }
-        g_bot_list_at[i] = now + 20000;   /* list what it has once it has settled in */
-    }
-    /* What each bot can do: its ResponsiveBehaviors (class and archetype, and whether enabled is
-       unknown here), listed once ~20 s after its behaviours were added. */
-    for (int i = 0; i < 8; i++)
-    {
-        if (!g_bot_list_at[i] || now < g_bot_list_at[i]) continue;
-        g_bot_list_at[i] = 0;
-        wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
-        void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-        if (!bot) continue;
-        int off = find_prop(bot, L"ResponsiveBehaviors");
-        if (off < 0) { logf_("bots: %ls has no ResponsiveBehaviors", nm); continue; }
-        TArray *a = (TArray *)((uint8_t *)bot + off);
-        char line[1800]; int n = 0;
-        for (int k = 0; k < a->num && k < 60 && a->data; k++)
-        {
-            void *rb = ((void **)a->data)[k];
-            char c[64], ar[64]; class_name(rb, c, sizeof c); obj_name(rb ? *(void **)((uint8_t *)rb + 0x58) : 0, ar, sizeof ar);
-            int w = snprintf(line + n, sizeof line - n, "%s%s(%s)", k ? ", " : "", c, ar);
-            if (w < 0 || w >= (int)sizeof line - n) break;
-            n += w;
-        }
-        line[n < (int)sizeof line ? n : (int)sizeof line - 1] = 0;
-        logf_("bots: %ls has %d behaviours: %s", nm, a->num, line);
     }
 }
 
@@ -1340,7 +1295,6 @@ static void find_spots(void)
     int ri = -1;
     for (int i = 0; i < g_nrifts; i++) if (!g_rift_wc[i]) { ri = i; break; }
     if (ri < 0) { logf_("bots: no rift found for trap spots"); return; }
-    int off_loc = find_prop(g_rifts[ri], L"Location");
     vec3 rl = *(vec3 *)g_rift_loc[ri];
     static float all[1024][4]; int n = 0;
     int off_nloc = -1;
@@ -1412,55 +1366,6 @@ static int read_bool(void *obj, const wchar_t *name)
     for (int o = 0x90; bp && o < 0xe0 && !mask; o += 4) { uint32_t w = *(uint32_t *)((uint8_t *)bp + o); if (w && !(w & (w - 1))) mask = w; }
     if (!mask) mask = 1;
     return (*(uint32_t *)((uint8_t *)obj + off) & mask) != 0;
-}
-
-/* Engine Actor.Trace(out HitLocation, out HitNormal, TraceEnd, TraceStart, ...): what it hits, or 0. */
-static int trace(void *actor, vec3 from, vec3 to, vec3 *hit, vec3 *normal)
-{
-    static void *fn; static int o_hl = -1, o_hn, o_end, o_start, o_ret;
-    if (!fn) { fn = find_func(actor, L"Trace"); if (!fn) return 0;
-        o_hl = fn_parm_off(fn, L"HitLocation"); o_hn = fn_parm_off(fn, L"HitNormal"); o_end = fn_parm_off(fn, L"TraceEnd");
-        o_start = fn_parm_off(fn, L"TraceStart"); o_ret = fn_parm_off(fn, L"ReturnValue");
-        logf_("bots: Trace %p parms %d %d %d %d %d", fn, o_hl, o_hn, o_end, o_start, o_ret); }
-    if (o_hl < 0 || o_hn < 0 || o_end < 0 || o_start < 0 || o_ret < 0) return 0;
-    uint8_t q[256] = {0};
-    *(vec3 *)(q + o_end) = to; *(vec3 *)(q + o_start) = from;
-    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(actor, fn, q, 0);
-    *hit = *(vec3 *)(q + o_hl); *normal = *(vec3 *)(q + o_hn);
-    static int logged;
-    if (logged++ < 10)
-    {
-        char hn[64]; obj_name(*(void **)(q + o_ret), hn, sizeof hn);
-        logf_("bots: trace %.0f %.0f %.0f -> %.0f %.0f %.0f hit %s at %.0f %.0f %.0f normal %.2f %.2f %.2f", from.x, from.y, from.z, to.x, to.y, to.z,
-              hn, hit->x, hit->y, hit->z, normal->x, normal->y, normal->z);
-    }
-    return *(void **)(q + o_ret) != 0;
-}
-
-/* Where a trap that goes on this surface fits near route point v: 0 floor, 1 wall, 2 ceiling. */
-static int surface_spot(void *pawn, vec3 v, int surface, int turn, vec3 *out)
-{
-    vec3 h, n;
-    if (surface == 0)
-    {
-        vec3 a = { v.x, v.y, v.z + 100.f }, b = { v.x, v.y, v.z - 500.f };
-        if (!trace(pawn, a, b, &h, &n) || n.z < 0.7f) return 0;
-        *out = h; return 1;
-    }
-    if (surface == 2)
-    {
-        vec3 a = { v.x, v.y, v.z + 60.f }, b = { v.x, v.y, v.z + 1500.f };
-        if (!trace(pawn, a, b, &h, &n) || n.z > -0.7f) return 0;
-        *out = h; return 1;
-    }
-    static const float dirs[4][2] = { {1, 0}, {0, 1}, {-1, 0}, {0, -1} };
-    for (int k = 0; k < 4; k++)
-    {
-        const float *d = dirs[(k + turn) & 3];
-        vec3 a = { v.x, v.y, v.z + 120.f }, b = { v.x + d[0] * 900.f, v.y + d[1] * 900.f, v.z + 120.f };
-        if (trace(pawn, a, b, &h, &n) && fabsf(n.z) < 0.3f) { out->x = h.x + n.x * 4.f; out->y = h.y + n.y * 4.f; out->z = h.z; return 1; }
-    }
-    return 0;
 }
 
 /* Walked spots are kept per map (omdu_botspots_<map>.txt next to SpitfireGame.exe; both servers add
@@ -1603,9 +1508,8 @@ static void bot_place_guardian(int i, void *bot)
             if (!line[0]) continue;
             wchar_t wp[128]; swprintf(wp, 128, L"%hs", line);
             void *g = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, wp, 0);
-            char gc[64]; class_name(g, gc, sizeof gc);
             if (g && !*(void **)((uint8_t *)pri + o_g + k * 8)) *(void **)((uint8_t *)pri + o_g + k * 8) = g;
-            logf_("bots: bot %d guardian %d from the loadout: %s -> %p (%s)", i, k, line, g, gc);
+            if (!g) logf_("bots: bot %d: guardian %s not found", i, line);
             k++;
         }
         if (f) fclose(f); else logf_("bots: no %s", gf);
@@ -1616,12 +1520,6 @@ static void bot_place_guardian(int i, void *bot)
     {
         int limit = call_int(pri, L"GetGuardianLimit", idx, 1), count = *(int32_t *)((uint8_t *)pri + o_cnt + idx * 4), coin = *(int32_t *)((uint8_t *)pri + o_coin);
         int within = limit >= 0 && count < limit;
-        if (logged < 6)
-        {
-            void *tp = *(void **)((uint8_t *)pri + o_g + idx * 16);
-            logf_("bots: bot %d guardian %d: template %p, limit %d, placed %d, coin %d, cost %d, team %d", i, idx, tp, limit, count, coin, cost, team);
-            logged++;
-        }
         if (!within && coin < cost) continue;
         /* the nearest free zone of this team */
         void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1;
@@ -1645,7 +1543,7 @@ static void bot_place_guardian(int i, void *bot)
         if (p_t < 0 || p_pri <= p_t) return;
         uint8_t q[128] = {0};
         memcpy(q + p_t, (uint8_t *)pri + o_g + idx * (p_pri - p_t), p_pri - p_t);   /* the TemplateHolder */
-        if (!*(void **)(q + p_t)) { if (logged < 8) { logged++; logf_("bots: bot %d has no guardian %d (stride %d)", i, idx, p_pri - p_t); } continue; }
+        if (!*(void **)(q + p_t)) { if (logged < 8) { logged++; logf_("bots: bot %d has no guardian %d", i, idx); } continue; }
         *(void **)(q + p_pri) = pri;
         if (!within) { bot_give_coin(bot, -cost); call_int(g_bot_gri, L"OnGuardianPlacedAtCost", 0, 0); }
         void *ug = find_func(pri, L"UpdateGuardianCount");
@@ -1926,7 +1824,7 @@ build:
             g_trap_fails[i][ri]++;
             continue;
         }
-        if (!surface_spot(pawn, v0, 0, g_spot_next[i], &v)) { v = v0; v.z -= 40.f; }   /* floor: the route point itself */
+        v = v0; v.z -= 40.f;   /* floor: the route point itself */
         uint8_t pp[96] = {0};
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
@@ -2001,13 +1899,12 @@ static void peaks_check(void)
         /* Each stack is its own entry (28 entries of SecondarySelfBuff_Bloodspike for 22 Bloodbath, give
            or take the other buffs), so the stacks are the copies of one buff: the biggest group by
            mActionData. Or a single entry's ActionCount, for buffs that count in place. */
-        static int off_cur = -2;
         void *grp[32]; int gn[32], ng = 0;
         for (int q = 0; aa && q < aa->num && q < 64 && aa->data; q++)
         {
             void *ari = ((void **)aa->data)[q];
             if (!ari) continue;
-            if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); off_cur = find_prop(ari, L"mCurrentCount"); }
+            if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); }
             void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0;
             int c = off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : 0;
             if (c > 1 && c < 100000 && c > g_peaks[k].act) g_peaks[k].act = c;
@@ -2546,6 +2443,15 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         {
             snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe);
             CloseHandle(CreateThread(NULL, 0, title_thread, NULL, 0, NULL));
+        }
+        /* Keep logs from growing forever: past 2 MB the old one becomes <log>.old and a new one starts. */
+        {
+            WIN32_FILE_ATTRIBUTE_DATA fa;
+            if (GetFileAttributesExA(g_log, GetFileExInfoStandard, &fa) && (fa.nFileSizeHigh || fa.nFileSizeLow > 2u * 1024 * 1024))
+            {
+                char old[MAX_PATH + 8]; snprintf(old, sizeof old, "%s.old", g_log);
+                MoveFileExA(g_log, old, MOVEFILE_REPLACE_EXISTING);
+            }
         }
         /* Like the original: run once the main thread is idle, after the exe is fully loaded. */
         QueueUserAPC(apc_init, GetCurrentThread(), 0);

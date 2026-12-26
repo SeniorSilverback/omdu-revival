@@ -215,7 +215,7 @@ public static class GameLaunch
                     string guid = m == members[0] && !Dedicated.For(l) ? PlayerGuid : m.JoinKey.ToString();
                     Ini.ReplaceSection(charData, $"RCharacterData_{guid} RCharacterData", loadout);
                     // Match servers: the leader joins with their join key; their loadout also stays
-                    // under OMDU, which the solo test player ("Sabotage Probe Join.bat") joins with.
+                    // under OMDU, for anyone who joins without a join key.
                     if (m == members[0] && guid != PlayerGuid) Ini.ReplaceSection(charData, $"RCharacterData_{PlayerGuid} RCharacterData", loadout);
                     foreach (string line in loadout.Where(x => PreloadKeys.Any(k => x.StartsWith(k))))
                     {
