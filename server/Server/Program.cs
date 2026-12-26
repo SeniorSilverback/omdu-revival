@@ -132,7 +132,7 @@ public static class Program
             NetworkStream s = c.GetStream();
             // Party reports can be long: read until the end of the request headers (max 64 KB, 5 s).
             using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
-            byte[] buf = new byte[65536];
+            byte[] buf = new byte[262144];
             int n = 0;
             while (n < buf.Length)
             {

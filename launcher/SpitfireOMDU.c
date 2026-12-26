@@ -117,7 +117,7 @@ static int http_get(const char *path)
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
         if (connect(s, (struct sockaddr *)&addr, sizeof addr) == 0)
         {
-            static char req[40400];
+            static char req[120400];
             int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", path);
             send(s, req, n, 0);
             char buf[256];
@@ -148,11 +148,11 @@ static char g_stats[8000];   /* "Kills:12,MinionKills:300,..." from the hook's G
    makes a new hero whose counters start at zero, so the hook also dumps the heroes when one
    dies (OMDU-DEATH blocks). Every hero is counted once (largest value seen), and its uses go to
    the player it belonged to (RPawnPlayer.PlayerReplicationInfo). */
-static char g_players[30000];
+static char g_players[90000];
 
 #define MAX_PRI 64   /* Sabotage games also hold many copies of the other team's players */
 #define MAX_HEROES 64
-static struct { char obj[48]; char name[64]; char suid[24]; char stats[6000]; size_t used; int uses[2]; } g_pri[MAX_PRI];
+static struct { char obj[48]; char name[64]; char suid[24]; char stats[12000]; size_t used; int uses[2]; } g_pri[MAX_PRI];
 static int g_npri;
 static int g_host;   /* index of the host's own player: the first one with an account number */
 
@@ -187,14 +187,14 @@ static int split_line(const char *l, const char *nl, char *objname, char *propna
 /* The hook's kill tally: "OMDU-KILL <player>|<enemy>|<enemyArch>|<damage>|<source>|<sourceArch> = n".
    Added to that player's stats as Kill_<enemy>, KillArch_, KillDmg_, KillBy_ and KillByArch_ totals
    (the server's achievements match on these, the same as for match servers). */
-#define MAX_KILL_KV 160
-static struct { int pri; char key[80]; long n; } g_killkv[MAX_KILL_KV];
+#define MAX_KILL_KV 320
+static struct { int pri; char key[120]; long n; } g_killkv[MAX_KILL_KV];
 static int g_nkillkv;
 
 static void kill_add(int pri, const char *prefix, const char *v, size_t vlen, long n)
 {
     if (!vlen || (vlen == 1 && v[0] == '-') || (vlen == 4 && !strncmp(v, "None", 4))) return;
-    char key[80];
+    char key[120];
     snprintf(key, sizeof key, "%s%.*s", prefix, (int)vlen, v);
     for (char *c = key; *c; c++) if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) *c = '_';
     for (int i = 0; i < g_nkillkv; i++) if (g_killkv[i].pri == pri && !strcmp(g_killkv[i].key, key)) { g_killkv[i].n += n; return; }
@@ -231,7 +231,12 @@ static void read_kill_line(const char *l, const char *nl)
     long deb = nf >= 7 ? strtol(f[6], NULL, 10) : 0;
     for (int b = 0; deb > 0 && b < 12; b++) if (deb & (1L << b)) kill_add(pri, "KillSt_", debuffs[b], strlen(debuffs[b]), n);
     /* which item and fire mode dealt the killing hit */
-    if (nf == 8 && len[7] && !(len[7] == 1 && f[7][0] == '-')) kill_add(pri, "KillWith_", f[7], len[7], n);
+    if (nf == 8 && len[7] && !(len[7] == 1 && f[7][0] == '-'))
+    {
+        kill_add(pri, "KillWith_", f[7], len[7], n);
+        char on[160]; int ol = snprintf(on, sizeof on, "%.*s_on_%.*s", (int)len[7], f[7], (int)len[1], f[1]);   /* ... and on which enemy */
+        if (ol > 0 && ol < (int)sizeof on) kill_add(pri, "KillWith_", on, (size_t)ol, n);
+    }
 }
 
 static void read_stats_block(const char *buf)
@@ -584,7 +589,7 @@ static int log_has_end_stats(const wchar_t *name, FILETIME started)
 
 static void notify_game_ended(long key, const char *result)
 {
-    static char path[40000];
+    static char path[120000];
     snprintf(path, sizeof path, "/game-ended?key=%ld&result=%s&rift=%d&riftmax=%d&secs=%d&coin=%d&traps=%d&wavesecs=%d&stats=%s&players=%s",
              key, result, g_riftLeft, g_riftStart, g_seconds, g_coin, g_traps, g_waveSeconds, g_stats, g_players);
     if (g_stats[0]) logw(L"match stats: %hs", g_stats);

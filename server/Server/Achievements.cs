@@ -115,12 +115,12 @@ public static class Achievements
         new(1050, H, "ico_ach_oziel_passive", 2_000),
         new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
         new(1052, H, "ico_ach_tundra_e", 5_000),
-        new(1053, H, "ico_ach_midnight_secondary", 100),
+        new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
         new(1054, H, "ico_ach_midnight_stunned_500", 500, Track.HeroLifetime, "KillSt_Stun", "Midnight"),   // kill tally: enemy stunned when it died
-        new(1055, H, "ico_ach_bionka_secondary", 5_000),
+        new(1055, H, "ico_ach_bionka_secondary", 5_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Bionka"),   // Slam It Down = right click (tested)
         new(1056, H, "ico_ach_bionka_rifts_50", 50),
         new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000, Track.HeroLifetime, "Kill_*Kobold*", "Bionka"),
-        new(1058, H, "ico_ach_stinkeye_secondary", 1_000),   // Arcane Anomaly and his normal shots both show as Bomb_Stinkeye
+        new(1058, H, "ico_ach_stinkeye_secondary", 1_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Stinkeye"),   // Arcane Anomaly = right click (both shots are Bomb_Stinkeye)
         new(1059, H, "ico_ach_dobbin_eA", 150, Track.BestInMatch, "KillByArch_Dynamite_ThrownObject_Dobbin", "Dobbin"),   // Spare Dynamite, in 1 match
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
         new(1061, H, "ico_ach_hogarth_passive", 50),
