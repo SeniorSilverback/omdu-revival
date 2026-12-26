@@ -117,7 +117,7 @@ static int http_get(const char *path)
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
         if (connect(s, (struct sockaddr *)&addr, sizeof addr) == 0)
         {
-            static char req[12400];
+            static char req[40400];
             int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", path);
             send(s, req, n, 0);
             char buf[256];
@@ -133,7 +133,7 @@ static int http_get(const char *path)
 /* Reads the game's Launch.log (Documents\My Games\...) and returns "win", "loss" or "unknown".
    At the end of a game it prints a summary; Team 1 (the players) won if rift points remain. */
 static int g_riftLeft = -1, g_riftStart = -1, g_seconds = 0, g_coin = 0, g_traps = 0, g_waveSeconds = 0;
-static char g_stats[2000];   /* "Kills:12,MinionKills:300,..." from the hook's GETALL block */
+static char g_stats[8000];   /* "Kills:12,MinionKills:300,..." from the hook's GETALL block */
 
 /* The block our hook writes at the end of a match (and, for the heroes, at every death):
      Log: OMDU-STATS-BEGIN
@@ -148,11 +148,11 @@ static char g_stats[2000];   /* "Kills:12,MinionKills:300,..." from the hook's G
    makes a new hero whose counters start at zero, so the hook also dumps the heroes when one
    dies (OMDU-DEATH blocks). Every hero is counted once (largest value seen), and its uses go to
    the player it belonged to (RPawnPlayer.PlayerReplicationInfo). */
-static char g_players[8000];
+static char g_players[30000];
 
 #define MAX_PRI 64   /* Sabotage games also hold many copies of the other team's players */
 #define MAX_HEROES 64
-static struct { char obj[48]; char name[64]; char suid[24]; char stats[2000]; size_t used; int uses[2]; } g_pri[MAX_PRI];
+static struct { char obj[48]; char name[64]; char suid[24]; char stats[6000]; size_t used; int uses[2]; } g_pri[MAX_PRI];
 static int g_npri;
 static int g_host;   /* index of the host's own player: the first one with an account number */
 
@@ -184,11 +184,55 @@ static int split_line(const char *l, const char *nl, char *objname, char *propna
     return 1;
 }
 
+/* The hook's kill tally: "OMDU-KILL <player>|<enemy>|<enemyArch>|<damage>|<source>|<sourceArch> = n".
+   Added to that player's stats as Kill_<enemy>, KillArch_, KillDmg_, KillBy_ and KillByArch_ totals
+   (the server's achievements match on these, the same as for match servers). */
+#define MAX_KILL_KV 160
+static struct { int pri; char key[80]; long n; } g_killkv[MAX_KILL_KV];
+static int g_nkillkv;
+
+static void kill_add(int pri, const char *prefix, const char *v, size_t vlen, long n)
+{
+    if (!vlen || (vlen == 1 && v[0] == '-') || (vlen == 4 && !strncmp(v, "None", 4))) return;
+    char key[80];
+    snprintf(key, sizeof key, "%s%.*s", prefix, (int)vlen, v);
+    for (char *c = key; *c; c++) if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) *c = '_';
+    for (int i = 0; i < g_nkillkv; i++) if (g_killkv[i].pri == pri && !strcmp(g_killkv[i].key, key)) { g_killkv[i].n += n; return; }
+    if (g_nkillkv == MAX_KILL_KV) return;
+    g_killkv[g_nkillkv].pri = pri; snprintf(g_killkv[g_nkillkv].key, sizeof g_killkv[0].key, "%s", key); g_killkv[g_nkillkv++].n = n;
+}
+
+static void read_kill_line(const char *l, const char *nl)
+{
+    const char *k = strstr(l, "OMDU-KILL ");
+    if (!k || (nl && k > nl)) return;
+    k += 10;
+    const char *f[6]; size_t len[6]; int nf = 0;
+    const char *c = k;
+    while (nf < 6)
+    {
+        const char *bar = c; while (bar < (nl ? nl : c + 400) && *bar && *bar != '|' && *bar != ' ') bar++;
+        f[nf] = c; len[nf] = (size_t)(bar - c); nf++;
+        if (*bar != '|') break;
+        c = bar + 1;
+    }
+    const char *eq = strstr(c, " = ");
+    if (nf != 6 || !eq || (nl && eq > nl)) return;
+    long n = strtol(eq + 3, NULL, 10);
+    char obj[48]; snprintf(obj, sizeof obj, "%.*s", (int)len[0], f[0]);
+    if (strncmp(obj, "RPlayerReplicationInfo_", 23) || n <= 0) return;
+    int pri = pri_index(obj);
+    if (pri < 0) return;
+    kill_add(pri, "Kill_", f[1], len[1], n); kill_add(pri, "KillArch_", f[2], len[2], n);
+    kill_add(pri, "KillDmg_", f[3], len[3], n); kill_add(pri, "KillBy_", f[4], len[4], n);
+    kill_add(pri, "KillByArch_", f[5], len[5], n);
+}
+
 static void read_stats_block(const char *buf)
 {
     const char *b = NULL, *p = buf;
     while ((p = strstr(p, "OMDU-STATS-BEGIN")) != NULL) b = p++;
-    g_stats[0] = 0; g_players[0] = 0; g_npri = 0;
+    g_stats[0] = 0; g_players[0] = 0; g_npri = 0; g_nkillkv = 0;
     if (!b) return;
     const char *e = strstr(b, "OMDU-STATS-END");
     size_t used = 0;
@@ -197,6 +241,7 @@ static void read_stats_block(const char *buf)
     {
         const char *nl = strchr(l, '\n');
         char objname[64], propname[64], value[160];
+        read_kill_line(l, nl);
         if (!split_line(l, nl, objname, propname, value, sizeof value)) continue;
         int isPri = strncmp(objname, "RPlayerReplicationInfo_", 23) == 0, isGri = strncmp(objname, "RGameReplicationInfo_", 21) == 0;
         if (!isPri && !isGri) continue;
@@ -217,6 +262,14 @@ static void read_stats_block(const char *buf)
         int n = snprintf(gri + gused, sizeof gri - gused, "%s%s:%s", gused ? "," : "", propname, value);
         if (n < 0 || gused + n >= sizeof gri) break;
         gused += n;
+    }
+
+    for (int i = 0; i < g_nkillkv; i++)
+    {
+        int pi = g_killkv[i].pri;
+        int n = snprintf(g_pri[pi].stats + g_pri[pi].used, sizeof g_pri[pi].stats - g_pri[pi].used, "%s%s:%ld",
+                         g_pri[pi].used ? "," : "", g_killkv[i].key, g_killkv[i].n);
+        if (n > 0 && g_pri[pi].used + n < sizeof g_pri[pi].stats) g_pri[pi].used += n;
     }
 
     /* g_stats: the host's own player and the game's values. In Sabotage the game also holds copies
@@ -525,7 +578,7 @@ static int log_has_end_stats(const wchar_t *name, FILETIME started)
 
 static void notify_game_ended(long key, const char *result)
 {
-    static char path[12000];
+    static char path[40000];
     snprintf(path, sizeof path, "/game-ended?key=%ld&result=%s&rift=%d&riftmax=%d&secs=%d&coin=%d&traps=%d&wavesecs=%d&stats=%s&players=%s",
              key, result, g_riftLeft, g_riftStart, g_seconds, g_coin, g_traps, g_waveSeconds, g_stats, g_players);
     if (g_stats[0]) logw(L"match stats: %hs", g_stats);
