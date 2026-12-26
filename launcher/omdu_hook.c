@@ -1013,7 +1013,7 @@ static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
-static int g_bot_trap_tick[8], g_trap_tries[8];
+static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16];
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
  * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
@@ -1207,8 +1207,8 @@ static void bots_check(void)
     if (wave != g_bot_last_wave)
     {
         spawn_at = now + 40000;
-        round_coin = g_bot_last_wave < 0 ? 1500 : 600 + 150 * wave;
-        for (int i = 0; i < 8; i++) g_trap_tries[i] = 0;
+        round_coin = g_bot_last_wave < 0 ? 3000 : 1000 + 250 * wave;
+        for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); }
     }
     g_bot_last_wave = wave;
     if (spawn_at && now >= spawn_at) { spawn_at = 0; if (g_bot_ncards >= 1) spawn_bot_waves(wave + 1); }
@@ -1223,7 +1223,7 @@ static void bots_check(void)
         if (!pawn) continue;
         if (g_bot_done[i] == pawn)
         {
-            if (++g_bot_trap_tick[i] % 2 == 0) bot_place_trap(i, bot, pawn);
+            for (int t = 0; t < 3; t++) bot_place_trap(i, bot, pawn);
             continue;
         }
         g_bot_done[i] = pawn;
@@ -1340,7 +1340,10 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         if (!strcmp(c, "RBotRBPlaceTrap")) rbs[nrb++] = rb;
     }
     if (!nrb) return;
-    void *rb = rbs[g_trap_rb_next[i]++ % nrb];
+    int ri = -1;
+    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 8) { ri = c; break; } }
+    if (ri < 0) return;   /* every trap type keeps failing this round */
+    void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
     if (!getitem || !place) { if (g_trap_tries[i]++ == 0) logf_("bots: GetItem %p / PlaceTrap %p not found", getitem, place); return; }
     uint8_t gp[64] = {0};
@@ -1360,7 +1363,8 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         g_trap_tries[i]++;
         void *trap = *(void **)(pp + p_ret);
         char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
-        if (trap) { g_traps_placed[i]++; logf_("bots: bot %d placed %s at %.0f %.0f %.0f (%d placed)", i, in, v.x, v.y, v.z, g_traps_placed[i]); return; }
+        if (!trap) g_trap_fails[i][ri]++;
+        if (trap) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s at %.0f %.0f %.0f (%d placed)", i, in, v.x, v.y, v.z, g_traps_placed[i]); return; }
         if (g_trap_tries[i] <= 12)
         {
             int coin = -1, afford = -1;
