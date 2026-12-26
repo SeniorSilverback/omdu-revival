@@ -1995,11 +1995,21 @@ static void peaks_check(void)
         static int off_ari = -2, off_acnt = -2, off_ad = -2, logged_act;
         if (off_ari == -2) off_ari = find_prop(pri, L"ARIArray");
         TArray *aa = off_ari > 0 ? (TArray *)((uint8_t *)pri + off_ari) : 0;
+        static ULONGLONG ari_log_at; static int ari_logs;
+        int dump = k == 0 && now >= ari_log_at && ari_logs < 30;
+        if (dump) { ari_log_at = now + 10000; ari_logs++; logf_("peaks: %d buffs on the HUD list", aa ? aa->num : -1); }
+        static int off_cur = -2;
         for (int q = 0; aa && q < aa->num && q < 32 && aa->data; q++)
         {
             void *ari = ((void **)aa->data)[q];
             if (!ari) continue;
-            if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); }
+            if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); off_cur = find_prop(ari, L"mCurrentCount"); }
+            if (dump)
+            {
+                void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0; char an[64]; obj_name(ad, an, sizeof an);
+                logf_("peaks:   %s count %d current %d shows %d", an, off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : -1,
+                      off_cur > 0 ? *(int32_t *)((uint8_t *)ari + off_cur) : -1, read_bool(ari, L"mShowStackCount"));
+            }
             int c = off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : 0;
             if (c <= 1 || c >= 100000 || read_bool(ari, L"mShowStackCount") != 1) continue;
             if (c > g_peaks[k].act)
