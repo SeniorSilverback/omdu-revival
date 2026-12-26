@@ -1977,14 +1977,24 @@ static void peaks_check(void)
         int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
         if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_npeaks++; }
         /* PassiveStackInfos[2]: { TemplateHolder PassiveObject (8 bytes); int StackCount } */
-        /* layout not known yet: logged raw (48 bytes) every 15 s for the first player, not counted */
-        static ULONGLONG raw_next;
-        if (g_off_pinfo > 0 && k == 0 && now >= raw_next)
+        /* generic resources (Oziel's souls are one: GiveSoulResource): mGenericResourceNames[2] (FName),
+           mGenericResourceCurrent[2] (float) */
+        static int off_gn = -2, off_gc = -2; static int named[24];
+        if (off_gn == -2) { off_gn = find_prop(pri, L"mGenericResourceNames"); off_gc = find_prop(pri, L"mGenericResourceCurrent"); }
+        for (int q = 0; q < 2 && off_gc > 0; q++)
         {
-            raw_next = now + 15000;
-            uint32_t *w = (uint32_t *)((uint8_t *)pri + g_off_pinfo);
-            logf_("bots: PassiveStackInfos raw: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x",
-                  w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+            float f = *(float *)((uint8_t *)pri + off_gc + q * 4);
+            int c = f > 0 && f < 100000.f ? (int)(f + 0.5f) : 0;
+            if (c > g_peaks[k].info[q]) g_peaks[k].info[q] = c;
+        }
+        if (off_gn > 0 && !named[k] && (g_peaks[k].info[0] || g_peaks[k].info[1]))
+        {
+            named[k] = 1;
+            char n0[64] = "?", n1[64] = "?";
+            name_entry_text(*(int32_t *)((uint8_t *)pri + off_gn), n0, sizeof n0);
+            name_entry_text(*(int32_t *)((uint8_t *)pri + off_gn + 8), n1, sizeof n1);
+            char pn[64]; obj_name(pri, pn, sizeof pn);
+            logf_("peaks: %s generic resources are \"%s\" and \"%s\"", pn, n0, n1);
         }
         if (st > 100000) st = 0;   /* not a stack count */
         if (so > 100000) so = 0;
@@ -2002,8 +2012,9 @@ static void peaks_write(void *glog)
         char nm[64]; obj_name(g_peaks[k].pri, nm, sizeof nm);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStacks = %d", k, nm, g_peaks[k].stacks);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakAncestorSoulCount = %d", k, nm, g_peaks[k].souls);
-        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStackInfo0 = %d", k, nm, g_peaks[k].info[0]);
-        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStackInfo1 = %d", k, nm, g_peaks[k].info[1]);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource0 = %d", k, nm, g_peaks[k].info[0]);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource1 = %d", k, nm, g_peaks[k].info[1]);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource = %d", k, nm, g_peaks[k].info[0] > g_peaks[k].info[1] ? g_peaks[k].info[0] : g_peaks[k].info[1]);
     }
 }
 
