@@ -167,7 +167,11 @@ public static class Progression
         uint price = ServerConfig.Current.Progression.SkinPriceSkulls;
         if (price == 0) return new List<StoreDataOffer>();
         StoreDataLocalizedContent Text(string s) => new() { Locale = "en", LocalizedString = s };
-        return Vanity.Where(v => v.DyeIndex == 0 && v.PlayerSkin && v.CardGuid != 0 && Heroes.ContainsKey(v.Hero)).Select(v => new StoreDataOffer
+        // Skins not owned yet come first: the hero page's Skins pop-up shows only a hero's first 3
+        // (the Skins tab shows them all).
+        var owned = PlayerState.Current.Owned;
+        return Vanity.Where(v => v.DyeIndex == 0 && v.PlayerSkin && v.CardGuid != 0 && Heroes.ContainsKey(v.Hero))
+            .OrderBy(v => owned.ContainsKey(v.Item.Guid)).Select(v => new StoreDataOffer
         {
             OfferID = SkinOfferBase + v.Item.Guid,
             Name = Text(v.Item.Name), Description = Text(""),
