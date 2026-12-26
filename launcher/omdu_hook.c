@@ -203,6 +203,7 @@ static void glog_flush(void)
 }
 
 static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
+static void kills_write(void *glog);    /* the kill tally (below), written with the stats */
 
 static void hooked_flush_network_log(void *world_info)
 {
@@ -219,6 +220,7 @@ static void hooked_flush_network_log(void *world_info)
             wcsncat(cmd, g_stats[i], 100);
             exec(cmd, glog);
         }
+        kills_write(glog);
         logf(glog, L"OMDU-STATS-END");
         glog_flush();   /* on disk now, so the launcher can report the result before the game closes */
         InterlockedExchange(&g_stats_written, 1);
@@ -822,6 +824,168 @@ static void par_check(void)
     par_apply();
 }
 
+/* ---- Kill tally, for achievements.
+ * The game counts no achievements itself: the original servers worked them out from what the game
+ * reported. Every kill goes through the script function Controller.NotifyKilled(Killer, Killed,
+ * KilledPawn, damageTyp), which the game calls on every controller. The hook wraps
+ * RPlayerController.NotifyKilled (a player's own controller) and, when that player is the killer,
+ * counts the kill by: the enemy's class and archetype, the damage type, and what dealt the last hit
+ * (KilledPawn.LastDamager: a projectile, trap, pet or the hero, with its archetype). The tally is
+ * written with the end-of-match stats as lines "OMDU-KILL pri|enemy|enemyArch|damage|source|sourceArch = n".
+ *
+ * How: a UFunction holds the native it runs (Func); for a script function that is the script
+ * interpreter. The hook swaps in its own function, which reads the parameters from the call's frame
+ * (FFrame.Locals) and then runs the original. Every offset is found or checked at run time. */
+#define RVA_GNAMES 0x2664c88   /* TArray<FNameEntry*> (FName::Init) */
+typedef void (*ufunc_native_t)(void *self, void *stack, void *result);
+static int g_func_off = -1, g_frame_locals = -1, g_name_off = -1, g_name_wide;
+static int g_kp_killer = -1, g_kp_pawn = -1, g_kp_dmg = -1;
+static int g_off_name = -1, g_off_arch = -1, g_off_pri = -1, g_off_lastdmg = -1;
+static void *g_kill_fn;
+static ufunc_native_t g_kill_orig;
+#define MAX_KILL_KEYS 768
+static struct { char key[200]; int n; } g_kills[MAX_KILL_KEYS];
+static int g_nkills, g_kill_dropped, g_kill_total;
+
+static int name_entry_text(int32_t idx, char *out, size_t n)
+{
+    TArray *names = (TArray *)(g_base + RVA_GNAMES);
+    if (g_name_off < 0 || idx < 0 || idx >= names->num || !names->data) return 0;
+    uint8_t *e = ((uint8_t **)names->data)[idx];
+    if (!e) return 0;
+    size_t i = 0;
+    if (g_name_wide) { const wchar_t *w = (const wchar_t *)(e + g_name_off); for (; i + 1 < n && w[i]; i++) out[i] = (char)(w[i] < 128 ? w[i] : '?'); }
+    else { const char *a = (const char *)(e + g_name_off); for (; i + 1 < n && a[i]; i++) out[i] = a[i]; }
+    out[i] = 0;
+    return 1;
+}
+
+/* An object's name ("RPlayerReplicationInfo_0"), or "None". */
+static void obj_name(void *obj, char *out, size_t n)
+{
+    snprintf(out, n, "None");
+    if (!obj || g_off_name < 0) return;
+    int32_t idx = *(int32_t *)((uint8_t *)obj + g_off_name), num = *(int32_t *)((uint8_t *)obj + g_off_name + 4);
+    if (!name_entry_text(idx, out, n)) { snprintf(out, n, "None"); return; }
+    if (num > 0) { size_t l = strlen(out); snprintf(out + l, n - l, "_%d", num - 1); }
+}
+
+static void class_name(void *obj, char *out, size_t n)
+{
+    snprintf(out, n, "None");
+    if (obj) obj_name(*(void **)((uint8_t *)obj + 0x50), out, n);
+}
+
+/* The archetype an actor was spawned from (Pawn_ASN_Giant ...), if it is a real archetype. */
+static void arch_name(void *obj, char *out, size_t n)
+{
+    snprintf(out, n, "-");
+    if (!obj || g_off_arch < 0) return;
+    void *a = *(void **)((uint8_t *)obj + g_off_arch);
+    if (!a || *(void **)((uint8_t *)a + 0x50) != *(void **)((uint8_t *)obj + 0x50)) return;   /* same class or not one */
+    char nm[96]; obj_name(a, nm, sizeof nm);
+    if (strncmp(nm, "Default__", 9)) snprintf(out, n, "%s", nm);
+}
+
+static void kill_count(const char *key)
+{
+    g_kill_total++;
+    for (int i = 0; i < g_nkills; i++) if (!strcmp(g_kills[i].key, key)) { g_kills[i].n++; return; }
+    if (g_nkills >= MAX_KILL_KEYS) { g_kill_dropped++; return; }
+    snprintf(g_kills[g_nkills].key, sizeof g_kills[0].key, "%s", key);
+    g_kills[g_nkills++].n = 1;
+}
+
+static void kill_wrap(void *self, void *stack, void *result)
+{
+    uint8_t *f = (uint8_t *)stack;
+    if (g_frame_locals > 0 && *(void **)(f + 0x10) == g_kill_fn && *(void **)(f + 0x18) == self)
+    {
+        uint8_t *loc = *(uint8_t **)(f + g_frame_locals);
+        void *killer = *(void **)(loc + g_kp_killer);
+        void *pawn = *(void **)(loc + g_kp_pawn);
+        void *dmg = *(void **)(loc + g_kp_dmg);
+        if (killer == self && pawn && !g_stats_written)
+        {
+            if (g_off_lastdmg < 0) g_off_lastdmg = find_prop(pawn, L"LastDamager");
+            if (g_off_pri < 0) g_off_pri = find_prop(self, L"PlayerReplicationInfo");
+            void *pri = g_off_pri > 0 ? *(void **)((uint8_t *)self + g_off_pri) : 0;
+            void *src = g_off_lastdmg > 0 ? *(void **)((uint8_t *)pawn + g_off_lastdmg) : 0;
+            char a[64], b[64], c[64], d[64], e[64], g[64], key[400];
+            obj_name(pri, a, sizeof a); class_name(pawn, b, sizeof b); arch_name(pawn, c, sizeof c);
+            obj_name(dmg, d, sizeof d); class_name(src, e, sizeof e); arch_name(src, g, sizeof g);
+            snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s", a, b, c, d, e, g);
+            kill_count(key);
+        }
+    }
+    g_kill_orig(self, stack, result);
+}
+
+static void kills_setup(void *gri)
+{
+    static int done;
+    if (done) return;
+    done = 1;
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* the server counts the kills */
+    find_object_t find = (find_object_t)(g_base + RVA_STATIC_FIND_OBJECT);
+
+    /* Name table: where an entry keeps its text. */
+    uint64_t fn = 0;
+    ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&fn, L"NotifyKilled", 1, 1);
+    TArray *names = (TArray *)(g_base + RVA_GNAMES);
+    int32_t idx = (int32_t)(fn & 0xffffffff);
+    if (idx > 0 && idx < names->num && names->data)
+    {
+        uint8_t *e = ((uint8_t **)names->data)[idx];
+        for (int o = 0x8; e && o <= 0x20 && g_name_off < 0; o += 4)
+        {
+            if (!memcmp(e + o, "NotifyKilled", 13)) { g_name_off = o; g_name_wide = 0; }
+            else if (!wcscmp((const wchar_t *)(e + o), L"NotifyKilled")) { g_name_off = o; g_name_wide = 1; }
+        }
+    }
+    g_off_name = find_prop(gri, L"Name");
+    g_off_arch = find_prop(gri, L"ObjectArchetype");
+
+    /* A UFunction's native: found where SetGameEndingWave keeps its known address. */
+    uint8_t *sgew = find_func(gri, L"SetGameEndingWave");
+    for (int o = 0x80; sgew && o < 0x200 && g_func_off < 0; o += 8)
+        if (*(uintptr_t *)(sgew + o) == g_base + RVA_EXEC_SET_GAME_ENDING_WAVE) g_func_off = o;
+
+    void *pc_class = find(0, (void *)-1, L"RPlayerController", 0);
+    g_kill_fn = pc_class ? find(0, pc_class, L"NotifyKilled", 0) : 0;
+    void *pk = g_kill_fn ? find(0, g_kill_fn, L"Killer", 0) : 0;
+    void *pp = g_kill_fn ? find(0, g_kill_fn, L"KilledPawn", 0) : 0;
+    void *pd = g_kill_fn ? find(0, g_kill_fn, L"damageTyp", 0) : 0;
+    if (pk) g_kp_killer = *(int32_t *)((uint8_t *)pk + 0x8c);
+    if (pp) g_kp_pawn = *(int32_t *)((uint8_t *)pp + 0x8c);
+    if (pd) g_kp_dmg = *(int32_t *)((uint8_t *)pd + 0x8c);
+    g_frame_locals = 0x28;   /* FFrame: vtable, 2 flags, Node, Object, Code, Locals (checked on every call) */
+
+    logf_("kills: names +%#x%s, Name %#x, Archetype %#x, UFunction.Func %#x, NotifyKilled %p (Killer %d, Pawn %d, Damage %d)",
+          g_name_off, g_name_wide ? " wide" : "", g_off_name, g_off_arch, g_func_off, g_kill_fn, g_kp_killer, g_kp_pawn, g_kp_dmg);
+    if (g_name_off < 0 || g_off_name < 0 || g_func_off < 0 || !g_kill_fn || g_kp_killer < 0 || g_kp_pawn < 0 || g_kp_dmg < 0)
+    { logf_("kills: something not found, kills are not counted"); return; }
+    char check[64]; obj_name(g_kill_fn, check, sizeof check);
+    if (strcmp(check, "NotifyKilled")) { logf_("kills: name check read \"%s\", kills are not counted", check); return; }
+    g_kill_orig = *(ufunc_native_t *)((uint8_t *)g_kill_fn + g_func_off);
+    *(ufunc_native_t *)((uint8_t *)g_kill_fn + g_func_off) = kill_wrap;
+    logf_("kills: counting");
+}
+
+static void kills_write(void *glog)
+{
+    if (!g_kill_orig) return;
+    logf_t logf = (logf_t)(g_base + RVA_LOGF);
+    for (int i = 0; i < g_nkills; i++)
+    {
+        wchar_t line[260];
+        swprintf(line, 260, L"OMDU-KILL %hs = %d", g_kills[i].key, g_kills[i].n);
+        logf(glog, L"%s", line);
+    }
+    logf_("kills: %d counted in %d groups%s", g_kill_total, g_nkills, g_kill_dropped ? " (some groups dropped)" : "");
+}
+
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -861,6 +1025,7 @@ static void gri_set_ending_wave(void *self, int value)
     chaos_setup(self);
     preload_packages(self);
     par_setup(self);
+    kills_setup(self);
     sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)

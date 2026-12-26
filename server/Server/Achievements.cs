@@ -119,7 +119,7 @@ public static class Achievements
         new(1054, H, "ico_ach_midnight_stunned_500", 500),
         new(1055, H, "ico_ach_bionka_secondary", 5_000),
         new(1056, H, "ico_ach_bionka_rifts_50", 50),
-        new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000),
+        new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000, Track.HeroLifetime, "Kill_*Kobold*", "Bionka"),
         new(1058, H, "ico_ach_stinkeye_secondary", 1_000),
         new(1059, H, "ico_ach_dobbin_eA", 150),
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
@@ -141,11 +141,11 @@ public static class Achievements
         new(1076, I, "ico_ach_oil_gallons_1000I", 200),
         new(1077, K, "ico_ach_chandeliers_100", 100),
         new(1078, K, "ico_ach_boulders_100", 100),
-        new(1079, K, "ico_ach_soldiers_10000", 10_000),
-        new(1080, K, "ico_ach_orcs_10000", 10_000),
-        new(1081, K, "ico_ach_ogres_5000", 5_000),
-        new(1082, K, "ico_ach_archers_1000", 1_000),
-        new(1083, K, "ico_ach_kobolds_10000", 10_000),
+        new(1079, K, "ico_ach_soldiers_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnSoldier*"),   // kill tally (match servers)
+        new(1080, K, "ico_ach_orcs_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnOrc*"),
+        new(1081, K, "ico_ach_ogres_5000", 5_000, Track.HeroLifetime, "Kill_RAIPawnOgre*"),
+        new(1082, K, "ico_ach_archers_1000", 1_000, Track.HeroLifetime, "Kill_*Archer*+Kill_*Crossbowman*"),
+        new(1083, K, "ico_ach_kobolds_10000", 10_000, Track.HeroLifetime, "Kill_*Kobold*"),
         new(1084, D, "ico_ach_open_chest_100", 100, Track.ChestsOpened),
         new(1085, S, "ico_ach_total_stars_200", 200, Track.TotalStars),
         new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
@@ -439,13 +439,21 @@ public static class Achievements
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Text.RegularExpressions.Regex> Globs = new();
+    private static System.Text.RegularExpressions.Regex Glob(string pattern) => Globs.GetOrAdd(pattern, p =>
+        new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(p).Replace("\\*", ".*") + "$"));
+
     // Per-match achievements: the best single-match values and hero lifetime totals.
     public static void RecordMatch(ulong hero, MatchStats st)
     {
         if (st == null || st.Count == 0) return;
         string heroName = Progression.Heroes.TryGetValue(hero, out var h) ? h.Name : "";
+        // A stat, a sum "A+B", or a pattern with * over the stats (kill tallies: Kill_*Kobold*).
+        double One(string k) => k.Contains('*')
+            ? st.Values.Where(kv => Glob(k).IsMatch(kv.Key)).Sum(kv => kv.Value)
+            : st.Get(k);
         double Get(string k) => k == "Damage" ? st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt")
-            : k.Contains('+') ? k.Split('+').Sum(st.Get) : st.Get(k);
+            : k.Split('+').Sum(One);
         PlayerState.Mutate(p =>
         {
             foreach (Def d in Catalog.Where(d => d.Track is Track.BestInMatch or Track.HeroLifetime))

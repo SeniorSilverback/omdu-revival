@@ -54,6 +54,7 @@ public sealed class MatchLog
         return MatchStats.Overlay(Game, own);
     }
 
+    static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*) = (\d+)", RegexOptions.Compiled);
     static readonly Regex Getall = new(@"\d+\) \S+ (\S+) = (.*?)\r?$", RegexOptions.Compiled);
     static readonly Regex Hero = new(@":PersistentLevel\.(RPawnPlayer_\d+)\.(\w+) =(.*?)\r?$", RegexOptions.Compiled);
 
@@ -130,6 +131,26 @@ public sealed class MatchLog
             }
             else if (obj.StartsWith("RGameReplicationInfo_", StringComparison.Ordinal) && Number(value) is double g)
                 r.Game.Values[prop] = g;
+        }
+
+        // ---- kills (the hook's tally): "OMDU-KILL <player>|<enemy>|<enemyArch>|<damage>|<source>|<sourceArch> = n".
+        // Kept with the player's stats as Kill_<enemy class>, KillArch_<archetype>, KillDmg_<damage type>,
+        // KillBy_<source class> and KillByArch_<source archetype> (achievements match on these).
+        for (int i = Math.Max(begin, 0); begin >= 0 && i < stop; i++)
+        {
+            Match k = KillLine.Match(lines[i]);
+            if (!k.Success) continue;
+            string obj = k.Groups[1].Value;
+            if (!byObject.TryGetValue(obj, out Player p)) { byObject[obj] = p = new Player { Object = obj }; r.Players.Add(p); }
+            double n = double.Parse(k.Groups[7].Value, CultureInfo.InvariantCulture);
+            void Add(string prefix, string v)
+            {
+                if (v.Length == 0 || v == "-" || v == "None") return;
+                string key = prefix + v;
+                p.Stats.Values[key] = p.Stats.Values.GetValueOrDefault(key) + n;
+            }
+            Add("Kill_", k.Groups[2].Value); Add("KillArch_", k.Groups[3].Value); Add("KillDmg_", k.Groups[4].Value);
+            Add("KillBy_", k.Groups[5].Value); Add("KillByArch_", k.Groups[6].Value);
         }
 
         // ---- consumables: each hero's use counters (slots 25 and 26, low byte), from every dump
