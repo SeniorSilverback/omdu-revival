@@ -1047,6 +1047,37 @@ static int fn_parm_off(void *fn, const wchar_t *name)
     return prop ? *(int32_t *)((uint8_t *)prop + 0x8c) : -1;
 }
 
+/* Rifts on the map: which are warcamps (where waves come from) and which is the team's rift. Logged
+   once with the raw IsWarcamp word, bit mask and location, so a misread shows in the log. */
+static void *g_rifts[16]; static int g_nrifts = -1, g_rift_wc[16]; static float g_rift_loc[16][3];
+static void scan_rifts(void)
+{
+    if (g_nrifts >= 0) return;
+    g_nrifts = 0;
+    int off_wc = -1, off_loc = -1;
+    for (int i = 0; i < 32 && g_nrifts < 16; i++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
+        void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!r) continue;
+        if (off_wc < 0) off_wc = find_prop(r, L"IsWarcamp");
+        if (off_loc < 0) off_loc = find_prop(r, L"Location");
+        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
+        void *cls = *(void **)((uint8_t *)r + 0x50);
+        for (int d = 0; !bp && cls && d < 16; d++) { cls = *(void **)((uint8_t *)cls + 0x78); if (cls) bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"IsWarcamp", 0); }
+        uint32_t m88 = bp ? *(uint32_t *)((uint8_t *)bp + 0x88) : 0, m90 = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 0, m94 = bp ? *(uint32_t *)((uint8_t *)bp + 0x94) : 0;
+        uint32_t mask = (m90 && !(m90 & (m90 - 1))) ? m90 : (m94 && !(m94 & (m94 - 1))) ? m94 : 1;
+        uint32_t word = off_wc > 0 ? *(uint32_t *)((uint8_t *)r + off_wc) : 0;
+        float *loc = off_loc > 0 ? (float *)((uint8_t *)r + off_loc) : 0;
+        g_rifts[g_nrifts] = r; g_rift_wc[g_nrifts] = (word & mask) != 0;
+        if (loc) memcpy(g_rift_loc[g_nrifts], loc, 12);
+        char cn[64]; class_name(r, cn, sizeof cn);
+        logf_("bots: %ls (%s) IsWarcamp off %#x word %#x masks %#x/%#x/%#x -> %s, at %.0f %.0f %.0f", nm, cn, off_wc, word, m88, m90, m94,
+              g_rift_wc[g_nrifts] ? "warcamp" : "rift", loc ? loc[0] : 0, loc ? loc[1] : 0, loc ? loc[2] : 0);
+        g_nrifts++;
+    }
+}
+
 /* The other team's bots "send" waves: each round, this server spawns n random wave cards from the
    match's card list (n from omdu_botwaves_<port>.txt, written by the server: the other team's bot
    count), the way a card that arrives from the other server is handled (RAEInstSpawnWave.SendWave):
@@ -1065,19 +1096,9 @@ static void spawn_bot_waves(int wave)
         if (g_botwaves > 0) logf_("bots: the other team's bots send %d wave card(s) a round", g_botwaves);
     }
     if (g_botwaves <= 0 || g_bot_ncards < 1) return;
-    void *rifts[16]; int nr = 0, off_warcamp = -1;
-    for (int i = 0; i < 32 && nr < 16; i++)
-    {
-        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
-        void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-        if (!r) continue;
-        if (off_warcamp < 0) off_warcamp = find_prop(r, L"IsWarcamp");
-        if (off_warcamp < 0) break;
-        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
-        uint32_t mask = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 1;   /* UBoolProperty::BitMask */
-        if (!mask || (mask & (mask - 1))) mask = 0xffffffffu;   /* not a single bit: take the whole word */
-        if (*(uint32_t *)((uint8_t *)r + off_warcamp) & mask) rifts[nr++] = r;
-    }
+    scan_rifts();
+    void *rifts[16]; int nr = 0;
+    for (int i = 0; i < g_nrifts; i++) if (g_rift_wc[i]) rifts[nr++] = g_rifts[i];
     if (!nr) { logf_("bots: no warcamps to send waves from"); return; }
     for (int k = 0, tries = 0; k < g_botwaves && tries < 40; tries++)
     {
@@ -1086,10 +1107,10 @@ static void spawn_bot_waves(int wave)
         char pkg[64]; snprintf(pkg, sizeof pkg, "%s", card); char *dot = strchr(pkg, '.'); if (dot) *dot = 0;
         wchar_t path[160]; swprintf(path, 160, L"%hs.%hs_Action.RAEDataSpawnWave", pkg, pkg);
         void *data = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
-        if (!data) continue;
+        if (!data) { if (tries < 6) logf_("bots: no %ls", path); continue; }
         int o_wc = find_prop(data, L"waveClass"), o_seg = find_prop(data, L"TargetSegment");
         void *wc = o_wc > 0 ? *(void **)((uint8_t *)data + o_wc) : 0;
-        if (!wc) continue;
+        if (!wc) { if (tries < 6) logf_("bots: %ls has no waveClass (prop %d)", path, o_wc); continue; }
         void *rift = rifts[rand() % nr];
         void *fn = find_func(rift, L"ForceSpawnWave");
         if (!fn) { logf_("bots: no ForceSpawnWave"); return; }
@@ -1186,22 +1207,12 @@ static int spot_cmp_d(const void *a, const void *b) { float d = ((const float *)
 static void find_spots(void)
 {
     g_nspots = 0;
-    void *rift = 0; int off_loc = -1, off_wc = -1;
-    for (int i = 0; i < 32 && !rift; i++)
-    {
-        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
-        void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-        if (!r) continue;
-        if (off_wc < 0) off_wc = find_prop(r, L"IsWarcamp");
-        if (off_loc < 0) off_loc = find_prop(r, L"Location");
-        if (off_wc < 0 || off_loc < 0) return;
-        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
-        uint32_t mask = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 1;
-        if (!mask || (mask & (mask - 1))) mask = 0xffffffffu;
-        if (!(*(uint32_t *)((uint8_t *)r + off_wc) & mask)) rift = r;   /* the rift, not a warcamp */
-    }
-    if (!rift) { logf_("bots: no rift found for trap spots"); return; }
-    vec3 rl = *(vec3 *)((uint8_t *)rift + off_loc);
+    scan_rifts();
+    int ri = -1;
+    for (int i = 0; i < g_nrifts; i++) if (!g_rift_wc[i]) { ri = i; break; }
+    if (ri < 0) { logf_("bots: no rift found for trap spots"); return; }
+    int off_loc = find_prop(g_rifts[ri], L"Location");
+    vec3 rl = *(vec3 *)g_rift_loc[ri];
     static float all[1024][4]; int n = 0;
     for (int i = 0; i < 16; i++)
     {
