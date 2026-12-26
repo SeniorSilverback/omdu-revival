@@ -1013,7 +1013,7 @@ static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
-static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16];
+static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16], g_bot_last_wave_was_set;
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
  * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
@@ -1136,6 +1136,8 @@ static char g_botwaves_file[MAX_PATH];
 static int g_botwaves = -1;
 
 static int read_bool(void *obj, const wchar_t *name);
+static void sample_minions(void);
+static void spots_from_walk(void);
 /* Returns 0 while no warcamp is open (the waves wait, as RAEInstSpawnWave.SendWave does), else 1. */
 static int spawn_bot_waves(int wave)
 {
@@ -1228,6 +1230,9 @@ static void bots_check(void)
     static ULONGLONG wave_since;
     int on_break = read_bool(g_bot_gri, L"mOnGoBreak");
     if (on_break == 1) wave_since = 0; else if (!wave_since) wave_since = now;
+    if (on_break != 1) sample_minions();
+    if (round_coin && g_bot_last_wave_was_set) spots_from_walk();
+    g_bot_last_wave_was_set = 1;
     if (spawn_at && now >= spawn_at && on_break != 1 && wave_since && now >= wave_since + 8000)
     {
         if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1) || now > spawn_at + 120000) spawn_at = 0;   /* sent, or gave up */
@@ -1406,6 +1411,60 @@ static int surface_spot(void *pawn, vec3 v, int surface, int turn, vec3 *out)
         if (trace(pawn, a, b, &h, &n) && fabsf(n.z) < 0.3f) { out->x = h.x + n.x * 4.f; out->y = h.y + n.y * 4.f; out->z = h.z; return 1; }
     }
     return 0;
+}
+
+/* Where minions actually walk: every second of a wave, the live minions of each lane (RLane.Minions)
+   are sampled; points 150+ apart are kept, and the trap spots become these, nearest the rift first. */
+static float g_walk[400][3]; static int g_nwalk, g_walk_new;
+static void sample_minions(void)
+{
+    if (g_nrifts <= 0) return;
+    int ri = -1; for (int i = 0; i < g_nrifts; i++) if (!g_rift_wc[i]) { ri = i; break; }
+    if (ri < 0) return;
+    int off_loc = -1;
+    for (int l = 0; l < 16; l++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", l);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!lane) continue;
+        int om = find_prop(lane, L"Minions");
+        if (om < 0) continue;
+        TArray *a = (TArray *)((uint8_t *)lane + om);
+        for (int k = 0; k < a->num && k < 64 && a->data; k++)
+        {
+            void *m = ((void **)a->data)[k];
+            if (!m) continue;
+            if (off_loc < 0) off_loc = find_prop(m, L"Location");
+            if (off_loc < 0) return;
+            float *p = (float *)((uint8_t *)m + off_loc);
+            float dx = p[0] - g_rift_loc[ri][0], dy = p[1] - g_rift_loc[ri][1];
+            if (dx * dx + dy * dy < 400.f * 400.f || dx * dx + dy * dy > 6000.f * 6000.f) continue;
+            int near = 0;
+            for (int j = 0; j < g_nwalk && !near; j++) { float ex = g_walk[j][0] - p[0], ey = g_walk[j][1] - p[1]; if (ex * ex + ey * ey < 150.f * 150.f) near = 1; }
+            if (near || g_nwalk >= 400) continue;
+            g_walk[g_nwalk][0] = p[0]; g_walk[g_nwalk][1] = p[1]; g_walk[g_nwalk][2] = p[2] - 40.f; g_nwalk++; g_walk_new++;
+        }
+    }
+}
+
+/* At a new round: trap spots from where minions walked, if enough were seen. */
+static void spots_from_walk(void)
+{
+    if (g_nwalk < 12) return;
+    int ri = -1; for (int i = 0; i < g_nrifts; i++) if (!g_rift_wc[i]) { ri = i; break; }
+    if (ri < 0) return;
+    static float all[400][4];
+    for (int j = 0; j < g_nwalk; j++)
+    {
+        float dx = g_walk[j][0] - g_rift_loc[ri][0], dy = g_walk[j][1] - g_rift_loc[ri][1];
+        all[j][0] = g_walk[j][0]; all[j][1] = g_walk[j][1]; all[j][2] = g_walk[j][2]; all[j][3] = dx * dx + dy * dy;
+    }
+    qsort(all, g_nwalk, sizeof all[0], spot_cmp_d);
+    g_nspots = 0;
+    for (int j = 0; j < g_nwalk && g_nspots < 240; j++) { g_spots[g_nspots].x = all[j][0]; g_spots[g_nspots].y = all[j][1]; g_spots[g_nspots].z = all[j][2]; g_nspots++; }
+    for (int i = 0; i < 8; i++) g_spot_next[i] = 0;
+    logf_("bots: %d trap spots from where minions walked", g_nspots);
+    g_walk_new = 0;
 }
 
 static void bot_place_trap(int i, void *bot, void *pawn)
