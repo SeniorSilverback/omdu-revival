@@ -172,6 +172,16 @@ Everything is in the server folder of the host:
 
 Back up the server folder to keep your progress.
 
+Updating to a new version without losing progress:
+  1. Close the server and the game. (Back up the server folder if you like.)
+  2. Extract the new zip over your old OMDU-Revival folder and let it replace the files. The zip
+     holds no saves (accounts.json, player.json, decks.json, players\, guilds.json, config.json),
+     so yours stay as they are.
+  3. Run Install.bat again: it puts the new game hook and launcher into the game.
+  4. Start as usual.
+If you extracted the new version to a different folder, copy those save files from the old
+server folder into the new one before starting; otherwise the new server starts empty.
+
 The server window takes a few commands (type them and press Enter; "help" lists them):
   online                          who is connected (account, IP, lobby)
   kick <name or number>           disconnect a player
