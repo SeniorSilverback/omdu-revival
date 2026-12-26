@@ -1011,6 +1011,7 @@ static void kills_write(void *glog)
 static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
+static ULONGLONG g_bot_list_at[8];
 
 static void bots_setup(void *gri)
 {
@@ -1043,6 +1044,31 @@ static void bots_check(void)
         memcpy(parms, &pawn, sizeof pawn);
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
         logf_("bots: %ls got its hero behaviours", nm);
+        g_bot_list_at[i] = now + 20000;   /* list what it has once it has settled in */
+    }
+    /* What each bot can do: its ResponsiveBehaviors (class and archetype, and whether enabled is
+       unknown here), listed once ~20 s after its behaviours were added. */
+    for (int i = 0; i < 8; i++)
+    {
+        if (!g_bot_list_at[i] || now < g_bot_list_at[i]) continue;
+        g_bot_list_at[i] = 0;
+        wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
+        void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!bot) continue;
+        int off = find_prop(bot, L"ResponsiveBehaviors");
+        if (off < 0) { logf_("bots: %ls has no ResponsiveBehaviors", nm); continue; }
+        TArray *a = (TArray *)((uint8_t *)bot + off);
+        char line[1800]; int n = 0;
+        for (int k = 0; k < a->num && k < 60 && a->data; k++)
+        {
+            void *rb = ((void **)a->data)[k];
+            char c[64], ar[64]; class_name(rb, c, sizeof c); obj_name(rb ? *(void **)((uint8_t *)rb + 0x58) : 0, ar, sizeof ar);
+            int w = snprintf(line + n, sizeof line - n, "%s%s(%s)", k ? ", " : "", c, ar);
+            if (w < 0 || w >= (int)sizeof line - n) break;
+            n += w;
+        }
+        line[n < (int)sizeof line ? n : (int)sizeof line - 1] = 0;
+        logf_("bots: %ls has %d behaviours: %s", nm, a->num, line);
     }
 }
 
