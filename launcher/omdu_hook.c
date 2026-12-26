@@ -1265,7 +1265,7 @@ static void bots_check(void)
         if (g_bot_done[i] == pawn)
         {
             if (g_bot_trap_tick[i]++ % 3 == 0) bot_place_guardian(i, bot);
-            if (g_bot_on_break != 1 && bot_fight(i, bot, pawn)) continue;   /* minions in our base: fight */
+            if (bot_fight(i, bot, pawn)) continue;   /* minions in our base during a wave: fight */
             for (int t = 0; t < 3; t++) bot_place_trap(i, bot, pawn);
             continue;
         }
@@ -1741,7 +1741,30 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (d < bd) { bd = d; best = m; }
         }
     }
-    if (!best) { g_bot_fighting[i] = 0; return 0; }
+    static int firing[8];
+    void *sf = find_func(pawn, L"StartFire"), *stf = find_func(pawn, L"StopFire");
+    if (g_bot_on_break == 1) best = 0;   /* build phase: no fighting */
+    if (!best)
+    {
+        g_bot_fighting[i] = 0;
+        if (firing[i] && stf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, stf, q, 0); firing[i] = 0; }
+        return 0;
+    }
+    /* in reach: face it (Rotator: Pitch, Yaw, Roll, 65536 = a full turn) and hold primary fire */
+    {
+        float *mp = (float *)((uint8_t *)best + off_loc);
+        float dx = mp[0] - bp[0], dy = mp[1] - bp[1];
+        if (dx * dx + dy * dy < 450.f * 450.f)
+        {
+            int32_t rot[3] = { 0, (int32_t)(atan2f(dy, dx) * 65536.f / (2.f * 3.14159265f)), 0 };
+            void *sr = find_func(pawn, L"SetRotation");
+            if (sr) { uint8_t q[16] = {0}; memcpy(q, rot, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sr, q, 0);
+                      ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, find_func(bot, L"SetRotation") ? find_func(bot, L"SetRotation") : sr, q, 0); }
+            if (!firing[i] && sf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sf, q, 0); firing[i] = 1;
+                                    static int lg; if (lg++ < 4) logf_("bots: bot %d attacks (StartFire %p)", i, sf); }
+        }
+        else if (firing[i] && stf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, stf, q, 0); firing[i] = 0; }
+    }
     if (best != g_bot_fighting[i])
     {
         g_bot_fighting[i] = best;
