@@ -1567,11 +1567,38 @@ static void bot_place_guardian(int i, void *bot)
     void *pri = off > 0 ? *(void **)((uint8_t *)bot + off) : 0;
     if (!pri || !g_bot_gri) return;
     int team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
-    static void *updated[8];
-    if (updated[i] != pri) { updated[i] = pri; call_int(pri, L"UpdateGuardians", 0, 0); }   /* fills Guardians[] from the loadout */
     int o_g = find_prop(pri, L"Guardians"), o_cnt = find_prop(pri, L"GuardianCount"), o_coin = find_prop(pri, L"Coin");
     if (o_g < 0 || o_cnt < 0 || o_coin < 0) { if (!logged++) logf_("bots: guardian fields not found"); return; }
     int cost = call_int(g_bot_gri, L"GetGuardianPlacementCost", 0, 0);
+    /* The game leaves a bot's Guardians[] (one object pointer each) empty: fill them from the
+       loadout's guardians (omdu_botguardians.txt, written by the server). A human's, for comparison. */
+    static int filled[8], compared;
+    if (!compared)
+    {
+        void *pc = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RPlayerController_0", 0);
+        int op = pc ? find_prop(pc, L"PlayerReplicationInfo") : -1;
+        void *hp = op > 0 ? *(void **)((uint8_t *)pc + op) : 0;
+        if (hp) { compared = 1; for (int k = 0; k < 2; k++) { void *g = *(void **)((uint8_t *)hp + o_g + k * 8); char gn[64], gc[64]; obj_name(g, gn, sizeof gn); class_name(g, gc, sizeof gc); logf_("bots: a player's guardian %d is %s (%s)", k, gn, gc); } }
+    }
+    if (!filled[i])
+    {
+        filled[i] = 1;
+        char gf[MAX_PATH]; snprintf(gf, sizeof gf, "%s", g_sab_file); char *sl = strrchr(gf, '\\'); if (sl) snprintf(sl, gf + sizeof gf - sl, "\\omdu_botguardians.txt");
+        FILE *f = fopen(gf, "r");
+        char line[128]; int k = 0;
+        while (f && k < 2 && fgets(line, sizeof line, f))
+        {
+            line[strcspn(line, "\r\n")] = 0;
+            if (!line[0]) continue;
+            wchar_t wp[128]; swprintf(wp, 128, L"%hs", line);
+            void *g = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, wp, 0);
+            char gc[64]; class_name(g, gc, sizeof gc);
+            if (g && !*(void **)((uint8_t *)pri + o_g + k * 8)) *(void **)((uint8_t *)pri + o_g + k * 8) = g;
+            logf_("bots: bot %d guardian %d from the loadout: %s -> %p (%s)", i, k, line, g, gc);
+            k++;
+        }
+        if (f) fclose(f); else logf_("bots: no %s", gf);
+    }
     scan_rifts();
     int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
     for (int idx = 0; idx < 2; idx++)

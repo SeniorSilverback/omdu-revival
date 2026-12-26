@@ -257,6 +257,13 @@ public static class GameLaunch
                         }
                         BotIds.Add(id);
                         Log.Info($"Test bot {id}: {heroes[i].Name}");
+                        // The game doesn't fill a bot's guardian slots from its loadout; the hook does, from this list.
+                        if (i == 0)
+                        {
+                            var guardians = loadout.Where(x => x.StartsWith("PlaceableGuardians="))
+                                .Select(x => System.Text.RegularExpressions.Regex.Match(x, "ItemTemplateName=\"([^\"]+)\"")).Where(g => g.Success).Select(g => g.Groups[1].Value).ToList();
+                            File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_botguardians.txt"), string.Join("\r\n", guardians) + "\r\n", new UTF8Encoding(false));
+                        }
                     }
                     return 0;
                 });
