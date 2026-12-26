@@ -1012,6 +1012,7 @@ static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
+static int g_bot_trap_tick[8];
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
  * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
@@ -1107,6 +1108,7 @@ static void spawn_bot_waves(int wave)
     }
 }
 
+static void bot_place_trap(int i, void *bot, void *pawn);
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1116,8 +1118,12 @@ static void bots_check(void)
     next = now + 1000;
     if (((uint8_t *)g_bot_gri)[g_off_gamestate] != 2) return;
     int wave = g_off_wavecount > 0 ? *(int32_t *)((uint8_t *)g_bot_gri + g_off_wavecount) : -1;
-    if (g_bot_ncards >= 1 && wave != g_bot_last_wave && wave >= 1) spawn_bot_waves(wave);
+    /* The other team's bot waves come ~40 s into each round (a human uses cards during the wave);
+       the round counter only moves at a round's end. */
+    static ULONGLONG spawn_at;
+    if (wave != g_bot_last_wave) spawn_at = now + 40000;
     g_bot_last_wave = wave;
+    if (spawn_at && now >= spawn_at) { spawn_at = 0; if (g_bot_ncards >= 1) spawn_bot_waves(wave + 1); }
     for (int i = 0; i < 8; i++)
     {
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
@@ -1125,7 +1131,12 @@ static void bots_check(void)
         if (!bot) continue;
         if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
         void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
-        if (!pawn || g_bot_done[i] == pawn) continue;
+        if (!pawn) continue;
+        if (g_bot_done[i] == pawn)
+        {
+            if (++g_bot_trap_tick[i] % 2 == 0) bot_place_trap(i, bot, pawn);
+            continue;
+        }
         g_bot_done[i] = pawn;
         void *fn = find_func(bot, L"InitializeGeneralBotResponsiveBehaviors");
         if (!fn) { if (g_bot_logged++ < 3) logf_("bots: no InitializeGeneralBotResponsiveBehaviors"); continue; }
@@ -1158,6 +1169,100 @@ static void bots_check(void)
         }
         line[n < (int)sizeof line ? n : (int)sizeof line - 1] = 0;
         logf_("bots: %ls has %d behaviours: %s", nm, a->num, line);
+    }
+}
+
+/* ---- Bots place traps. The game's own trap behaviour (RBotRBPlaceTrap) only builds on Siege trap
+ * grids, which Sabotage's maps don't have; it does hold each trap item (GetItem). So the hook picks
+ * the spots: the lanes' path nodes (RLane.PathNodes, the minions' route) nearest this team's rift,
+ * and has each bot place its traps there with RPawnPlayer.PlaceTrap(item, location), which checks the
+ * spot and the coin and returns the trap or None. One try per bot every 2 s. */
+typedef struct { float x, y, z; } vec3;
+static vec3 g_spots[96];
+static int g_nspots = -1, g_spot_next[8], g_trap_tries[8], g_traps_placed[8], g_trap_rb_next[8];
+
+static int spot_cmp_d(const void *a, const void *b) { float d = ((const float *)a)[3] - ((const float *)b)[3]; return d < 0 ? -1 : d > 0; }
+
+static void find_spots(void)
+{
+    g_nspots = 0;
+    void *rift = 0; int off_loc = -1, off_wc = -1;
+    for (int i = 0; i < 32 && !rift; i++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
+        void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!r) continue;
+        if (off_wc < 0) off_wc = find_prop(r, L"IsWarcamp");
+        if (off_loc < 0) off_loc = find_prop(r, L"Location");
+        if (off_wc < 0 || off_loc < 0) return;
+        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
+        uint32_t mask = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 1;
+        if (!mask || (mask & (mask - 1))) mask = 0xffffffffu;
+        if (!(*(uint32_t *)((uint8_t *)r + off_wc) & mask)) rift = r;   /* the rift, not a warcamp */
+    }
+    if (!rift) { logf_("bots: no rift found for trap spots"); return; }
+    vec3 rl = *(vec3 *)((uint8_t *)rift + off_loc);
+    static float all[1024][4]; int n = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", i);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!lane) continue;
+        int off_nodes = find_prop(lane, L"PathNodes");
+        if (off_nodes < 0) continue;
+        TArray *a = (TArray *)((uint8_t *)lane + off_nodes);
+        for (int k = 0; k < a->num && n < 1024 && a->data; k++)
+        {
+            void *node = ((void **)a->data)[k];
+            if (!node) continue;
+            vec3 v = *(vec3 *)((uint8_t *)node + off_loc);
+            float dx = v.x - rl.x, dy = v.y - rl.y, d = dx * dx + dy * dy;
+            if (d < 400.f * 400.f) continue;   /* not on top of the rift */
+            all[n][0] = v.x; all[n][1] = v.y; all[n][2] = v.z; all[n][3] = d; n++;
+        }
+    }
+    qsort(all, n, sizeof all[0], spot_cmp_d);
+    for (int k = 0; k < n && g_nspots < 96; k++) { g_spots[g_nspots].x = all[k][0]; g_spots[g_nspots].y = all[k][1]; g_spots[g_nspots].z = all[k][2]; g_nspots++; }
+    logf_("bots: %d trap spots from %d path nodes (rift at %.0f %.0f %.0f)", g_nspots, n, rl.x, rl.y, rl.z);
+}
+
+static void bot_place_trap(int i, void *bot, void *pawn)
+{
+    if (g_nspots < 0) find_spots();
+    if (g_nspots <= 0 || g_trap_tries[i] > 400) return;
+    int off_rbs = find_prop(bot, L"ResponsiveBehaviors");
+    if (off_rbs < 0) return;
+    TArray *a = (TArray *)((uint8_t *)bot + off_rbs);
+    void *rbs[16]; int nrb = 0;
+    for (int k = 0; k < a->num && nrb < 16 && a->data; k++)
+    {
+        void *rb = ((void **)a->data)[k];
+        char c[64]; class_name(rb, c, sizeof c);
+        if (!strcmp(c, "RBotRBPlaceTrap")) rbs[nrb++] = rb;
+    }
+    if (!nrb) return;
+    void *rb = rbs[g_trap_rb_next[i]++ % nrb];
+    void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
+    if (!getitem || !place) { if (g_trap_tries[i]++ == 0) logf_("bots: GetItem %p / PlaceTrap %p not found", getitem, place); return; }
+    uint8_t gp[64] = {0};
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rb, getitem, gp, 0);
+    int o_ret = fn_parm_off(getitem, L"ReturnValue");
+    void *item = o_ret >= 0 ? *(void **)(gp + o_ret) : 0;
+    if (!item) return;
+    int p_item = fn_parm_off(place, L"curItemTrap"), p_loc = fn_parm_off(place, L"trapLocation"), p_ret = fn_parm_off(place, L"ReturnValue");
+    if (p_item < 0 || p_loc < 0 || p_ret < 0) return;
+    for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
+    {
+        vec3 v = g_spots[g_spot_next[i]++ % g_nspots];
+        v.z -= 40.f;   /* path nodes sit above the floor */
+        uint8_t pp[96] = {0};
+        *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+        g_trap_tries[i]++;
+        void *trap = *(void **)(pp + p_ret);
+        char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
+        if (trap) { g_traps_placed[i]++; logf_("bots: bot %d placed %s at %.0f %.0f %.0f (%d placed)", i, in, v.x, v.y, v.z, g_traps_placed[i]); return; }
+        if (g_trap_tries[i] <= 12) logf_("bots: bot %d could not place %s at %.0f %.0f %.0f", i, in, v.x, v.y, v.z);
     }
 }
 
