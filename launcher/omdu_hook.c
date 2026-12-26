@@ -1566,6 +1566,12 @@ static void bot_place_guardian(int i, void *bot)
     {
         int limit = call_int(pri, L"GetGuardianLimit", idx, 1), count = *(int32_t *)((uint8_t *)pri + o_cnt + idx * 4), coin = *(int32_t *)((uint8_t *)pri + o_coin);
         int within = limit >= 0 && count < limit;
+        if (logged < 6)
+        {
+            void *tp = *(void **)((uint8_t *)pri + o_g + idx * 16);
+            logf_("bots: bot %d guardian %d: template %p, limit %d, placed %d, coin %d, cost %d, team %d", i, idx, tp, limit, count, coin, cost, team);
+            logged++;
+        }
         if (!within && coin < cost) continue;
         /* the nearest free zone of this team */
         void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1;
@@ -1589,7 +1595,7 @@ static void bot_place_guardian(int i, void *bot)
         if (p_t < 0 || p_pri <= p_t) return;
         uint8_t q[128] = {0};
         memcpy(q + p_t, (uint8_t *)pri + o_g + idx * (p_pri - p_t), p_pri - p_t);   /* the TemplateHolder */
-        if (!*(void **)(q + p_t)) continue;   /* no guardian of this kind */
+        if (!*(void **)(q + p_t)) { if (logged < 8) { logged++; logf_("bots: bot %d has no guardian %d (stride %d)", i, idx, p_pri - p_t); } continue; }
         *(void **)(q + p_pri) = pri;
         if (!within) { bot_give_coin(bot, -cost); call_int(g_bot_gri, L"OnGuardianPlacedAtCost", 0, 0); }
         void *ug = find_func(pri, L"UpdateGuardianCount");
