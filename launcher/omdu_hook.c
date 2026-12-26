@@ -1439,9 +1439,9 @@ static void sample_minions(void)
             float *p = (float *)((uint8_t *)m + off_loc);
             float dx = p[0] - g_rift_loc[ri][0], dy = p[1] - g_rift_loc[ri][1];
             if (dx * dx + dy * dy < 400.f * 400.f || dx * dx + dy * dy > 6000.f * 6000.f) continue;
-            int near = 0;
-            for (int j = 0; j < g_nwalk && !near; j++) { float ex = g_walk[j][0] - p[0], ey = g_walk[j][1] - p[1]; if (ex * ex + ey * ey < 150.f * 150.f) near = 1; }
-            if (near || g_nwalk >= 400) continue;
+            int close = 0;
+            for (int j = 0; j < g_nwalk && !close; j++) { float ex = g_walk[j][0] - p[0], ey = g_walk[j][1] - p[1]; if (ex * ex + ey * ey < 150.f * 150.f) close = 1; }
+            if (close || g_nwalk >= 400) continue;
             g_walk[g_nwalk][0] = p[0]; g_walk[g_nwalk][1] = p[1]; g_walk[g_nwalk][2] = p[2] - 40.f; g_nwalk++; g_walk_new++;
         }
     }
