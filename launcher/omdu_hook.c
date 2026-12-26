@@ -1209,6 +1209,8 @@ static void bot_give_coin(void *bot, int amount)
 
 static void bot_place_trap(int i, void *bot, void *pawn);
 static void bot_place_guardian(int i, void *bot);
+static int bot_fight(int i, void *bot, void *pawn);
+static int g_bot_on_break = -1;
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1232,6 +1234,7 @@ static void bots_check(void)
     /* not during a build phase (GRI.mOnGoBreak): ~8 s into the wave itself, like a played card */
     static ULONGLONG wave_since;
     int on_break = read_bool(g_bot_gri, L"mOnGoBreak");
+    g_bot_on_break = on_break;
     if (on_break == 1) wave_since = 0; else if (!wave_since) wave_since = now;
     if (on_break != 1) sample_minions();
     if (round_coin && g_bot_last_wave_was_set) spots_from_walk();
@@ -1262,6 +1265,7 @@ static void bots_check(void)
         if (g_bot_done[i] == pawn)
         {
             if (g_bot_trap_tick[i]++ % 3 == 0) bot_place_guardian(i, bot);
+            if (g_bot_on_break != 1 && bot_fight(i, bot, pawn)) continue;   /* minions in our base: fight */
             for (int t = 0; t < 3; t++) bot_place_trap(i, bot, pawn);
             continue;
         }
@@ -1704,6 +1708,52 @@ static float pawn_dist2(void *pawn, vec3 v)
     if (o < 0) return 0;
     float *p = (float *)((uint8_t *)pawn + o);
     return (p[0] - v.x) * (p[0] - v.x) + (p[1] - v.y) * (p[1] - v.y);
+}
+
+/* Bots fight: during a wave, each bot follows the nearest live minion within 4000 of its rift (the
+ * same move-to behaviour, following the actor), so its own attack behaviours (MeleeAttack,
+ * RangedAttack) have something in reach. Returns 1 while it is fighting. */
+static void *g_bot_fighting[8];
+static int bot_fight(int i, void *bot, void *pawn)
+{
+    int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
+    if (ri < 0) return 0;
+    int off_loc = find_prop(pawn, L"Location");
+    if (off_loc < 0) return 0;
+    float *bp = (float *)((uint8_t *)pawn + off_loc);
+    void *best = 0; float bd = 1e30f;
+    for (int l = 0; l < 16; l++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", l);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!lane) continue;
+        int om = find_prop(lane, L"Minions");
+        if (om < 0) continue;
+        TArray *a = (TArray *)((uint8_t *)lane + om);
+        for (int k = 0; k < a->num && k < 64 && a->data; k++)
+        {
+            void *m = ((void **)a->data)[k];
+            if (!m) continue;
+            float *p = (float *)((uint8_t *)m + off_loc);
+            float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
+            if (rx * rx + ry * ry > 4000.f * 4000.f) continue;   /* only ones heading into our base */
+            float dx = p[0] - bp[0], dy = p[1] - bp[1], d = dx * dx + dy * dy;
+            if (d < bd) { bd = d; best = m; }
+        }
+    }
+    if (!best) { g_bot_fighting[i] = 0; return 0; }
+    if (best != g_bot_fighting[i])
+    {
+        g_bot_fighting[i] = best;
+        if (!bot_walk_to(i, bot, pawn, *(vec3 *)((uint8_t *)best + off_loc))) return 0;
+        void *mv = g_bot_moveto[i];
+        { void *fn = find_func(mv, L"SetShouldFollowActor"); if (fn) { uint8_t q[16] = {0}; *(uint32_t *)q = 1; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
+        { void *fn = find_func(mv, L"SetActorMoveToRadius"); if (fn) { uint8_t q[16] = {0}; *(float *)q = 200.f; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
+        call_obj(mv, L"SetMoveToActor", best);
+        g_bot_has_goal[i] = 0;   /* building picks a new stop afterwards */
+        static int logged; if (logged++ < 6) logf_("bots: bot %d goes after a minion %.0f away", i, sqrtf(bd));
+    }
+    return 1;
 }
 
 static void bot_place_trap(int i, void *bot, void *pawn)
