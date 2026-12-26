@@ -1947,7 +1947,7 @@ build:
  * hero's passive: Hogarth's ANGRY!, Bloodspike's Bloodbath) and AncestorSoulCount (Oziel's souls); the
  * highest seen is written with the stats as PeakPassiveStacks / PeakAncestorSoulCount. */
 static void *g_peak_gri;
-static struct { void *pri; int stacks, souls, info[2], maxed, at_max[2]; } g_peaks[24];
+static struct { void *pri; int stacks, souls, info[2], maxed, at_max[2], act; } g_peaks[24];
 static int g_npeaks, g_off_pstacks = -2, g_off_souls = -2, g_off_pinfo = -2;
 
 static void peaks_setup(void *gri)
@@ -1976,7 +1976,7 @@ static void peaks_check(void)
         if (g_off_pstacks == -2) { g_off_pstacks = find_prop(pri, L"PassiveStacks"); g_off_souls = find_prop(pri, L"AncestorSoulCount"); g_off_pinfo = find_prop(pri, L"PassiveStackInfos"); }
         int st = g_off_pstacks > 0 ? *(int32_t *)((uint8_t *)pri + g_off_pstacks) : 0, so = g_off_souls > 0 ? *(int32_t *)((uint8_t *)pri + g_off_souls) : 0;
         int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
-        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_peaks[k].maxed = 0; g_peaks[k].at_max[0] = g_peaks[k].at_max[1] = 0; g_npeaks++; }
+        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_peaks[k].maxed = 0; g_peaks[k].at_max[0] = g_peaks[k].at_max[1] = 0; g_peaks[k].act = 0; g_npeaks++; }
         /* PassiveStackInfos[2]: { TemplateHolder PassiveObject (8 bytes); int StackCount } */
         /* generic resources (Oziel's souls, Temper's rage) live on the hero (RPawn.GenericResources[2],
            GenericResourceCurrent[2] / GenericResourceMax[2]); the player info's copies stay 0 on servers */
@@ -1989,6 +1989,26 @@ static void peaks_check(void)
             if (!pw) continue;
             if (off_ppri == -2) { off_ppri = find_prop(pw, L"PlayerReplicationInfo"); off_gc = find_prop(pw, L"GenericResourceCurrent"); off_gm = find_prop(pw, L"GenericResourceMax"); off_gr = find_prop(pw, L"GenericResources"); }
             if (off_ppri > 0 && *(void **)((uint8_t *)pw + off_ppri) == pri) hero = pw;
+        }
+        /* buffs that show a stack count on the HUD (Bloodspike's Bloodbath from his right click, which
+           decays): PRI.ARIArray[] (RActionReplicationInfo) with mShowStackCount, ActionCount = the stacks */
+        static int off_ari = -2, off_acnt = -2, off_ad = -2, logged_act;
+        if (off_ari == -2) off_ari = find_prop(pri, L"ARIArray");
+        TArray *aa = off_ari > 0 ? (TArray *)((uint8_t *)pri + off_ari) : 0;
+        for (int q = 0; aa && q < aa->num && q < 32 && aa->data; q++)
+        {
+            void *ari = ((void **)aa->data)[q];
+            if (!ari) continue;
+            if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); }
+            int c = off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : 0;
+            if (c <= 1 || c >= 100000 || read_bool(ari, L"mShowStackCount") != 1) continue;
+            if (c > g_peaks[k].act)
+            {
+                g_peaks[k].act = c;
+                void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0;
+                char an[64]; obj_name(ad, an, sizeof an);
+                if (logged_act++ < 12) logf_("peaks: %d stacks of %s", c, an);
+            }
         }
         /* the hero's passive stacks (Bloodspike's Bloodbath, Hogarth's ANGRY!): RPawnPlayer.PassiveStacks
            and each of RPawnPlayer.Passives[].Stacks (RPlayerPassive) */
@@ -2054,6 +2074,7 @@ static void peaks_write(void *glog)
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource0 = %d", k, nm, g_peaks[k].info[0]);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource1 = %d", k, nm, g_peaks[k].info[1]);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.GenericResourceMaxed = %d", k, nm, g_peaks[k].maxed);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakBuffStacks = %d", k, nm, g_peaks[k].act);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakGenericResource = %d", k, nm, g_peaks[k].info[0] > g_peaks[k].info[1] ? g_peaks[k].info[0] : g_peaks[k].info[1]);
     }
 }
