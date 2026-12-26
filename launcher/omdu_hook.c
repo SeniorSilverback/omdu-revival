@@ -1325,6 +1325,62 @@ static void find_spots(void)
     logf_("bots: %d trap spots from %d points along the lanes (rift at %.0f %.0f %.0f)", g_nspots, n, rl.x, rl.y, rl.z);
 }
 
+/* A bool property of an object: its word, and UBoolProperty::BitMask (the first single-bit word after
+   UProperty's fields; IsWarcamp's is at +0xa8 in this build). */
+static int read_bool(void *obj, const wchar_t *name)
+{
+    int off = find_prop(obj, name);
+    if (off < 0) return -1;
+    void *cls = *(void **)((uint8_t *)obj + 0x50), *bp = 0;
+    for (int d = 0; cls && d < 16 && !bp; d++) { bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, name, 0); if (!bp) cls = *(void **)((uint8_t *)cls + 0x78); }
+    uint32_t mask = 0;
+    for (int o = 0x90; bp && o < 0xe0 && !mask; o += 4) { uint32_t w = *(uint32_t *)((uint8_t *)bp + o); if (w && !(w & (w - 1))) mask = w; }
+    if (!mask) mask = 1;
+    return (*(uint32_t *)((uint8_t *)obj + off) & mask) != 0;
+}
+
+/* Engine Actor.Trace(out HitLocation, out HitNormal, TraceEnd, TraceStart, ...): what it hits, or 0. */
+static int trace(void *actor, vec3 from, vec3 to, vec3 *hit, vec3 *normal)
+{
+    static void *fn; static int o_hl = -1, o_hn, o_end, o_start, o_ret;
+    if (!fn) { fn = find_func(actor, L"Trace"); if (!fn) return 0;
+        o_hl = fn_parm_off(fn, L"HitLocation"); o_hn = fn_parm_off(fn, L"HitNormal"); o_end = fn_parm_off(fn, L"TraceEnd");
+        o_start = fn_parm_off(fn, L"TraceStart"); o_ret = fn_parm_off(fn, L"ReturnValue");
+        logf_("bots: Trace %p parms %d %d %d %d %d", fn, o_hl, o_hn, o_end, o_start, o_ret); }
+    if (o_hl < 0 || o_hn < 0 || o_end < 0 || o_start < 0 || o_ret < 0) return 0;
+    uint8_t q[256] = {0};
+    *(vec3 *)(q + o_end) = to; *(vec3 *)(q + o_start) = from;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(actor, fn, q, 0);
+    *hit = *(vec3 *)(q + o_hl); *normal = *(vec3 *)(q + o_hn);
+    return *(void **)(q + o_ret) != 0;
+}
+
+/* Where a trap that goes on this surface fits near route point v: 0 floor, 1 wall, 2 ceiling. */
+static int surface_spot(void *pawn, vec3 v, int surface, int turn, vec3 *out)
+{
+    vec3 h, n;
+    if (surface == 0)
+    {
+        vec3 a = { v.x, v.y, v.z + 100.f }, b = { v.x, v.y, v.z - 500.f };
+        if (!trace(pawn, a, b, &h, &n) || n.z < 0.7f) return 0;
+        *out = h; return 1;
+    }
+    if (surface == 2)
+    {
+        vec3 a = { v.x, v.y, v.z + 60.f }, b = { v.x, v.y, v.z + 1500.f };
+        if (!trace(pawn, a, b, &h, &n) || n.z > -0.7f) return 0;
+        *out = h; return 1;
+    }
+    static const float dirs[4][2] = { {1, 0}, {0, 1}, {-1, 0}, {0, -1} };
+    for (int k = 0; k < 4; k++)
+    {
+        const float *d = dirs[(k + turn) & 3];
+        vec3 a = { v.x, v.y, v.z + 120.f }, b = { v.x + d[0] * 900.f, v.y + d[1] * 900.f, v.z + 120.f };
+        if (trace(pawn, a, b, &h, &n) && fabsf(n.z) < 0.3f) { out->x = h.x + n.x * 4.f; out->y = h.y + n.y * 4.f; out->z = h.z; return 1; }
+    }
+    return 0;
+}
+
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -1353,10 +1409,20 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (!item) return;
     int p_item = fn_parm_off(place, L"curItemTrap"), p_loc = fn_parm_off(place, L"trapLocation"), p_ret = fn_parm_off(place, L"ReturnValue");
     if (p_item < 0 || p_loc < 0 || p_ret < 0) return;
+    /* which surface: the trap template's PlaceFloor / PlaceWall / PlaceCeiling */
+    int surface = 0;
+    void *gt = find_func(rb, L"GetTrapTemplate");
+    if (gt)
+    {
+        uint8_t tq[32] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rb, gt, tq, 0);
+        int o = fn_parm_off(gt, L"ReturnValue"); void *tmpl = o >= 0 ? *(void **)(tq + o) : 0;
+        if (tmpl) { int fl = read_bool(tmpl, L"PlaceFloor"), wl = read_bool(tmpl, L"PlaceWall"), cl = read_bool(tmpl, L"PlaceCeiling");
+            surface = fl == 1 ? 0 : wl == 1 ? 1 : cl == 1 ? 2 : 0; }
+    }
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
-        vec3 v = g_spots[g_spot_next[i]++ % g_nspots];
-        v.z -= 40.f;   /* path nodes sit above the floor */
+        vec3 v0 = g_spots[g_spot_next[i]++ % g_nspots], v;
+        if (!surface_spot(pawn, v0, surface, g_spot_next[i], &v)) { g_trap_tries[i]++; continue; }
         uint8_t pp[96] = {0};
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
@@ -1364,7 +1430,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         void *trap = *(void **)(pp + p_ret);
         char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
         if (!trap) g_trap_fails[i][ri]++;
-        if (trap) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s at %.0f %.0f %.0f (%d placed)", i, in, v.x, v.y, v.z, g_traps_placed[i]); return; }
+        if (trap) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in, surface == 0 ? "floor" : surface == 1 ? "wall" : "ceiling", v.x, v.y, v.z, g_traps_placed[i]); return; }
         if (g_trap_tries[i] <= 12)
         {
             int coin = -1, afford = -1;
