@@ -1272,6 +1272,16 @@ static void bots_check(void)
         memcpy(parms, &pawn, sizeof pawn);
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
         logf_("bots: %ls got its hero behaviours", nm);
+        /* defend: RBotRBRoleDefense claims a lane and fights its minions; the Siege attack role
+           (RBotRBRoleOffense, march to the front) is switched off */
+        {
+            void *def = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"SpitfireGame.RBotRBRoleDefense", 0);
+            void *off = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"SpitfireGame.RBotRBRoleOffense", 0);
+            void *add = find_func(bot, L"InitializeResponsiveBehavior"), *dis = find_func(bot, L"DisableBotBehaviorsOfClassType");
+            if (def && add) { uint8_t q[32] = {0}; *(void **)q = def; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); }
+            if (off && dis) { uint8_t q[32] = {0}; *(void **)q = off; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, dis, q, 0); }
+            logf_("bots: %ls defends (defence role %p, attack role %p switched off)", nm, def, off);
+        }
         g_bot_list_at[i] = now + 20000;   /* list what it has once it has settled in */
     }
     /* What each bot can do: its ResponsiveBehaviors (class and archetype, and whether enabled is
@@ -1557,6 +1567,8 @@ static void bot_place_guardian(int i, void *bot)
     void *pri = off > 0 ? *(void **)((uint8_t *)bot + off) : 0;
     if (!pri || !g_bot_gri) return;
     int team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
+    static void *updated[8];
+    if (updated[i] != pri) { updated[i] = pri; call_int(pri, L"UpdateGuardians", 0, 0); }   /* fills Guardians[] from the loadout */
     int o_g = find_prop(pri, L"Guardians"), o_cnt = find_prop(pri, L"GuardianCount"), o_coin = find_prop(pri, L"Coin");
     if (o_g < 0 || o_cnt < 0 || o_coin < 0) { if (!logged++) logf_("bots: guardian fields not found"); return; }
     int cost = call_int(g_bot_gri, L"GetGuardianPlacementCost", 0, 0);
