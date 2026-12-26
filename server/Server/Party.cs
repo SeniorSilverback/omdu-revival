@@ -10,6 +10,7 @@
 //   RequestKickPlayerFromParty -> ResponseKickPlayerFromParty; PushPlayerKickedFromParty
 //   RequestPartyStatus -> ResponsePartyStatus; RequestPartyLeaderViewSync -> PushPartyLeaderViewSync
 //   RequestDirectLobbyCreateParty -> a lobby with the whole party in it
+//   RequestCreateLobbyKeystoneParty -> the same for a Chaos Key of the leader's
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -32,7 +33,8 @@ public sealed class Party
 
     public static bool Handles(BotNetMessage m) =>
         m is ServerInviteToParty or ResponseServerInviteToParty or ServerLeaveParty or RequestKickPlayerFromParty
-          or RequestPartyStatus or RequestPartyLeaderViewSync or RequestDirectLobbyCreateParty;
+          or RequestPartyStatus or RequestPartyLeaderViewSync or RequestDirectLobbyCreateParty
+          or RequestCreateLobbyKeystoneParty;
 
     public static IEnumerable<BotNetMessage> Handle(Session s, BotNetMessage msg)
     {
@@ -47,6 +49,11 @@ public sealed class Party
                 RequestPartyStatus r => new List<BotNetMessage> { Reply.To(r, Status(s.Party, r.PartyID)) },
                 RequestPartyLeaderViewSync r => ViewSync(s, r),
                 RequestDirectLobbyCreateParty r => CreateLobby(s, r),
+                RequestCreateLobbyKeystoneParty r => WithParty(s, Lobby.CreateKeystone(s, new RequestCreateLobbyKeystone
+                {
+                    KeystoneID = r.KeystoneID, LobbyName = r.LobbyName,
+                    RequestID = r.RequestID, SessionToken = r.SessionToken, SecurityToken = r.SecurityToken,
+                }).ToList()),
                 _ => new List<BotNetMessage>(),
             };
         }

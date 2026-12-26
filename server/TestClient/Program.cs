@@ -356,6 +356,52 @@ if (args.Length > 1 && args[1] == "--chaos-store")
     tcp.Close();
     return;
 }
+// Chaos Trials as a party: the leader plays one of their keys with a friend in the party.
+// The friend leaves first (an "unknown" report), then the host's game reports the result.
+if (args.Length > 1 && args[1] == "--chaos-party-leader")
+{
+    string res = args.Length > 2 ? args[2] : "win";
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1200);
+    if (keys.Count == 0) { Console.WriteLine("NO KEYS"); return; }
+    var ckey = keys.OrderBy(k => k.ProtoGUID).First();
+    Console.WriteLine($"== chaos party: key #{ckey.ID & 0xffff} tier {ckey.Level} lives {ckey.LivesRemaining}, expecting {res}");
+    Thread.Sleep(2500);                                   // the friend logs in
+    Send(new ServerInviteToParty { PlayerName = "Friend One" }); Drain(4000);
+    Send(new RequestCreateLobbyKeystoneParty { KeystoneID = ckey.ID, LobbyName = "Chaos party" }); Drain(3000);
+    Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(600);
+    Thread.Sleep(1500);
+    Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(3000);
+    Thread.Sleep(1500);                                   // the friend's report comes in first
+    string players = "S1~Kills:3,MinionKills:300,TrapKills:120,BestCombo:6,WaveCount:7;S2~Kills:9,MinionKills:250,TrapKills:90,BestCombo:4;";
+    using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   host game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result={res}&rift=20&riftmax=25&secs=400&coin=26000&traps=40&wavesecs=378&stats=MinionKills:300,WaveCount:7,baseKillScore:4520&players={players}").Result.Length);
+    Drain(5000);
+    var after = keys.FirstOrDefault(k => k.ID == ckey.ID);
+    Console.WriteLine(after == null ? "== key used up" : $"== key now tier {after.Level} lives {after.LivesRemaining} score {after.RunningScore}");
+    Send(new RequestLobbyLeave { LobbyID = lobbyId }); Drain(500);
+    Send(new ServerLeaveParty()); Drain(1000);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--chaos-party-friend")
+{
+    Thread.Sleep(1500);
+    Send(new SteamLoginRequest { SteamID = 76561198000000042 }); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    int keysBefore = keys.Count;
+    for (int i = 0; i < 20 && inviteParty == 0; i++) Drain(500);
+    Send(new ResponseServerInviteToParty { PartyID = inviteParty, DidJoin = true }); Drain(1000);
+    for (int i = 0; i < 20 && lobbyId == 0; i++) Drain(500);   // brought into the leader's key lobby
+    Console.WriteLine($"   FRIEND IN LOBBY {lobbyId}");
+    Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(1000);
+    Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1000);
+    for (int i = 0; i < 20 && joinKey == 0; i++) Drain(500);
+    using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=unknown").Result.Length);
+    Drain(8000);
+    Console.WriteLine($"== friend's own keys: {keysBefore} before, {keys.Count} after");
+    tcp.Close();
+    return;
+}
 if (args.Length > 1 && args[1] == "--chaos")
 {
     Send(new SteamLoginRequest()); Drain(800);

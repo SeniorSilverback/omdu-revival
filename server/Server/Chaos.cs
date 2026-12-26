@@ -201,9 +201,20 @@ public static partial class Chaos
 
     // ---------------------------------------------------------------- matches
 
-    // A Chaos match in progress, per player (by join key).
-    public sealed class Run { public ulong OwnerSuid, KeyId; public uint Bucket; public int Level; public bool IsOwner; }
+    // A Chaos match in progress, per player (by join key). Everyone in one attempt at a key shares
+    // its Attempt; Before is the key as it was when the match started.
+    public sealed class Run
+    {
+        public ulong OwnerSuid, KeyId; public uint Bucket; public int Level; public bool IsOwner;
+        public string Attempt = ""; public KeystoneDetailPacket Before;
+    }
     public static readonly ConcurrentDictionary<int, Run> Runs = new();
+
+    // What an attempt did to the key, once the first result for it is in (by Run.Attempt). The
+    // rest of the party gets the same change on their results screen and the key isn't changed twice.
+    private sealed class KeyChange { public string Event = ""; public KeystoneDetailPacket Before; public BaseAwardEntry Entry; }
+    private static readonly ConcurrentDictionary<string, KeyChange> Changes = new();
+    private static readonly object ChangeGate = new();
 
     // The game's settings and the modifier list for the hook. Empty when not a Chaos match.
     public static (Dictionary<string, string> Ini, List<string> Paths) MatchSettings(Key k) =>
@@ -227,9 +238,11 @@ public static partial class Chaos
         public uint Bucket; public int Level;
     }
 
-    // Settles a finished Chaos match for the current account. Only the key's owner changes the
-    // key; everyone in the party gets the chests for a won tier.
-    public static Outcome Settle(Run run, bool won, ulong score)
+    // Settles a finished Chaos match for the current account: the chests for a won tier go to
+    // everyone in the party. The key (the owner's) changes once per attempt, by the first result
+    // that comes in: from any player when the match ended, but a player other than the owner who
+    // left early (`left`) leaves the key alone. Everyone's results show that same change.
+    public static Outcome Settle(Run run, bool won, ulong score, bool left = false)
     {
         var o = new Outcome { Bucket = run.Bucket, Level = run.Level };
         PlayerState.Mutate(p =>
@@ -247,7 +260,31 @@ public static partial class Chaos
                     });
                 p.PendingChests.AddRange(o.Chests);
             }
-            if (!run.IsOwner) return;
+        });
+        KeyChange c;
+        lock (ChangeGate)
+        {
+            if (!Changes.TryGetValue(run.Attempt, out c))
+            {
+                if (left && !run.IsOwner) { o.Before = run.Before; return o; }
+                Accounts.Account owner = Accounts.BySuid(run.OwnerSuid);
+                c = owner == null ? new KeyChange() : Accounts.With(owner, () => ChangeKey(run, won, score));
+                c.Before ??= run.Before;
+                if (run.Attempt != "") Changes[run.Attempt] = c;
+                if (Changes.Count > 200) foreach (string a in Changes.Keys.Take(100).ToList()) Changes.TryRemove(a, out _);
+            }
+            else if (!run.IsOwner || !left) Log.Info($"Chaos Key: the party's result for this attempt is already in ({(c.Event == "" ? "no change" : c.Event)})");
+        }
+        o.Event = c.Event; o.Before = c.Before; o.Entry = c.Entry;
+        return o;
+    }
+
+    // The key change itself, run as the key's owner.
+    private static KeyChange ChangeKey(Run run, bool won, ulong score)
+    {
+        var o = new KeyChange();
+        PlayerState.Mutate(p =>
+        {
             Key k = p.ChaosKeys.FirstOrDefault(x => x.Id == run.KeyId);
             if (k == null) return;
             o.Before = Packet(k);

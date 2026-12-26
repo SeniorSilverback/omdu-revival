@@ -296,12 +296,12 @@ Works:
   - Chaos Trials: one free key per difficulty you have reached, keys from the Store (with two
     rerolls) and now and then after a won match. Each key is a run of up to 12 tiers on random
     maps with random conditions, and 3 lives. Winning a tier gives Chaos chests and moves the key
-    up; the score adds up on the Chaos leaderboard.
+    up; the score adds up on the Chaos leaderboard. A party leader can play one of their keys
+    with the party: everyone gets the chests, and the key (the leader's) changes once.
 
 Known limits:
   - Sabotage is new and in testing (see section 3). Leaving a Sabotage match counts as a loss.
-  - Chaos Trials are solo for now: playing a key together with friends isn't done yet. Keys are
-    not part of the daily login rewards.
+  - Chaos Keys are not part of the daily login rewards.
   - Map leaderboards show only your own best score.
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest

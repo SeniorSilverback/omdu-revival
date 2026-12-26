@@ -66,7 +66,7 @@ Start the server first. Its log then shows every step (purchases, chests, quests
 
 With a second argument it plays one side of a multiplayer test; run two at once against one server:
 `--friend` (new account), `--party-leader` + `--party-friend`, `--guild-leader` + `--guild-member`,
-`--chat-a` + `--chat-b`, `--chaos` (plays a key: win, loss, win), `--chaos-store` (buys and rerolls a key, then wins a
+`--chat-a` + `--chat-b`, `--chaos` (plays a key: win, loss, win), `--chaos-party-leader [win|loss]` + `--chaos-party-friend` (a key played as a party), `--chaos-store` (buys and rerolls a key, then wins a
 Survival match; set `Chaos.DropChancePercent` to 100 in the test server's config to see a key found), `--sabotage`
 (a win and a loss alone; needs `Sabotage.AllowEmptyTeam` set to true), `--party-leader sabotage` + `--party-friend`
 (one player on each team).

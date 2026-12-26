@@ -58,7 +58,11 @@ public static class GameLaunch
         {
             Chaos.Key key = Accounts.With(owner, () => Chaos.Find(l.KeystoneId));
             if (key != null)
-                Chaos.Runs[joinKey] = new Chaos.Run { OwnerSuid = owner.Suid, KeyId = key.Id, Bucket = key.Bucket, Level = key.Level, IsOwner = m.Account?.Suid == owner.Suid };
+                Chaos.Runs[joinKey] = new Chaos.Run
+                {
+                    OwnerSuid = owner.Suid, KeyId = key.Id, Bucket = key.Bucket, Level = key.Level, IsOwner = m.Account?.Suid == owner.Suid,
+                    Attempt = $"{owner.Suid}:{key.Id}:{key.Level}:{key.LivesRemaining}:{l.Id}", Before = Accounts.With(owner, () => Chaos.Packet(key)),
+                };
         }
     }
 
@@ -693,7 +697,7 @@ public static class GameLaunch
         if (chaosRun != null && chaos == null)
         {
             Log.Info("Chaos Trial left or not finished: counts as a loss");
-            chaos = Chaos.Settle(chaosRun, false, 0);
+            chaos = Chaos.Settle(chaosRun, false, 0, left: true);
         }
         if (sabotage && sabotageResult == null)
         {
