@@ -1015,7 +1015,7 @@ static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
-static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16], g_bot_last_wave_was_set;
+static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16], g_type_placed[8][16], g_bot_last_wave_was_set;
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
  * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
@@ -1226,7 +1226,7 @@ static void bots_check(void)
     {
         spawn_at = now + 15000;   /* then as soon as a warcamp is open */
         round_coin = g_bot_last_wave < 0 ? 3000 : 1000 + 250 * wave;
-        for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); }
+        for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); memset(g_type_placed[i], 0, sizeof g_type_placed[i]); }
     }
     g_bot_last_wave = wave;
     /* not during a build phase (GRI.mOnGoBreak): ~8 s into the wave itself, like a played card */
@@ -1722,7 +1722,8 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     }
     if (!nrb) return;
     int ri = -1;
-    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 8) { ri = c; break; } }
+    /* a mix: at most 3 of a kind a round, and a kind that keeps failing is skipped until the next stop */
+    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < 3) { ri = c; break; } }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
@@ -1759,6 +1760,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (g_bot_has_goal[i] == 1 && pawn_dist2(pawn, g_bot_goal[i]) > 500.f * 500.f && tnow < g_bot_goal_since[i] + 15000) return;
     g_bot_has_goal[i] = 0;
     build_until[i] = tnow + 4000;
+    memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]);   /* a new stop: every kind may try again */
 build:
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
@@ -1781,7 +1783,7 @@ build:
             }
             g_trap_tries[i]++;
             char in2[64]; arch_name(item, in2, sizeof in2); if (!strcmp(in2, "-")) class_name(item, in2, sizeof in2);
-            if (placed) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in2, surface == 1 ? "wall" : "ceiling", at.x, at.y, at.z, g_traps_placed[i]); return; }
+            if (placed) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in2, surface == 1 ? "wall" : "ceiling", at.x, at.y, at.z, g_traps_placed[i]); return; }
             g_trap_fails[i][ri]++;
             continue;
         }
@@ -1793,7 +1795,7 @@ build:
         void *trap = *(void **)(pp + p_ret);
         char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
         if (!trap) g_trap_fails[i][ri]++;
-        if (trap) { g_trap_fails[i][ri] = 0; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in, surface == 0 ? "floor" : surface == 1 ? "wall" : "ceiling", v.x, v.y, v.z, g_traps_placed[i]); return; }
+        if (trap) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++; logf_("bots: bot %d placed %s (%s) at %.0f %.0f %.0f (%d placed)", i, in, surface == 0 ? "floor" : surface == 1 ? "wall" : "ceiling", v.x, v.y, v.z, g_traps_placed[i]); return; }
         if (g_trap_tries[i] <= 12)
         {
             int coin = -1, afford = -1;
