@@ -23,6 +23,7 @@ public static class Admin
         "bans                      list banned accounts and IPs",
         "skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player",
         "unlockheroes <name or number>   unlock every hero for a player",
+        "resetachievement <id> <name or number>   clear one achievement's progress for a player",
         "bots <yours> [theirs]   test: bot players in the next matches, on your team and the other Sabotage team (0 = off)",
     };
 
@@ -121,6 +122,21 @@ public static class Admin
                 Log.Info($"Test bots set to {n} + {theirs} by {by}");
                 return new() { n + theirs == 0 ? "No test bots in the next matches."
                     : $"The next matches get {n} test bot(s) on your team" + (theirs > 0 ? $" and {theirs} on the other Sabotage team." : ".") };
+            }
+            case "resetachievement":
+            {
+                // resetachievement <id> <who>: the id first, then the account
+                if (w.Length < 3 || !ulong.TryParse(w[1], out ulong id)) return new() { "Use: resetachievement <id> <name or number>" };
+                Accounts.Account acc = Accounts.Find(string.Join(' ', w[2..]));
+                if (acc == null) return new() { NoSuch(string.Join(' ', w[2..])) };
+                bool had = Accounts.With(acc, () =>
+                {
+                    bool was = false;
+                    PlayerState.Mutate(p => { was = p.AchievementsDone.Remove(id) | p.AchievementProgress.Remove(id); });
+                    return was;
+                });
+                Log.Info($"Achievement {id} reset for {acc.Name} by {by}");
+                return new() { had ? $"Achievement {id} cleared for {acc.Name} (restart the Dashboard to see it)." : $"{acc.Name} had no progress on achievement {id}." };
             }
             case "bans":
             {
