@@ -1977,31 +1977,43 @@ static void peaks_check(void)
         int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
         if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_peaks[k].maxed = 0; g_peaks[k].at_max[0] = g_peaks[k].at_max[1] = 0; g_npeaks++; }
         /* PassiveStackInfos[2]: { TemplateHolder PassiveObject (8 bytes); int StackCount } */
-        /* generic resources (Oziel's souls are one: GiveSoulResource): mGenericResourceNames[2] (FName),
-           mGenericResourceCurrent[2] (float) */
-        static int off_gn = -2, off_gc = -2, off_gm = -2; static int named[24];
-        if (off_gn == -2) { off_gn = find_prop(pri, L"mGenericResourceNames"); off_gc = find_prop(pri, L"mGenericResourceCurrent"); off_gm = find_prop(pri, L"mGenericResourceMax"); }
-        for (int q = 0; q < 2 && off_gc > 0; q++)
+        /* generic resources (Oziel's souls, Temper's rage) live on the hero (RPawn.GenericResources[2],
+           GenericResourceCurrent[2] / GenericResourceMax[2]); the player info's copies stay 0 on servers */
+        static int off_ppri = -2, off_gc = -2, off_gm = -2, off_gr = -2, named[24];
+        void *hero = 0;
+        for (int h = 0; h < 16 && !hero; h++)
         {
-            float f = *(float *)((uint8_t *)pri + off_gc + q * 4);
+            wchar_t hn[32]; swprintf(hn, 32, L"RPawnPlayer_%d", h);
+            void *pw = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, hn, 0);
+            if (!pw) continue;
+            if (off_ppri == -2) { off_ppri = find_prop(pw, L"PlayerReplicationInfo"); off_gc = find_prop(pw, L"GenericResourceCurrent"); off_gm = find_prop(pw, L"GenericResourceMax"); off_gr = find_prop(pw, L"GenericResources"); }
+            if (off_ppri > 0 && *(void **)((uint8_t *)pw + off_ppri) == pri) hero = pw;
+        }
+        for (int q = 0; hero && q < 2 && off_gc > 0; q++)
+        {
+            float f = *(float *)((uint8_t *)hero + off_gc + q * 4);
             int c = f > 0 && f < 100000.f ? (int)(f + 0.5f) : 0;
             if (c > g_peaks[k].info[q]) g_peaks[k].info[q] = c;
             /* times the bar reached its maximum (Temper's max rage); again only after dropping below 90% */
-            float mx = off_gm > 0 ? *(float *)((uint8_t *)pri + off_gm + q * 4) : 0;
+            float mx = off_gm > 0 ? *(float *)((uint8_t *)hero + off_gm + q * 4) : 0;
             if (mx > 0 && mx < 100000.f)
             {
                 if (!g_peaks[k].at_max[q] && f >= mx - 0.5f) { g_peaks[k].at_max[q] = 1; g_peaks[k].maxed++; }
                 else if (g_peaks[k].at_max[q] && f < mx * 0.9f) g_peaks[k].at_max[q] = 0;
             }
         }
-        if (off_gn > 0 && !named[k] && (g_peaks[k].info[0] || g_peaks[k].info[1]))
+        if (hero && off_gr > 0 && !named[k] && (g_peaks[k].info[0] || g_peaks[k].info[1]))
         {
             named[k] = 1;
-            char n0[64] = "?", n1[64] = "?";
-            name_entry_text(*(int32_t *)((uint8_t *)pri + off_gn), n0, sizeof n0);
-            name_entry_text(*(int32_t *)((uint8_t *)pri + off_gn + 8), n1, sizeof n1);
+            char n[2][64] = { "-", "-" };
+            for (int q = 0; q < 2; q++)
+            {
+                void *res = *(void **)((uint8_t *)hero + off_gr + q * 8);
+                int on = res ? find_prop(res, L"ResourceName") : -1;
+                if (on > 0) name_entry_text(*(int32_t *)((uint8_t *)res + on), n[q], sizeof n[q]);
+            }
             char pn[64]; obj_name(pri, pn, sizeof pn);
-            logf_("peaks: %s generic resources are \"%s\" and \"%s\"", pn, n0, n1);
+            logf_("peaks: %s's hero resources are \"%s\" and \"%s\"", pn, n[0], n[1]);
         }
         if (st > 100000) st = 0;   /* not a stack count */
         if (so > 100000) so = 0;
