@@ -237,6 +237,8 @@ static void read_kill_line(const char *l, const char *nl)
         char on[160]; int ol = snprintf(on, sizeof on, "%.*s_on_%.*s", (int)len[7], f[7], (int)len[1], f[1]);   /* ... and on which enemy */
         if (ol > 0 && ol < (int)sizeof on) kill_add(pri, "KillWith_", on, (size_t)ol, n);
     }
+    else if (nf == 8)   /* no item: the hero's passive and the like (Smolder's From the Ashes), by who dealt it */
+        kill_add(pri, "KillWith_None_by_", f[5], len[5], n);
 }
 
 static void read_stats_block(const char *buf)

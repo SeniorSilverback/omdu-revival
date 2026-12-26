@@ -154,6 +154,8 @@ public sealed class MatchLog
             Add("KillBy_", k.Groups[5].Value); Add("KillByArch_", k.Groups[6].Value);
             // Which item and fire mode dealt the killing hit (Weapon_Bionka_m1 = Bionka's right click).
             if (k.Groups[8].Success && k.Groups[8].Value is string with && with != "" && with != "-") { Add("KillWith_", with); Add("KillWith_", with + "_on_" + k.Groups[2].Value); }
+            // No item: the hero's passive or something else of theirs (Smolder's From the Ashes), by who dealt it.
+            else if (k.Groups[8].Success && k.Groups[8].Value == "-" && k.Groups[6].Value is string by && by != "-" && by != "") Add("KillWith_None_by_", by);
             // The enemy's debuffs when it died (the game's debuff bits): KillSt_Stun, KillSt_Frozen, ...
             if (k.Groups[7].Success && int.TryParse(k.Groups[7].Value, out int deb) && deb > 0)
                 for (int b = 0; b < DebuffNames.Length; b++)

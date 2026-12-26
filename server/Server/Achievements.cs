@@ -157,7 +157,7 @@ public static class Achievements
         new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)
         new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100, Track.HeroLifetime, "PrimaryAbilityUseCount", "Blackpaw"),   // Call to the Beyond (Q), one per use
         new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
-        new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500),
+        new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500, Track.HeroLifetime, "KillWith_None_by_Pawn_*", "Smolder"),   // From the Ashes: her own fire with no weapon or ability behind it
         new(1096, H, "ico_ach_Zoey_Change_Schools", 250, Track.HeroLifetime, "TertiaryAbilityUseCount", "Zoey"),   // Trial and Error (Shift) changes school
         new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50),
         new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
