@@ -131,7 +131,7 @@ public static class Achievements
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
         new(1068, H, "ico_ach_smolder_e", 50_000),
-        new(1069, H, "ico_ach_smolder_naptha", 1_000),
+        new(1069, H, "ico_ach_smolder_naptha", 1_000, Track.HeroLifetime, "KillSt_Armor", "Smolder"),   // naphtha: an armor debuff (+fire damage taken)
         new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
         new(1071, H, "ico_ach_mesmerize_minions_single_use", 50),
         new(1072, H, "ico_ach_maximilian_secondary", 50),
