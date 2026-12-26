@@ -55,7 +55,7 @@ public sealed class MatchLog
     }
 
     static readonly string[] DebuffNames = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
-    static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*)(?:\|(-?\d+))? = (\d+)", RegexOptions.Compiled);
+    static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*)(?:\|(-?\d+))?(?:\|([\w.-]*))? = (\d+)", RegexOptions.Compiled);
     static readonly Regex Getall = new(@"\d+\) \S+ (\S+) = (.*?)\r?$", RegexOptions.Compiled);
     static readonly Regex Hero = new(@":PersistentLevel\.(RPawnPlayer_\d+)\.(\w+) =(.*?)\r?$", RegexOptions.Compiled);
 
@@ -143,7 +143,7 @@ public sealed class MatchLog
             if (!k.Success) continue;
             string obj = k.Groups[1].Value;
             if (!byObject.TryGetValue(obj, out Player p)) { byObject[obj] = p = new Player { Object = obj }; r.Players.Add(p); }
-            double n = double.Parse(k.Groups[8].Value, CultureInfo.InvariantCulture);
+            double n = double.Parse(k.Groups[9].Value, CultureInfo.InvariantCulture);
             void Add(string prefix, string v)
             {
                 if (v.Length == 0 || v == "-" || v == "None") return;
@@ -152,6 +152,8 @@ public sealed class MatchLog
             }
             Add("Kill_", k.Groups[2].Value); Add("KillArch_", k.Groups[3].Value); Add("KillDmg_", k.Groups[4].Value);
             Add("KillBy_", k.Groups[5].Value); Add("KillByArch_", k.Groups[6].Value);
+            // Which item and fire mode dealt the killing hit (Weapon_Bionka_m1 = Bionka's right click).
+            if (k.Groups[8].Success && k.Groups[8].Value is string with && with != "" && with != "-") Add("KillWith_", with);
             // The enemy's debuffs when it died (the game's debuff bits): KillSt_Stun, KillSt_Frozen, ...
             if (k.Groups[7].Success && int.TryParse(k.Groups[7].Value, out int deb) && deb > 0)
                 for (int b = 0; b < DebuffNames.Length; b++)

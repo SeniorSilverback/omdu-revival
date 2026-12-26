@@ -207,9 +207,9 @@ static void read_kill_line(const char *l, const char *nl)
     const char *k = strstr(l, "OMDU-KILL ");
     if (!k || (nl && k > nl)) return;
     k += 10;
-    const char *f[7]; size_t len[7]; int nf = 0;
+    const char *f[8]; size_t len[8]; int nf = 0;
     const char *c = k;
-    while (nf < 7)
+    while (nf < 8)
     {
         const char *bar = c; while (bar < (nl ? nl : c + 400) && *bar && *bar != '|' && *bar != ' ') bar++;
         f[nf] = c; len[nf] = (size_t)(bar - c); nf++;
@@ -228,8 +228,10 @@ static void read_kill_line(const char *l, const char *nl)
     kill_add(pri, "KillByArch_", f[5], len[5], n);
     /* the enemy's debuffs when it died (the game's debuff bits) */
     static const char *debuffs[12] = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
-    long deb = nf == 7 ? strtol(f[6], NULL, 10) : 0;
+    long deb = nf >= 7 ? strtol(f[6], NULL, 10) : 0;
     for (int b = 0; deb > 0 && b < 12; b++) if (deb & (1L << b)) kill_add(pri, "KillSt_", debuffs[b], strlen(debuffs[b]), n);
+    /* which item and fire mode dealt the killing hit */
+    if (nf == 8 && len[7] && !(len[7] == 1 && f[7][0] == '-')) kill_add(pri, "KillWith_", f[7], len[7], n);
 }
 
 static void read_stats_block(const char *buf)

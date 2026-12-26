@@ -838,9 +838,9 @@ static void par_check(void)
 typedef void (*on_kill_earned_t)(void *pawn, void *killed, void *killed_pawn, void *damage_type);
 static on_kill_earned_t g_oke_orig;
 static int g_name_off = -1, g_name_wide;
-static int g_off_name = -1, g_off_arch = -1, g_off_pri = -1, g_off_lastdmg = -1;
+static int g_off_name = -1, g_off_arch = -1, g_off_pri = -1, g_off_lastdmg = -1, g_off_lastsrc = -1;
 #define MAX_KILL_KEYS 768
-static struct { char key[200]; int n; } g_kills[MAX_KILL_KEYS];
+static struct { char key[280]; int n; } g_kills[MAX_KILL_KEYS];
 static int g_nkills, g_kill_dropped, g_kill_total;
 
 static int name_entry_text(int32_t idx, char *out, size_t n)
@@ -928,7 +928,23 @@ static void on_kill_earned(void *pawn, void *killed, void *kpawn, void *dmg)
         char a[64], b[64], c[64], d[64], e[64], g[64], key[400];
         obj_name(pri, a, sizeof a); class_name(kpawn, b, sizeof b); arch_name(kpawn, c, sizeof c);
         obj_name(dmg, d, sizeof d); class_name(src, e, sizeof e); arch_name(src, g, sizeof g);
-        snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s|%d", a, b, c, d, e, g, victim_debuffs(kpawn));
+        /* Which of the killer's items (weapon or ability) and fire mode (0 left, 1 right click) dealt
+           the killing hit: the victim's LastDamageSource {RInterface_Useable Useable; byte FireMode},
+           set by TakeDamage and the damage actions and cleared after, so still set while Died runs. */
+        if (g_off_lastsrc < 0) g_off_lastsrc = find_prop(kpawn, L"LastDamageSource");
+        char w[80] = "-";
+        if (g_off_lastsrc > 0)
+        {
+            uint8_t *ls = (uint8_t *)kpawn + g_off_lastsrc;
+            void *item = *(void **)ls;
+            if (item)
+            {
+                char nm[64]; arch_name(item, nm, sizeof nm);
+                if (!strcmp(nm, "-")) class_name(item, nm, sizeof nm);
+                snprintf(w, sizeof w, "%s_m%d", nm, ls[0x10]);
+            }
+        }
+        snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s|%d|%s", a, b, c, d, e, g, victim_debuffs(kpawn), w);
         kill_count(key);
     }
     g_oke_orig(pawn, killed, kpawn, dmg);
@@ -979,8 +995,8 @@ static void kills_write(void *glog)
     logf_t logf = (logf_t)(g_base + RVA_LOGF);
     for (int i = 0; i < g_nkills; i++)
     {
-        wchar_t line[260];
-        swprintf(line, 260, L"OMDU-KILL %hs = %d", g_kills[i].key, g_kills[i].n);
+        wchar_t line[340];
+        swprintf(line, 340, L"OMDU-KILL %hs = %d", g_kills[i].key, g_kills[i].n);
         logf(glog, L"%s", line);
     }
     logf_("kills: %d counted in %d groups%s", g_kill_total, g_nkills, g_kill_dropped ? " (some groups dropped)" : "");
