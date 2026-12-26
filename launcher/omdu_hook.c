@@ -1041,33 +1041,40 @@ static void bots_setup(void *gri)
     fclose(f);
 }
 
+static int fn_parm_off(void *fn, const wchar_t *name)
+{
+    void *prop = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, fn, name, 0);
+    return prop ? *(int32_t *)((uint8_t *)prop + 0x8c) : -1;
+}
+
+/* A bot "uses" two cards: RCrossServerDataManager.TriggerRemoteConsumable(SourcePRI, srcDefaultObj,
+   srcFireMode, srcTrigHandlerIdx, TargetPlayerIndex, TargetLocation, displayTargetIcon), the call a
+   used card ends in; the other server then runs the card (a wave spawns at one of its warcamps). */
 static void bot_cards(void *bot, int wave)
 {
-    if (g_bot_ncards < 2) return;
+    if (g_bot_ncards < 1 || !g_cdm) return;
     if (g_off_ctrl_pri < 0) g_off_ctrl_pri = find_prop(bot, L"PlayerReplicationInfo");
     void *pri = g_off_ctrl_pri > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pri) : 0;
     if (!pri) return;
-    void *rolled_fn = find_func(pri, L"SetRolledConsumables"), *picked_fn = find_func(pri, L"SetPickedConsumables");
-    if (!rolled_fn || !picked_fn) { logf_("bots: no consumable functions"); return; }
-    static wchar_t text[6][64];
-    static FStringW strs[6];
-    int idx[6], n = g_bot_ncards < 6 ? g_bot_ncards : 6;
-    for (int k = 0; k < n; k++)
+    void *reg = find_func(g_cdm, L"RegisterNewPlayer");
+    if (reg) { void *parm = pri; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_cdm, reg, &parm, 0); }
+    void *trig = find_func(g_cdm, L"TriggerRemoteConsumable");
+    if (!trig) { logf_("bots: no TriggerRemoteConsumable"); return; }
+    int o_src = fn_parm_off(trig, L"SourcePRI"), o_obj = fn_parm_off(trig, L"srcDefaultObj"), o_mode = fn_parm_off(trig, L"srcFireMode"),
+        o_th = fn_parm_off(trig, L"srcTrigHandlerIdx"), o_tgt = fn_parm_off(trig, L"TargetPlayerIndex");
+    if (o_src < 0 || o_obj < 0 || o_mode < 0 || o_th < 0 || o_tgt < 0) { logf_("bots: TriggerRemoteConsumable parameters not found"); return; }
+    for (int k = 0; k < 2; k++)
     {
-        int again;
-        do { idx[k] = rand() % g_bot_ncards; again = 0; for (int j = 0; j < k; j++) if (idx[j] == idx[k]) again = 1; } while (again);
-        swprintf(text[k], 64, L"%hs", g_bot_cards[idx[k]]);
-        strs[k].data = text[k]; strs[k].num = (int32_t)wcslen(text[k]) + 1; strs[k].max = strs[k].num;
+        const char *card = g_bot_cards[rand() % g_bot_ncards];
+        wchar_t path[80]; swprintf(path, 80, L"%hs", card);
+        void *obj = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
+        if (!obj) { logf_("bots: card %s not loaded", card); continue; }
+        uint8_t parms[128] = {0};
+        *(void **)(parms + o_src) = pri; *(void **)(parms + o_obj) = obj;
+        parms[o_mode] = 0; *(int32_t *)(parms + o_th) = 0; *(int32_t *)(parms + o_tgt) = 0;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_cdm, trig, parms, 0);
+        logf_("bots: wave %d, a bot uses %s", wave, card);
     }
-    uint8_t parms[256] = {0};
-    TArray *arr = (TArray *)parms;   /* SetRolledConsumables(const out array<string>) */
-    arr->data = strs; arr->num = n; arr->max = n;
-    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, rolled_fn, parms, 0);
-    memset(parms, 0, sizeof parms);   /* SetPickedConsumables(bool, bool, const out array<string>): bools 4 bytes each */
-    arr = (TArray *)(parms + 8);
-    arr->data = strs; arr->num = 2; arr->max = 2;
-    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, picked_fn, parms, 0);
-    logf_("bots: wave %d, a bot sends %hs and %hs", wave, g_bot_cards[idx[0]], g_bot_cards[idx[1]]);
 }
 
 static void bots_check(void)
