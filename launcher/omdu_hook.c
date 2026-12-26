@@ -1352,6 +1352,13 @@ static int trace(void *actor, vec3 from, vec3 to, vec3 *hit, vec3 *normal)
     *(vec3 *)(q + o_end) = to; *(vec3 *)(q + o_start) = from;
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(actor, fn, q, 0);
     *hit = *(vec3 *)(q + o_hl); *normal = *(vec3 *)(q + o_hn);
+    static int logged;
+    if (logged++ < 10)
+    {
+        char hn[64]; obj_name(*(void **)(q + o_ret), hn, sizeof hn);
+        logf_("bots: trace %.0f %.0f %.0f -> %.0f %.0f %.0f hit %s at %.0f %.0f %.0f normal %.2f %.2f %.2f", from.x, from.y, from.z, to.x, to.y, to.z,
+              hn, hit->x, hit->y, hit->z, normal->x, normal->y, normal->z);
+    }
     return *(void **)(q + o_ret) != 0;
 }
 
@@ -1422,7 +1429,11 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
         vec3 v0 = g_spots[g_spot_next[i]++ % g_nspots], v;
-        if (!surface_spot(pawn, v0, surface, g_spot_next[i], &v)) { g_trap_tries[i]++; continue; }
+        if (!surface_spot(pawn, v0, surface, g_spot_next[i], &v))
+        {
+            if (surface != 0) { g_trap_tries[i]++; g_trap_fails[i][ri]++; continue; }
+            v = v0; v.z -= 40.f;   /* floor: the route point itself, as before */
+        }
         uint8_t pp[96] = {0};
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
