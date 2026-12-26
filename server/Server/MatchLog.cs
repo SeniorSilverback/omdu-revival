@@ -54,7 +54,8 @@ public sealed class MatchLog
         return MatchStats.Overlay(Game, own);
     }
 
-    static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*) = (\d+)", RegexOptions.Compiled);
+    static readonly string[] DebuffNames = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
+    static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*)(?:\|(-?\d+))? = (\d+)", RegexOptions.Compiled);
     static readonly Regex Getall = new(@"\d+\) \S+ (\S+) = (.*?)\r?$", RegexOptions.Compiled);
     static readonly Regex Hero = new(@":PersistentLevel\.(RPawnPlayer_\d+)\.(\w+) =(.*?)\r?$", RegexOptions.Compiled);
 
@@ -135,14 +136,14 @@ public sealed class MatchLog
 
         // ---- kills (the hook's tally): "OMDU-KILL <player>|<enemy>|<enemyArch>|<damage>|<source>|<sourceArch> = n".
         // Kept with the player's stats as Kill_<enemy class>, KillArch_<archetype>, KillDmg_<damage type>,
-        // KillBy_<source class> and KillByArch_<source archetype> (achievements match on these).
+        // KillBy_<source class>, KillByArch_<source archetype> and KillSt_<debuff> (achievements match on these).
         for (int i = Math.Max(begin, 0); begin >= 0 && i < stop; i++)
         {
             Match k = KillLine.Match(lines[i]);
             if (!k.Success) continue;
             string obj = k.Groups[1].Value;
             if (!byObject.TryGetValue(obj, out Player p)) { byObject[obj] = p = new Player { Object = obj }; r.Players.Add(p); }
-            double n = double.Parse(k.Groups[7].Value, CultureInfo.InvariantCulture);
+            double n = double.Parse(k.Groups[8].Value, CultureInfo.InvariantCulture);
             void Add(string prefix, string v)
             {
                 if (v.Length == 0 || v == "-" || v == "None") return;
@@ -151,6 +152,10 @@ public sealed class MatchLog
             }
             Add("Kill_", k.Groups[2].Value); Add("KillArch_", k.Groups[3].Value); Add("KillDmg_", k.Groups[4].Value);
             Add("KillBy_", k.Groups[5].Value); Add("KillByArch_", k.Groups[6].Value);
+            // The enemy's debuffs when it died (the game's debuff bits): KillSt_Stun, KillSt_Frozen, ...
+            if (k.Groups[7].Success && int.TryParse(k.Groups[7].Value, out int deb) && deb > 0)
+                for (int b = 0; b < DebuffNames.Length; b++)
+                    if ((deb & (1 << b)) != 0) Add("KillSt_", DebuffNames[b]);
         }
 
         // ---- consumables: each hero's use counters (slots 25 and 26, low byte), from every dump

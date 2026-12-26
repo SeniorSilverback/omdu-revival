@@ -832,7 +832,7 @@ static void par_check(void)
  * hero shares ARPawnPlayer's vtable, so the hook swaps that one slot and counts each kill by: the
  * enemy's class and archetype, the damage type, and what dealt the last hit (KilledPawn.LastDamager:
  * a projectile, trap, pet or the hero, with its archetype). The tally is written with the
- * end-of-match stats as lines "OMDU-KILL pri|enemy|enemyArch|damage|source|sourceArch = n". */
+ * end-of-match stats as lines "OMDU-KILL pri|enemy|enemyArch|damage|source|sourceArch|debuffs = n". */
 #define RVA_GNAMES 0x2664c88          /* TArray<FNameEntry*> (FName::Init) */
 #define VT_PAWN_ON_KILL_EARNED 0xcd0
 typedef void (*on_kill_earned_t)(void *pawn, void *killed, void *killed_pawn, void *damage_type);
@@ -892,6 +892,31 @@ static void kill_count(const char *key)
     g_kills[g_nkills++].n = 1;
 }
 
+/* The enemy's debuffs when it died, as the game's own condition RActionConditionActionDebuffTypeIsRunning
+ * checks them (its Evaluate, 0x140d1e170): the target's actions interface (class cached at 0x2698900,
+ * UObject::GetInterfaceAddress 0x1400e28a0), its actions component (interface slot +0x20), and
+ * IsDebuffTypeRunning(mask) (component slot +0x3b8). Debuff bits: 1 stun, 2 slow, 4 damage over time,
+ * 8 trap disable, 16 mesmerize, 32 root, 64 knockback, 128 armor, 256 damage, 512 ability,
+ * 1024 frozen, 2048 burning. -1 if the game hasn't made the check yet (class not cached). */
+#define RVA_DEBUFF_IFACE_CLASS 0x2698900
+#define RVA_GET_INTERFACE      0xe28a0
+typedef void *(*get_iface_t)(void *obj, void *cls);
+typedef void *(*vcall0_t)(void *self);
+typedef int (*is_debuff_t)(void *comp, int mask);
+static int victim_debuffs(void *pawn)
+{
+    void *cls = *(void **)(g_base + RVA_DEBUFF_IFACE_CLASS);
+    if (!cls) return -1;
+    void *iface = ((get_iface_t)(g_base + RVA_GET_INTERFACE))(pawn, cls);
+    if (!iface) return 0;
+    void *comp = ((vcall0_t)(*(void ***)iface)[0x20 / 8])(iface);
+    if (!comp) return 0;
+    is_debuff_t running = (is_debuff_t)(*(void ***)comp)[0x3b8 / 8];
+    int m = 0;
+    for (int b = 1; b <= 2048; b <<= 1) if (running(comp, b)) m |= b;
+    return m;
+}
+
 static void on_kill_earned(void *pawn, void *killed, void *kpawn, void *dmg)
 {
     if (pawn && kpawn && !g_stats_written)
@@ -903,7 +928,7 @@ static void on_kill_earned(void *pawn, void *killed, void *kpawn, void *dmg)
         char a[64], b[64], c[64], d[64], e[64], g[64], key[400];
         obj_name(pri, a, sizeof a); class_name(kpawn, b, sizeof b); arch_name(kpawn, c, sizeof c);
         obj_name(dmg, d, sizeof d); class_name(src, e, sizeof e); arch_name(src, g, sizeof g);
-        snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s", a, b, c, d, e, g);
+        snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s|%d", a, b, c, d, e, g, victim_debuffs(kpawn));
         kill_count(key);
     }
     g_oke_orig(pawn, killed, kpawn, dmg);

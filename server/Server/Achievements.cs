@@ -113,10 +113,10 @@ public static class Achievements
         new(1048, I, "ico_ach_endless_wave_45", 45, Track.EndlessWaves, Title: TitleEndless),
         new(1049, H, "ico_ach_oziel_secondary", 1_000),
         new(1050, H, "ico_ach_oziel_passive", 2_000),
-        new(1051, H, "ico_ach_tundra_frozen_1000", 1_000),
+        new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
         new(1052, H, "ico_ach_tundra_e", 5_000),
         new(1053, H, "ico_ach_midnight_secondary", 100),
-        new(1054, H, "ico_ach_midnight_stunned_500", 500),
+        new(1054, H, "ico_ach_midnight_stunned_500", 500, Track.HeroLifetime, "KillSt_Stun", "Midnight"),   // kill tally: enemy stunned when it died
         new(1055, H, "ico_ach_bionka_secondary", 5_000),
         new(1056, H, "ico_ach_bionka_rifts_50", 50),
         new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000, Track.HeroLifetime, "Kill_*Kobold*", "Bionka"),
