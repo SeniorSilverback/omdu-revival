@@ -1747,6 +1747,8 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     /* walk to the next spot first; build there once within ~500 units (or after 15 s, so the bots
        keep building if a spot can't be reached) */
     ULONGLONG tnow = GetTickCount64();
+    static ULONGLONG build_until[8];
+    if (tnow < build_until[i]) goto build;   /* arrived: build around here for a few seconds */
     if (!g_bot_has_goal[i])
     {
         g_bot_goal[i] = g_spots[g_spot_next[i] % g_nspots];
@@ -1756,6 +1758,8 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     }
     if (g_bot_has_goal[i] == 1 && pawn_dist2(pawn, g_bot_goal[i]) > 500.f * 500.f && tnow < g_bot_goal_since[i] + 15000) return;
     g_bot_has_goal[i] = 0;
+    build_until[i] = tnow + 4000;
+build:
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
         vec3 v0 = g_spots[g_spot_next[i]++ % g_nspots], v;
