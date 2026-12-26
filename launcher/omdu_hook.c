@@ -191,7 +191,7 @@ static const wchar_t *g_stats[] = {
     /* who each player entry belongs to (Sabotage games hold many besides the players) */
     L"RPlayerReplicationInfo Owner", L"RPlayerReplicationInfo PlayerIndex",
     /* hero passives at the end (the peaks are written separately) */
-    L"RPlayerReplicationInfo PassiveStacks", L"RPlayerReplicationInfo AncestorSoulCount",
+    L"RPlayerReplicationInfo PassiveStacks", L"RPlayerReplicationInfo AncestorSoulCount", L"RPlayerReplicationInfo PassiveStackInfos",
 };
 
 /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush() (vtable +0x38 and
@@ -1947,8 +1947,8 @@ build:
  * hero's passive: Hogarth's ANGRY!, Bloodspike's Bloodbath) and AncestorSoulCount (Oziel's souls); the
  * highest seen is written with the stats as PeakPassiveStacks / PeakAncestorSoulCount. */
 static void *g_peak_gri;
-static struct { void *pri; int stacks, souls; } g_peaks[24];
-static int g_npeaks, g_off_pstacks = -2, g_off_souls = -2;
+static struct { void *pri; int stacks, souls, info[2]; } g_peaks[24];
+static int g_npeaks, g_off_pstacks = -2, g_off_souls = -2, g_off_pinfo = -2;
 
 static void peaks_setup(void *gri)
 {
@@ -1972,10 +1972,12 @@ static void peaks_check(void)
     {
         void *pri = pris[i];
         if (!pri) continue;
-        if (g_off_pstacks == -2) { g_off_pstacks = find_prop(pri, L"PassiveStacks"); g_off_souls = find_prop(pri, L"AncestorSoulCount"); }
+        if (g_off_pstacks == -2) { g_off_pstacks = find_prop(pri, L"PassiveStacks"); g_off_souls = find_prop(pri, L"AncestorSoulCount"); g_off_pinfo = find_prop(pri, L"PassiveStackInfos"); }
         int st = g_off_pstacks > 0 ? *(int32_t *)((uint8_t *)pri + g_off_pstacks) : 0, so = g_off_souls > 0 ? *(int32_t *)((uint8_t *)pri + g_off_souls) : 0;
         int k = 0; while (k < g_npeaks && g_peaks[k].pri != pri) k++;
-        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_npeaks++; }
+        if (k == g_npeaks) { if (g_npeaks >= 24) continue; g_peaks[k].pri = pri; g_peaks[k].stacks = 0; g_peaks[k].souls = 0; g_peaks[k].info[0] = g_peaks[k].info[1] = 0; g_npeaks++; }
+        /* PassiveStackInfos[2]: { TemplateHolder PassiveObject (8 bytes); int StackCount } */
+        for (int q = 0; q < 2 && g_off_pinfo > 0; q++) { int c = *(int32_t *)((uint8_t *)pri + g_off_pinfo + q * 16 + 8); if (c > g_peaks[k].info[q]) g_peaks[k].info[q] = c; if (c > g_peaks[k].stacks) g_peaks[k].stacks = c; }
         if (st > g_peaks[k].stacks) g_peaks[k].stacks = st;
         if (so > g_peaks[k].souls) g_peaks[k].souls = so;
     }
@@ -1989,6 +1991,8 @@ static void peaks_write(void *glog)
         char nm[64]; obj_name(g_peaks[k].pri, nm, sizeof nm);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStacks = %d", k, nm, g_peaks[k].stacks);
         logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakAncestorSoulCount = %d", k, nm, g_peaks[k].souls);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStackInfo0 = %d", k, nm, g_peaks[k].info[0]);
+        logf(glog, L"%d) RPlayerReplicationInfo PersistentLevel.%hs.PeakPassiveStackInfo1 = %d", k, nm, g_peaks[k].info[1]);
     }
 }
 

@@ -93,7 +93,7 @@ public static class Achievements
         new(1027, H, "ico_ach_midnight_prowl", 30),
         new(1028, H, "ico_ach_stinkeye_orbs", 250),
         new(1029, H, "ico_ach_zoey_secondary", 1_000),
-        new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakAncestorSoulCount", "Oziel"),   // soul stacks in 1 match (hook: highest AncestorSoulCount)
+        new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakPassiveStacks", "Oziel"),   // soul stacks in 1 match (hook: highest passive stack count)
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
         new(1032, K, "ico_ach_minion_hazards", 1_000),
         new(1033, K, "ico_ach_enviromental_5k", 5_000),
@@ -112,7 +112,7 @@ public static class Achievements
         new(1047, I, "ico_ach_endless_wave_35", 35, Track.EndlessWaves),
         new(1048, I, "ico_ach_endless_wave_45", 45, Track.EndlessWaves, Title: TitleEndless),
         new(1049, H, "ico_ach_oziel_secondary", 1_000),
-        new(1050, H, "ico_ach_oziel_passive", 2_000, Track.BestInMatch, "PeakAncestorSoulCount", "Oziel"),
+        new(1050, H, "ico_ach_oziel_passive", 2_000, Track.BestInMatch, "PeakPassiveStacks", "Oziel"),
         new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
         new(1052, H, "ico_ach_tundra_e", 5_000),
         new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
