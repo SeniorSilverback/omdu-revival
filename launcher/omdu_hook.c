@@ -70,9 +70,41 @@ static void logf_(const char *fmt, ...)
     fclose(f);
 }
 
-/* The game links X3DAudio; the original hook leaves these empty too. */
-__declspec(dllexport) void WINAPI X3DAudioCalculate(void) {}
-__declspec(dllexport) void WINAPI X3DAudioInitialize(void) {}
+/* The game links X3DAudio, which works out how loud each 3D sound is in each speaker. The original
+ * hook left both functions empty, which leaves positioned sounds (voices, the announcer) at zero
+ * volume. They are passed on to Windows' own x3daudio1_7.dll (DirectX June 2010, installed with the
+ * game) when it is there; without it they stay empty, as before. */
+typedef void (WINAPI *x3d_init_t)(UINT32 speakers, float speed_of_sound, void *instance);
+typedef void (WINAPI *x3d_calc_t)(const void *instance, const void *listener, const void *emitter, UINT32 flags, void *dsp);
+static x3d_init_t g_x3d_init;
+static x3d_calc_t g_x3d_calc;
+static volatile LONG g_x3d_tried;
+
+static void x3d_load(void)
+{
+    if (InterlockedExchange(&g_x3d_tried, 1)) return;
+    wchar_t path[MAX_PATH];
+    UINT n = GetSystemDirectoryW(path, MAX_PATH);
+    if (!n || n > MAX_PATH - 20) return;
+    wcscat(path, L"\\x3daudio1_7.dll");
+    HMODULE m = LoadLibraryW(path);
+    if (!m) { logf_("3D audio: %ls not found (DirectX June 2010 not installed?); voices may be silent", path); return; }
+    g_x3d_calc = (x3d_calc_t)GetProcAddress(m, "X3DAudioCalculate");
+    g_x3d_init = (x3d_init_t)GetProcAddress(m, "X3DAudioInitialize");
+    logf_("3D audio: using %ls (%s)", path, g_x3d_calc && g_x3d_init ? "ok" : "missing functions");
+    if (!g_x3d_calc || !g_x3d_init) g_x3d_calc = NULL, g_x3d_init = NULL;
+}
+
+__declspec(dllexport) void WINAPI X3DAudioInitialize(UINT32 speakers, float speed_of_sound, void *instance)
+{
+    x3d_load();
+    if (g_x3d_init) g_x3d_init(speakers, speed_of_sound, instance);
+}
+
+__declspec(dllexport) void WINAPI X3DAudioCalculate(const void *instance, const void *listener, const void *emitter, UINT32 flags, void *dsp)
+{
+    if (g_x3d_calc) g_x3d_calc(instance, listener, emitter, flags, dsp);
+}
 
 #define AT(type, ptr, off) (*(type *)((uint8_t *)(ptr) + (off)))
 #define VFUNC(obj, off)    AT(void *, AT(void *, obj, 0), off)
