@@ -131,7 +131,7 @@ public static class Dedicated
                 if (bots > 0) Log.Info($"Lobby {m.LobbyId}: {s.Name} gets {bots} test bot(s)");
                 // Sabotage: the other team's bots can't use cards, so this server's hook spawns that many
                 // of the match's wave cards a round for them.
-                int incoming = m.Sabotage ? GameLaunch.OtherTeamBots(leadersTeam) : 0;
+                int incoming = m.Sabotage ? GameLaunch.OtherTeamBots(leadersTeam) * 2 : 0;   // two minion cards per bot (spells can't be sent yet)
                 File.WriteAllText(Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", $"omdu_botwaves_{s.Port}.txt"), $"{incoming}\r\n");
                 if (incoming > 0) Log.Info($"Lobby {m.LobbyId}: {s.Name} gets {incoming} wave card(s) a round from the other team's bots");
                 GameLaunch.SetPlayerCount(Math.Max(1, s.Members.Count + bots));
