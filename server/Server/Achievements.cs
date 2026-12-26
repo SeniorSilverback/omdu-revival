@@ -125,8 +125,8 @@ public static class Achievements
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
         new(1061, H, "ico_ach_hogarth_passive", 50),
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
-        new(1063, H, "ico_ach_blackpaw_passive", 1_000, Track.HeroLifetime, "KillSt_Armor", "Blackpaw"),   // wounded: Wound the Prey is an armor debuff (+damage taken)
-        new(1064, H, "ico_ach_blackpaw_secondary", 1_000, Track.HeroLifetime, "TertiaryAbilityUseCount", "Blackpaw"),   // Pounce (double-tap Space: his third ability slot)
+        new(1063, H, "ico_ach_blackpaw_passive", 1_000),   // Wound the Prey isn't one of the game's debuff types
+        new(1064, H, "ico_ach_blackpaw_secondary", 1_000),   // Pounce (double-tap Space) isn't in any counter the game reports
         new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500),
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
