@@ -1013,12 +1013,61 @@ static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
 
+/* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
+ * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
+ * list (omdu_sabotage.txt) and picks two of them, through the same PRI functions the game's picker
+ * ends in (SetRolledConsumables, SetPickedConsumables). */
+static char g_bot_cards[48][64];
+static int g_bot_ncards, g_off_wavecount = -1, g_bot_last_wave = -1, g_off_ctrl_pri = -1;
+typedef struct { wchar_t *data; int32_t num, max; } FStringW;
+
 static void bots_setup(void *gri)
 {
     uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
     if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* bots run where the game runs */
     g_off_gamestate = find_prop(gri, L"CurGameState");
+    g_off_wavecount = find_prop(gri, L"WaveCount");
     if (g_off_gamestate > 0) g_bot_gri = gri;
+    FILE *f = fopen(g_sab_file, "r");
+    if (!f) return;
+    char line[128];
+    int first = 1;
+    while (fgets(line, sizeof line, f) && g_bot_ncards < 48)
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        if (first) { first = 0; if (strncmp(line, "OMDUSab", 7)) break; continue; }   /* not a Sabotage match */
+        if (line[0] && line[0] != '#') snprintf(g_bot_cards[g_bot_ncards++], 64, "%s", line);
+    }
+    fclose(f);
+}
+
+static void bot_cards(void *bot, int wave)
+{
+    if (g_bot_ncards < 2) return;
+    if (g_off_ctrl_pri < 0) g_off_ctrl_pri = find_prop(bot, L"PlayerReplicationInfo");
+    void *pri = g_off_ctrl_pri > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pri) : 0;
+    if (!pri) return;
+    void *rolled_fn = find_func(pri, L"SetRolledConsumables"), *picked_fn = find_func(pri, L"SetPickedConsumables");
+    if (!rolled_fn || !picked_fn) { logf_("bots: no consumable functions"); return; }
+    static wchar_t text[6][64];
+    static FStringW strs[6];
+    int idx[6], n = g_bot_ncards < 6 ? g_bot_ncards : 6;
+    for (int k = 0; k < n; k++)
+    {
+        int again;
+        do { idx[k] = rand() % g_bot_ncards; again = 0; for (int j = 0; j < k; j++) if (idx[j] == idx[k]) again = 1; } while (again);
+        swprintf(text[k], 64, L"%hs", g_bot_cards[idx[k]]);
+        strs[k].data = text[k]; strs[k].num = (int32_t)wcslen(text[k]) + 1; strs[k].max = strs[k].num;
+    }
+    uint8_t parms[256] = {0};
+    TArray *arr = (TArray *)parms;   /* SetRolledConsumables(const out array<string>) */
+    arr->data = strs; arr->num = n; arr->max = n;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, rolled_fn, parms, 0);
+    memset(parms, 0, sizeof parms);   /* SetPickedConsumables(bool, bool, const out array<string>): bools 4 bytes each */
+    arr = (TArray *)(parms + 8);
+    arr->data = strs; arr->num = 2; arr->max = 2;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, picked_fn, parms, 0);
+    logf_("bots: wave %d, a bot sends %hs and %hs", wave, g_bot_cards[idx[0]], g_bot_cards[idx[1]]);
 }
 
 static void bots_check(void)
@@ -1029,11 +1078,15 @@ static void bots_check(void)
     if (now < next) return;
     next = now + 1000;
     if (((uint8_t *)g_bot_gri)[g_off_gamestate] != 2) return;
+    int wave = g_off_wavecount > 0 ? *(int32_t *)((uint8_t *)g_bot_gri + g_off_wavecount) : -1;
+    int new_wave = g_bot_ncards >= 2 && wave != g_bot_last_wave;
+    g_bot_last_wave = wave;
     for (int i = 0; i < 8; i++)
     {
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
         void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!bot) continue;
+        if (new_wave) bot_cards(bot, wave);
         if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
         void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
         if (!pawn || g_bot_done[i] == pawn) continue;
