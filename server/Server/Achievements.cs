@@ -153,7 +153,7 @@ public static class Achievements
         new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
         new(1089, H, "ico_ach_ivy_secondary", 5_000),
         new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
-        new(1091, H, "ico_ach_Zoey_Pet_Kills", 500),
+        new(1091, H, "ico_ach_Zoey_Pet_Kills", 500, Track.HeroLifetime, "KillBy_RApprenticeFamiliar*", "Zoey"),   // Feebee's shots (RApprenticeFamiliarSeekingProjectile<School>)
         new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)
         new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100, Track.HeroLifetime, "PrimaryAbilityUseCount", "Blackpaw"),   // Call to the Beyond (Q), one per use
         new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
