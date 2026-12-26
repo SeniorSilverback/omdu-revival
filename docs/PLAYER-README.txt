@@ -191,8 +191,9 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player
   unlockheroes <name or number>   unlock every hero for a player
   resetachievement <id> <name or number>   clear one achievement's progress for a player
-  bots <yours> [theirs]           test: bot players in the next matches, on your team and the
-                                  other Sabotage team (bots 0 = off; experimental)
+  bots <yours> [theirs] [skill]   test: bot players in the next matches, on your team and the
+                                  other Sabotage team, at the game's bot difficulty 0-5
+                                  (default 1; bots 0 = off; experimental)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account

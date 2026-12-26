@@ -115,13 +115,14 @@ public static class Admin
             }
             case "bots":
             {
-                int theirs = 0;
-                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int n) || n < 0 || n > 4 || (w.Length > 2 && (!int.TryParse(w[2], out theirs) || theirs < 0 || theirs > 4)))
-                    return new() { "Use: bots <your team> [other Sabotage team], 0-4 each (bots 0 = off)" };
-                GameLaunch.TestBots = n; GameLaunch.TestBotsTheirs = theirs;
-                Log.Info($"Test bots set to {n} + {theirs} by {by}");
+                int theirs = 0, skill = GameLaunch.BotDifficulty;
+                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int n) || n < 0 || n > 4 || (w.Length > 2 && (!int.TryParse(w[2], out theirs) || theirs < 0 || theirs > 4))
+                    || (w.Length > 3 && (!int.TryParse(w[3], out skill) || skill < 0 || skill > 5)))
+                    return new() { "Use: bots <your team> [other Sabotage team] [difficulty 0-5], 0-4 bots each (bots 0 = off)" };
+                GameLaunch.TestBots = n; GameLaunch.TestBotsTheirs = theirs; GameLaunch.BotDifficulty = skill;
+                Log.Info($"Test bots set to {n} + {theirs}, difficulty {skill}, by {by}");
                 return new() { n + theirs == 0 ? "No test bots in the next matches."
-                    : $"The next matches get {n} test bot(s) on your team" + (theirs > 0 ? $" and {theirs} on the other Sabotage team." : ".") };
+                    : $"The next matches get {n} test bot(s) on your team" + (theirs > 0 ? $" and {theirs} on the other Sabotage team" : "") + $", difficulty {skill}." };
             }
             case "resetachievement":
             {

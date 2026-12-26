@@ -150,6 +150,9 @@ public static class GameLaunch
     // team, and on the other Sabotage team. BotIds are the bot characters written for the last launch
     // (yours first).
     public static int TestBots, TestBotsTheirs;
+    // The game's bot skill ([SpitfireGame.RServerManager] BotDifficulty; the game picks its
+    // RBotDifficultySettings by it). Unset in the game's own config, so 0; DK's OMDUWorld ran bots at 1.
+    public static int BotDifficulty = 1;
     private static readonly List<string> BotIds = new();
 
     // Which bots a game server spawns: written to DefaultGame.ini just before that server starts
@@ -318,6 +321,7 @@ public static class GameLaunch
             string defaultGame = Path.Combine(config, "DefaultGame.ini");
             Backup(defaultGame);
             Ini.ReplaceSection(defaultGame, "SpitfireGame.RGameState", BotIds.Take(TestBots).Select(id => ".DebugBotPlayerIDs=" + id).ToList());   // match servers: per server, see SetServerBots
+            Ini.SetKeys(defaultGame, "SpitfireGame.RServerManager", new Dictionary<string, string> { ["BotDifficulty"] = BotDifficulty.ToString() });
             if (chaosIni.Count > 0) Ini.SetKeys(defaultGame, ReplicationSection, chaosIni);
             Ini.SetKeys(defaultGame, ReplicationSection, new Dictionary<string, string>
             {

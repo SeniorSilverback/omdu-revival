@@ -871,6 +871,16 @@ static void obj_name(void *obj, char *out, size_t n)
     if (num > 0) { size_t l = strlen(out); snprintf(out + l, n - l, "_%d", num - 1); }
 }
 
+/* obj_name for a pointer read from a field whose type isn't known: only if it points into readable memory. */
+static void safe_obj_name(uint64_t raw, char *out, size_t n)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    snprintf(out, n, "-");
+    if (raw > 0x10000 && !(raw & 7) && VirtualQuery((void *)raw, &mi, sizeof mi) && mi.State == MEM_COMMIT
+        && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && raw + 0x60 <= (uint64_t)mi.BaseAddress + mi.RegionSize)
+        obj_name((void *)raw, out, n);
+}
+
 static void class_name(void *obj, char *out, size_t n)
 {
     snprintf(out, n, "None");
@@ -1263,6 +1273,44 @@ static void bots_check(void)
         memcpy(parms, &pawn, sizeof pawn);
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
         logf_("bots: %ls got its hero behaviours", nm);
+        /* Which skill the game gave it ([SpitfireGame.RServerManager] BotDifficulty picks an
+           RBotDifficultySettings): whatever difficulty fields the controller has, logged once. */
+        {
+            static const wchar_t *dp[] = { L"DifficultySettings", L"BotDifficultySettings", L"mDifficultySettings", L"CurrentDifficultySettings",
+                                           L"BotDifficulty", L"Difficulty", L"mDifficulty", L"Skill" };
+            for (int k = 0; k < 8; k++)
+            {
+                int o = find_prop(bot, dp[k]);
+                if (o < 0) continue;
+                uint64_t raw = *(uint64_t *)((uint8_t *)bot + o);
+                char on[64] = "-";
+                if (k < 4) safe_obj_name(raw, on, sizeof on);
+                logf_("bots: %ls %ls = %#llx (%d) %s", nm, dp[k], (unsigned long long)raw, (int)(uint32_t)raw, on);
+            }
+            /* The skill levels there are: RAIBlackboard.GetBotDifficultySettingsForStarLevel(n) for
+               n = 0..6, asked once, of a real blackboard only (never the class default). */
+            static int asked;
+            void *bb = asked++ ? 0 : ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RAIBlackboard_0", 0);
+            void *gf = bb ? find_func(bb, L"GetBotDifficultySettingsForStarLevel") : 0;
+            if (asked == 1) logf_("bots: blackboard %p, GetBotDifficultySettingsForStarLevel %p", bb, gf);
+            if (gf)
+            {
+                int p_ret = fn_parm_off(gf, L"ReturnValue"), p_lvl = -1;
+                static const wchar_t *pn[] = { L"StarLevel", L"InStarLevel", L"inStarLevel", L"Level", L"Stars" };
+                for (int k = 0; k < 5 && p_lvl < 0; k++) p_lvl = fn_parm_off(gf, pn[k]);
+                if (p_lvl < 0 && p_ret != 0) p_lvl = 0;
+                logf_("bots: difficulty lookup parms: level at %d, result at %d", p_lvl, p_ret);
+                if (p_ret >= 0 && p_lvl >= 0 && p_ret < 96)
+                    for (int lv = 0; lv <= 6; lv++)
+                    {
+                        uint8_t q[128] = {0};
+                        *(int32_t *)(q + p_lvl) = lv;
+                        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bb, gf, q, 0);
+                        char dn[64]; safe_obj_name(*(uint64_t *)(q + p_ret), dn, sizeof dn);
+                        logf_("bots: difficulty for star level %d: %s", lv, dn);
+                    }
+            }
+        }
         /* defend: RBotRBRoleDefense claims a lane and fights its minions; the Siege attack role
            (RBotRBRoleOffense, march to the front) is switched off */
         {
