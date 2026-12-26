@@ -1995,31 +1995,31 @@ static void peaks_check(void)
         static int off_ari = -2, off_acnt = -2, off_ad = -2, logged_act;
         if (off_ari == -2) off_ari = find_prop(pri, L"ARIArray");
         TArray *aa = off_ari > 0 ? (TArray *)((uint8_t *)pri + off_ari) : 0;
-        static ULONGLONG ari_log_at; static int ari_logs;
-        int dump = k == 0 && now >= ari_log_at && ari_logs < 30;
-        if (dump) { ari_log_at = now + 10000; ari_logs++; logf_("peaks: %d buffs on the HUD list", aa ? aa->num : -1); }
+        /* Each stack is its own entry (28 entries of SecondarySelfBuff_Bloodspike for 22 Bloodbath, give
+           or take the other buffs), so the stacks are the copies of one buff: the biggest group by
+           mActionData. Or a single entry's ActionCount, for buffs that count in place. */
         static int off_cur = -2;
-        for (int q = 0; aa && q < aa->num && q < 32 && aa->data; q++)
+        void *grp[32]; int gn[32], ng = 0;
+        for (int q = 0; aa && q < aa->num && q < 64 && aa->data; q++)
         {
             void *ari = ((void **)aa->data)[q];
             if (!ari) continue;
             if (off_acnt == -2) { off_acnt = find_prop(ari, L"ActionCount"); off_ad = find_prop(ari, L"mActionData"); off_cur = find_prop(ari, L"mCurrentCount"); }
-            if (dump)
-            {
-                void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0; char an[64]; obj_name(ad, an, sizeof an);
-                logf_("peaks:   %s count %d current %d shows %d", an, off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : -1,
-                      off_cur > 0 ? *(int32_t *)((uint8_t *)ari + off_cur) : -1, read_bool(ari, L"mShowStackCount"));
-            }
+            void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0;
             int c = off_acnt > 0 ? *(int32_t *)((uint8_t *)ari + off_acnt) : 0;
-            if (c <= 1 || c >= 100000 || read_bool(ari, L"mShowStackCount") != 1) continue;
-            if (c > g_peaks[k].act)
-            {
-                g_peaks[k].act = c;
-                void *ad = off_ad > 0 ? *(void **)((uint8_t *)ari + off_ad) : 0;
-                char an[64]; obj_name(ad, an, sizeof an);
-                if (logged_act++ < 12) logf_("peaks: %d stacks of %s", c, an);
-            }
+            if (c > 1 && c < 100000 && c > g_peaks[k].act) g_peaks[k].act = c;
+            if (!ad) continue;
+            int g = 0; while (g < ng && grp[g] != ad) g++;
+            if (g == ng) { if (ng >= 32) continue; grp[ng] = ad; gn[ng++] = 0; }
+            gn[g]++;
         }
+        for (int g = 0; g < ng; g++)
+            if (gn[g] > 1 && gn[g] > g_peaks[k].act)
+            {
+                g_peaks[k].act = gn[g];
+                char an[64]; obj_name(grp[g], an, sizeof an);
+                if (logged_act++ < 40 && gn[g] % 5 == 0) logf_("peaks: %d stacks of %s", gn[g], an);
+            }
         /* the hero's passive stacks (Bloodspike's Bloodbath, Hogarth's ANGRY!): RPawnPlayer.PassiveStacks
            and each of RPawnPlayer.Passives[].Stacks (RPlayerPassive) */
         static int off_hps = -2, off_hpl = -2, off_pst = -2;
