@@ -1713,7 +1713,13 @@ static float pawn_dist2(void *pawn, vec3 v)
 /* Bots fight: during a wave, each bot follows the nearest live minion within 4000 of its rift (the
  * same move-to behaviour, following the actor), so its own attack behaviours (MeleeAttack,
  * RangedAttack) have something in reach. Returns 1 while it is fighting. */
-static void *g_bot_fighting[8];
+static void *g_bot_fighting[8], *g_bot_atk[8];
+static void bot_release(int i)
+{
+    void *a = g_bot_atk[i]; if (!a) return;
+    void *rel = find_func(a, L"ReleaseTrigger"); uint8_t q[16] = {0};
+    if (rel) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(a, rel, q, 0);
+}
 static int bot_fight(int i, void *bot, void *pawn)
 {
     int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
@@ -1742,17 +1748,6 @@ static int bot_fight(int i, void *bot, void *pawn)
         }
     }
     static int firing[8];
-    void *sf = find_func(pawn, L"StartFire"), *stf = find_func(pawn, L"StopFire");
-    static int diag;
-    if (!diag++)
-    {
-        int ow = find_prop(pawn, L"Weapon");
-        void *w = ow > 0 ? *(void **)((uint8_t *)pawn + ow) : 0;
-        static const wchar_t *names[] = { L"StartFire", L"StopFire", L"BotFire", L"Fire", L"BeginFire", L"StartUse", L"FireAmmunition", L"SetRotation", L"SetFocalPoint" };
-        for (int k = 0; k < 9; k++)
-            logf_("bots: %ls: pawn %p, controller %p, weapon %p", names[k], find_func(pawn, names[k]), find_func(bot, names[k]), w ? find_func(w, names[k]) : 0);
-        char wn[64]; class_name(w, wn, sizeof wn); logf_("bots: the bot's weapon is %p (%s), Weapon prop %d", w, wn, ow);
-    }
     if (g_bot_on_break == 1) best = 0;   /* build phase: no fighting */
     /* stick with the current target while it is still a live minion in our base */
     if (best && g_bot_fighting[i] && g_bot_fighting[i] != best)
@@ -1777,7 +1772,8 @@ static int bot_fight(int i, void *bot, void *pawn)
     if (!best)
     {
         g_bot_fighting[i] = 0;
-        if (firing[i] && stf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, stf, q, 0); firing[i] = 0; }
+        if (firing[i]) bot_release(i);
+        firing[i] = 0;
         /* during a wave, with nothing to chase: wait at a guard post on the route ~2000 in front of
            the rift (a walked/route spot), so the bot is close when minions come */
         static int guarding[8];
@@ -1804,10 +1800,29 @@ static int bot_fight(int i, void *bot, void *pawn)
             void *sr = find_func(pawn, L"SetRotation");
             if (sr) { uint8_t q[16] = {0}; memcpy(q, rot, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sr, q, 0);
                       ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, find_func(bot, L"SetRotation") ? find_func(bot, L"SetRotation") : sr, q, 0); }
-            if (!firing[i] && sf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sf, q, 0); firing[i] = 1;
-                                    static int lg; if (lg++ < 4) logf_("bots: bot %d attacks (StartFire %p)", i, sf); }
+            /* the bot's own attack behaviour pulls the trigger with its item and fire mode
+               (RBotResponsiveBehavior.PullTrigger / ReleaseTrigger); aim at it first */
+            void *atk = 0;
+            int orb = find_prop(bot, L"ResponsiveBehaviors");
+            TArray *ra = orb > 0 ? (TArray *)((uint8_t *)bot + orb) : 0;
+            for (int k = 0; ra && k < ra->num && ra->data && !atk; k++)
+            {
+                void *rb = ((void **)ra->data)[k]; char cn[64]; class_name(rb, cn, sizeof cn);
+                if (strstr(cn, "MeleeAttack") || strstr(cn, "RangedAttack") || strstr(cn, "PrimaryAttack")) atk = rb;
+            }
+            void *fp = find_func(bot, L"SetFocalPoint");
+            if (fp) { uint8_t q[32] = {0}; memcpy(q, mp, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fp, q, 0); }
+            if (atk)
+            {
+                void *rel = find_func(atk, L"ReleaseTrigger"), *pull = find_func(atk, L"PullTrigger");
+                uint8_t q[16] = {0};
+                if (rel && firing[i]) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, rel, q, 0);
+                if (pull) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, pull, q, 0);
+                if (!firing[i]) { static int lg; char cn[64]; class_name(atk, cn, sizeof cn); if (lg++ < 4) logf_("bots: bot %d attacks with %s (pull %p)", i, cn, pull); }
+                firing[i] = 1; g_bot_atk[i] = atk;
+            }
         }
-        else if (firing[i] && stf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, stf, q, 0); firing[i] = 0; }
+        else { if (firing[i]) bot_release(i); firing[i] = 0; }
     }
     if (best != g_bot_fighting[i])
     {
