@@ -1135,7 +1135,9 @@ static void *card_spawn_wave_data(const wchar_t *card)
 static char g_botwaves_file[MAX_PATH];
 static int g_botwaves = -1;
 
-static void spawn_bot_waves(int wave)
+static int read_bool(void *obj, const wchar_t *name);
+/* Returns 0 while no warcamp is open (the waves wait, as RAEInstSpawnWave.SendWave does), else 1. */
+static int spawn_bot_waves(int wave)
 {
     if (g_botwaves < 0)
     {
@@ -1144,11 +1146,21 @@ static void spawn_bot_waves(int wave)
         if (f) { if (fscanf(f, "%d", &g_botwaves) != 1) g_botwaves = 0; fclose(f); }
         if (g_botwaves > 0) logf_("bots: the other team's bots send %d wave card(s) a round", g_botwaves);
     }
-    if (g_botwaves <= 0 || g_bot_ncards < 1) return;
+    if (g_botwaves <= 0 || g_bot_ncards < 1) return 1;
     scan_rifts();
     void *rifts[16]; int nr = 0;
-    for (int i = 0; i < g_nrifts; i++) if (g_rift_wc[i]) rifts[nr++] = g_rifts[i];
-    if (!nr) { logf_("bots: no warcamps to send waves from"); return; }
+    for (int i = 0; i < g_nrifts; i++)
+    {
+        if (!g_rift_wc[i]) continue;
+        /* open (RWarcampOpenState 3 or 4) and past its initial spawn delay, like SendWave */
+        void *os = find_func(g_rifts[i], L"DetermineOpenState");
+        int state = -1;
+        if (os) { uint8_t q[16] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_rifts[i], os, q, 0); int o = fn_parm_off(os, L"ReturnValue"); if (o >= 0) state = q[o]; }
+        if (state != 3 && state != 4) continue;
+        if (read_bool(g_rifts[i], L"InitialSpawnDelayActive") == 1) continue;
+        rifts[nr++] = g_rifts[i];
+    }
+    if (!nr) return 0;   /* none open yet: try again next second */
     for (int k = 0, tries = 0; k < g_botwaves && tries < 40; tries++)
     {
         const char *card = g_bot_cards[rand() % g_bot_ncards];
@@ -1161,10 +1173,10 @@ static void spawn_bot_waves(int wave)
         if (!wc) { if (tries < 6) logf_("bots: %ls has no waveClass (prop %d)", path, o_wc); continue; }
         void *rift = rifts[rand() % nr];
         void *fn = find_func(rift, L"ForceSpawnWave");
-        if (!fn) { logf_("bots: no ForceSpawnWave"); return; }
+        if (!fn) { logf_("bots: no ForceSpawnWave"); return 1; }
         int p_wc = fn_parm_off(fn, L"waveClass"), p_lvl = fn_parm_off(fn, L"cardLevel"), p_seg = fn_parm_off(fn, L"extraSegment"),
             p_pid = fn_parm_off(fn, L"remotePlayerID"), p_cid = fn_parm_off(fn, L"RemoteConsumableID");
-        if (p_wc < 0 || p_lvl < 0) { logf_("bots: ForceSpawnWave parameters not found"); return; }
+        if (p_wc < 0 || p_lvl < 0) { logf_("bots: ForceSpawnWave parameters not found"); return 1; }
         uint8_t parms[256] = {0};
         *(void **)(parms + p_wc) = wc; *(int32_t *)(parms + p_lvl) = 0;
         if (p_seg >= 0 && o_seg > 0) *(void **)(parms + p_seg) = *(void **)((uint8_t *)data + o_seg);
@@ -1175,6 +1187,7 @@ static void spawn_bot_waves(int wave)
         logf_("bots: wave %d, the other team sends %s (from %s)", wave, card, rn);
         k++;
     }
+    return 1;
 }
 
 /* Bots earn no kill coin (they hardly kill), so they get coin to build with: 1500 at the start and
@@ -1206,12 +1219,15 @@ static void bots_check(void)
     int round_coin = 0;
     if (wave != g_bot_last_wave)
     {
-        spawn_at = now + 40000;
+        spawn_at = now + 15000;   /* then as soon as a warcamp is open */
         round_coin = g_bot_last_wave < 0 ? 3000 : 1000 + 250 * wave;
         for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); }
     }
     g_bot_last_wave = wave;
-    if (spawn_at && now >= spawn_at) { spawn_at = 0; if (g_bot_ncards >= 1) spawn_bot_waves(wave + 1); }
+    if (spawn_at && now >= spawn_at)
+    {
+        if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1) || now > spawn_at + 120000) spawn_at = 0;   /* sent, or gave up */
+    }
     for (int i = 0; i < 8; i++)
     {
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
