@@ -1272,7 +1272,7 @@ static void bots_check(void)
         if (g_bot_done[i] == pawn)
         {
             if (g_bot_trap_tick[i]++ % 3 == 0) bot_place_guardian(i, bot);
-            if (g_bot_on_break != 1) continue;   /* a wave: the bot's own hunt behaviour fights */
+            if (bot_fight(i, bot, pawn)) continue;   /* minions in our base during a wave: fight */
             for (int t = 0; t < 3; t++) bot_place_trap(i, bot, pawn);
             continue;
         }
@@ -1283,24 +1283,6 @@ static void bots_check(void)
         memcpy(parms, &pawn, sizeof pawn);
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
         logf_("bots: %ls got its hero behaviours", nm);
-        /* fight: the game's own hunt behaviour (RBotRBHuntTarget), told to hunt the 'Minion' game type
-           (GameTypesToHunt, empty by default), so the bot's own AI chases and attacks minions. The list
-           points at the hook's own memory (only read), cleared again at the end of the match. */
-        {
-            static uint64_t minion_name;
-            if (!minion_name) ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&minion_name, L"Minion", 1, 1);
-            void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"SpitfireGame.RBotRBHuntTarget", 0);
-            void *add = find_func(bot, L"InitializeResponsiveBehavior");
-            void *hunt = 0;
-            if (cls && add) { uint8_t q[32] = {0}; *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) hunt = *(void **)(q + o); }
-            int og = hunt ? find_prop(hunt, L"GameTypesToHunt") : -1;
-            if (og > 0 && g_nhunts < 8)
-            {
-                TArray *ta = (TArray *)((uint8_t *)hunt + og);
-                if (!ta->num) { ta->data = &minion_name; ta->num = 1; ta->max = 1; g_hunts[g_nhunts++] = ta; }
-            }
-            logf_("bots: %ls hunts minions (behaviour %p, list at %d)", nm, hunt, og);
-        }
         /* defend: RBotRBRoleDefense claims a lane and fights its minions; the Siege attack role
            (RBotRBRoleOffense, march to the front) is switched off */
         {
