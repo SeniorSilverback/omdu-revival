@@ -990,8 +990,10 @@ static void kills_setup(void *gri)
     logf_("kills: counting (OnKillEarned was %p)", (void *)cur);
 }
 
+static void save_walk_file(void);
 static void kills_write(void *glog)
 {
+    save_walk_file();
     if (!g_oke_orig) return;
     logf_t logf = (logf_t)(g_base + RVA_LOGF);
     for (int i = 0; i < g_nkills; i++)
@@ -1295,6 +1297,7 @@ typedef struct { float x, y, z; } vec3;
 static vec3 g_spots[240];
 static int g_nspots = -1, g_spot_next[8], g_traps_placed[8], g_trap_rb_next[8];
 
+static int load_walk_file(float (*pts)[3], int max);
 static int spot_cmp_d(const void *a, const void *b) { float d = ((const float *)a)[3] - ((const float *)b)[3]; return d < 0 ? -1 : d > 0; }
 
 static void find_spots(void)
@@ -1347,6 +1350,20 @@ static void find_spots(void)
     }
     qsort(all, n, sizeof all[0], spot_cmp_d);
     for (int k = 0; k < n && g_nspots < 240; k++) { g_spots[g_nspots].x = all[k][0]; g_spots[g_nspots].y = all[k][1]; g_spots[g_nspots].z = all[k][2]; g_nspots++; }
+    {
+        static float fp[400][3];
+        int nf = load_walk_file(fp, 400);
+        if (nf >= 12)
+        {
+            static float srt[400][4];
+            for (int j = 0; j < nf; j++) { float ddx = fp[j][0] - rl.x, ddy = fp[j][1] - rl.y; srt[j][0] = fp[j][0]; srt[j][1] = fp[j][1]; srt[j][2] = fp[j][2]; srt[j][3] = ddx * ddx + ddy * ddy; }
+            qsort(srt, nf, sizeof srt[0], spot_cmp_d);
+            g_nspots = 0;
+            for (int j = 0; j < nf && g_nspots < 240; j++) { g_spots[g_nspots].x = srt[j][0]; g_spots[g_nspots].y = srt[j][1]; g_spots[g_nspots].z = srt[j][2]; g_nspots++; }
+            logf_("bots: %d trap spots from where minions walked in earlier matches", g_nspots);
+            return;
+        }
+    }
     logf_("bots: %d trap spots from %d points along the lanes (rift at %.0f %.0f %.0f)", g_nspots, n, rl.x, rl.y, rl.z);
 }
 
@@ -1413,9 +1430,48 @@ static int surface_spot(void *pawn, vec3 v, int surface, int turn, vec3 *out)
     return 0;
 }
 
+/* Walked spots are kept per map (omdu_botspots_<map>.txt next to SpitfireGame.exe; both servers add
+   theirs at the end of a match), so the next match on that map builds on the real route from round 1. */
+static char g_spotfile[MAX_PATH];
+static void spotfile_name(void)
+{
+    if (g_spotfile[0]) return;
+    const wchar_t *cl = GetCommandLineW(), *u = wcsstr(cl, L".umap");
+    if (!u) return;
+    const wchar_t *b = u; while (b > cl && b[-1] != L' ' && b[-1] != L'\\' && b[-1] != L'/') b--;
+    char map[64]; int n = 0; for (const wchar_t *c = b; c < u && n < 63; c++) map[n++] = (char)*c; map[n] = 0;
+    char dir[MAX_PATH]; snprintf(dir, sizeof dir, "%s", g_sab_file); char *sl = strrchr(dir, '\\'); if (sl) *sl = 0;
+    snprintf(g_spotfile, sizeof g_spotfile, "%s\\omdu_botspots_%s.txt", dir, map);
+}
+static int load_walk_file(float (*pts)[3], int max)
+{
+    spotfile_name();
+    FILE *f = g_spotfile[0] ? fopen(g_spotfile, "r") : 0;
+    if (!f) return 0;
+    int n = 0; while (n < max && fscanf(f, "%f %f %f", &pts[n][0], &pts[n][1], &pts[n][2]) == 3) n++;
+    fclose(f); return n;
+}
+static float g_walk[400][3]; static int g_nwalk, g_walk_new;
+static void save_walk_file(void)
+{
+    if (g_nwalk < 1) return;
+    static float old[800][3];
+    int n = load_walk_file(old, 400);   /* merge with what earlier matches saw */
+    for (int j = 0; j < g_nwalk && n < 800; j++)
+    {
+        int dup = 0;
+        for (int k = 0; k < n && !dup; k++) { float ex = old[k][0] - g_walk[j][0], ey = old[k][1] - g_walk[j][1]; if (ex * ex + ey * ey < 150.f * 150.f) dup = 1; }
+        if (!dup) { old[n][0] = g_walk[j][0]; old[n][1] = g_walk[j][1]; old[n][2] = g_walk[j][2]; n++; }
+    }
+    FILE *f = g_spotfile[0] ? fopen(g_spotfile, "w") : 0;
+    if (!f) return;
+    for (int k = 0; k < n && k < 400; k++) fprintf(f, "%.0f %.0f %.0f\n", old[k][0], old[k][1], old[k][2]);
+    fclose(f);
+    logf_("bots: saved %d walked spots for this map", n < 400 ? n : 400);
+}
+
 /* Where minions actually walk: every second of a wave, the live minions of each lane (RLane.Minions)
    are sampled; points 150+ apart are kept, and the trap spots become these, nearest the rift first. */
-static float g_walk[400][3]; static int g_nwalk, g_walk_new;
 static void sample_minions(void)
 {
     if (g_nrifts <= 0) return;
