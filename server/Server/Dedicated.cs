@@ -42,6 +42,7 @@ public static class Dedicated
         public string LogPath = "";
         public Process Proc;
         public MatchLog Result;
+        public int Bots;                          // test bots on this server
     }
 
     sealed class Match
@@ -85,8 +86,9 @@ public static class Dedicated
     public static void Release(IEnumerable<int> ports) { foreach (int p in ports) ByPort.TryRemove(p, out _); }
 
     // The game server's command line (after SpitfireGame.exe).
-    public static string ServerArgs(string mapName, int players, int port, string logName) =>
-        $"server {mapName}?PlayerReadyCount={Math.Max(1, players)} -seekfreeloadingpcconsole -port={port} -log={logName}";
+    // A server with only test bots waits for nobody (PlayerReadyCount=0: the game starts with no players).
+    public static string ServerArgs(string mapName, int players, int port, string logName, int bots = 0) =>
+        $"server {mapName}?PlayerReadyCount={(players == 0 && bots > 0 ? 0 : Math.Max(1, players))} -seekfreeloadingpcconsole -port={port} -log={logName}";
 
     // Starts the match's game server(s) and, once they are ready, sends every player to theirs.
     // Runs in the background; on failure the players are returned to the Dashboard.
@@ -125,7 +127,7 @@ public static class Dedicated
                 // Starting coin is the map's coin shared by the team size the server expects; each
                 // server reads it from DefaultGame.ini when it starts.
                 bool leadersTeam = m.Members.Count == 0 || s.Members.Contains(m.Members[0]) || m.Servers.Count == 1;
-                int bots = GameLaunch.SetServerBots(leadersTeam);
+                int bots = s.Bots = GameLaunch.SetServerBots(leadersTeam);
                 if (bots > 0) Log.Info($"Lobby {m.LobbyId}: {s.Name} gets {bots} test bot(s)");
                 GameLaunch.SetPlayerCount(Math.Max(1, s.Members.Count + bots));
                 if (!await StartOne(m, s, launcher)) { ready = false; break; }
@@ -197,7 +199,7 @@ public static class Dedicated
     {
         try { if (File.Exists(s.LogPath)) File.Delete(s.LogPath); } catch { }
         var psi = new ProcessStartInfo(launcher, (ServerConfig.Current.DedicatedShowConsole ? "-omdudedicatedshow " : "-omdudedicated ")
-                                                 + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath)))
+                                                 + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath), s.Bots))
         {
             UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(launcher),
