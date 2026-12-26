@@ -152,9 +152,9 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      BD5EBB1EAE8A26B9BD153253D2B4C82AC8D817CEE39E9A38F25D61AC66D6731E
-  SpitfireOMDU64.exe   CA4B145259116E93B2C7E04E213EB31BD43B1480E65D8FF74EB507EEF065C75E
-  SpitfireOMDU32.exe   08B7F104B6397C211568C8CA136F1DED8350AA46565C1BC93BBC6DFF2338F9F6
+  x3daudio1_7.dll      CC3F66D213C038EF2DA6A5570E2235BA679E8D6AF84D788A30B2CF0639D88E12
+  SpitfireOMDU64.exe   564453367019AFAEF556FF07A11D9F5687032D26CFBC3BC539D0F8FD8E242E5E
+  SpitfireOMDU32.exe   E0E5098007E545D888C97A4B7269174C42862E65821AD90F0AF8F31BB98C241D
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
 
 
@@ -179,6 +179,9 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   banip <ip>   unbanip <ip>       refuse / allow connections from an IP address
   bans                            list banned accounts and IPs
   skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player
+  unlockheroes <name or number>   unlock every hero for a player
+  bots <yours> [theirs]           test: bot players in the next matches, on your team and the
+                                  other Sabotage team (bots 0 = off; experimental)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account
@@ -197,7 +200,7 @@ to start with. Type /help for the list:
   /sabotage reset                 clear your Sabotage rating
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
-  /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue   the server window's commands above
+  /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue  /unlockheroes  /bots   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
                                   (both ask you to type the command again with "confirm"; they keep
