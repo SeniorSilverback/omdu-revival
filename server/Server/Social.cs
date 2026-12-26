@@ -46,8 +46,8 @@ public static class Social
             case RequestCreateFriendRequestByAccountSUID r:
             {
                 var target = Accounts.BySuid(r.AccountSUID);
-                var (st, name) = Request(me, target);
-                yield return Reply.To(r, new ResponseCreateFriendRequestByName { Status = st, PlayerName = name ?? "" });
+                var (st, _) = Request(me, target);
+                yield return Reply.To(r, new ResponseCreateFriendRequestByAccountSUID { Status = st, AccountSUID = r.AccountSUID });
                 break;
             }
 
