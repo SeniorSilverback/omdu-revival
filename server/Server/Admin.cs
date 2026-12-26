@@ -23,6 +23,7 @@ public static class Admin
         "bans                      list banned accounts and IPs",
         "skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player",
         "unlockheroes <name or number>   unlock every hero for a player",
+        "bots <n>   test: add n bot players to the next matches (0 = off)",
     };
 
     // Runs a moderation command; null if w[0] isn't one.
@@ -110,6 +111,13 @@ public static class Admin
                 Log.Info($"All heroes unlocked for {a.Name} by {by} ({added} new)");
                 if (added == 0) return new() { $"{a.Name} already has every hero." };
                 return new() { $"{a.Name} now has all {Progression.Heroes.Count} heroes ({added} new). Restart the Dashboard to see them." };
+            }
+            case "bots":
+            {
+                if (!int.TryParse(who, out int n) || n < 0 || n > 6) return new() { "Use: bots <0-6>" };
+                GameLaunch.TestBots = n;
+                Log.Info($"Test bots set to {n} by {by}");
+                return new() { n == 0 ? "No test bots in the next matches." : $"The next matches get {n} test bot(s)." };
             }
             case "bans":
             {

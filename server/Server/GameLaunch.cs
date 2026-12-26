@@ -142,6 +142,10 @@ public static class GameLaunch
 
     public const int SabotageSecondPort = 7787;
 
+    // Test bots for the next matches (admin command "bots <n>"), and the ids written for the last launch.
+    public static int TestBots;
+    private static readonly List<string> BotIds = new();
+
     public static string Prepare(Lobby l)
     {
         string config = Path.Combine(MatchRoot, "SpitfireGame", "Config");
@@ -213,6 +217,37 @@ public static class GameLaunch
                 if (error != null) return $"{m.Account?.Name ?? "player"}: {error}";
             }
 
+            // Test bots (the "bots" admin command): the game spawns a bot player for each id in
+            // [SpitfireGame.RGameState] DebugBotPlayerIDs when there is no matchmaking server (the
+            // developers' own bot test hook), with a character section like a player's. Each bot gets
+            // another hero and the leader's deck.
+            BotIds.Clear();
+            if (TestBots > 0)
+            {
+                Lobby.Member lead = members[0];
+                Accounts.With(lead.Account, () =>
+                {
+                    var heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid).OrderBy(_ => Random.Shared.Next()).ToList();
+                    List<Decks.Card> cards = (lead.LobbyDeckOverride ?? l.DeckOf(lead)?.Cards ?? new List<Decks.Card>()).Where(c => Progression.Owns(c.ItemGuid)).ToList();
+                    for (int i = 0; i < TestBots && i < heroes.Count; i++)
+                    {
+                        string id = $"OMDUBOT{i + 1}";
+                        List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0);
+                        loadout[0] = $"PlayerName=Bot {heroes[i].Name}";
+                        loadout.RemoveAll(x => x.StartsWith("AccountSUID="));
+                        Ini.ReplaceSection(charData, $"RCharacterData_{id} RCharacterData", loadout);
+                        foreach (string line in loadout.Where(x => PreloadKeys.Any(k => x.StartsWith(k))))
+                        {
+                            var g = System.Text.RegularExpressions.Regex.Match(line, "ItemTemplateName=\"([A-Za-z0-9_]+\\.[A-Za-z0-9_]+)\"");
+                            if (g.Success && !g.Groups[1].Value.StartsWith("SpitfireGame.") && !preload.Contains(g.Groups[1].Value)) preload.Add(g.Groups[1].Value);
+                        }
+                        BotIds.Add(id);
+                        Log.Info($"Test bot {id}: {heroes[i].Name}");
+                    }
+                    return 0;
+                });
+            }
+
             // Items in packages of their own (guardians, potions, gear, weapons): the game loads them
             // when their owner logs in, after joining, so other games are never told to load them.
             // The hook loads them at map start instead, so every player's game gets them when it joins
@@ -257,6 +292,7 @@ public static class GameLaunch
 
             string defaultGame = Path.Combine(config, "DefaultGame.ini");
             Backup(defaultGame);
+            Ini.ReplaceSection(defaultGame, "SpitfireGame.RGameState", BotIds.Select(id => ".DebugBotPlayerIDs=" + id).ToList());
             if (chaosIni.Count > 0) Ini.SetKeys(defaultGame, ReplicationSection, chaosIni);
             Ini.SetKeys(defaultGame, ReplicationSection, new Dictionary<string, string>
             {
