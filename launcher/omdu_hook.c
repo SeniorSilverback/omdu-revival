@@ -1088,6 +1088,31 @@ static void scan_rifts(void)
     }
 }
 
+/* A wave card's RAEDataSpawnWave: card (RConsumable) -> AbilityActions[] (RActionData) -> Effects[]. */
+static void *card_spawn_wave_data(const wchar_t *card)
+{
+    void *c = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, card, 0);
+    if (!c) return 0;
+    int o_acts = find_prop(c, L"AbilityActions");
+    if (o_acts < 0) return 0;
+    TArray *acts = (TArray *)((uint8_t *)c + o_acts);
+    for (int i = 0; i < acts->num && acts->data; i++)
+    {
+        void *act = ((void **)acts->data)[i];
+        if (!act) continue;
+        int o_fx = find_prop(act, L"Effects");
+        if (o_fx < 0) continue;
+        TArray *fx = (TArray *)((uint8_t *)act + o_fx);
+        for (int k = 0; k < fx->num && fx->data; k++)
+        {
+            void *e = ((void **)fx->data)[k];
+            char cn[64]; class_name(e, cn, sizeof cn);
+            if (!strcmp(cn, "RAEDataSpawnWave")) return e;
+        }
+    }
+    return 0;
+}
+
 /* The other team's bots "send" waves: each round, this server spawns n random wave cards from the
    match's card list (n from omdu_botwaves_<port>.txt, written by the server: the other team's bot
    count), the way a card that arrives from the other server is handled (RAEInstSpawnWave.SendWave):
@@ -1114,10 +1139,9 @@ static void spawn_bot_waves(int wave)
     {
         const char *card = g_bot_cards[rand() % g_bot_ncards];
         if (!_strnicmp(card, "Spell_", 6)) continue;
-        char pkg[64]; snprintf(pkg, sizeof pkg, "%s", card); char *dot = strchr(pkg, '.'); if (dot) *dot = 0;
-        wchar_t path[160]; swprintf(path, 160, L"%hs.%hs_Action.RAEDataSpawnWave", pkg, pkg);
-        void *data = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
-        if (!data) { if (tries < 6) logf_("bots: no %ls", path); continue; }
+        wchar_t path[96]; swprintf(path, 96, L"%hs", card);
+        void *data = card_spawn_wave_data(path);
+        if (!data) { if (tries < 6) logf_("bots: %ls has no spawn-wave effect", path); continue; }
         int o_wc = find_prop(data, L"waveClass"), o_seg = find_prop(data, L"TargetSegment");
         void *wc = o_wc > 0 ? *(void **)((uint8_t *)data + o_wc) : 0;
         if (!wc) { if (tries < 6) logf_("bots: %ls has no waveClass (prop %d)", path, o_wc); continue; }
@@ -1303,7 +1327,14 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         void *trap = *(void **)(pp + p_ret);
         char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
         if (trap) { g_traps_placed[i]++; logf_("bots: bot %d placed %s at %.0f %.0f %.0f (%d placed)", i, in, v.x, v.y, v.z, g_traps_placed[i]); return; }
-        if (g_trap_tries[i] <= 12) logf_("bots: bot %d could not place %s at %.0f %.0f %.0f", i, in, v.x, v.y, v.z);
+        if (g_trap_tries[i] <= 12)
+        {
+            int coin = -1, afford = -1;
+            void *gc = find_func(bot, L"GetCoinAmount"), *ca = find_func(pawn, L"CanAffordTrap");
+            if (gc) { uint8_t q[32] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, gc, q, 0); int o = fn_parm_off(gc, L"ReturnValue"); if (o >= 0) coin = *(int32_t *)(q + o); }
+            if (ca) { uint8_t q[32] = {0}; *(void **)q = item; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, ca, q, 0); int o = fn_parm_off(ca, L"ReturnValue"); if (o >= 0) afford = *(uint32_t *)(q + o) & 1; }
+            logf_("bots: bot %d could not place %s at %.0f %.0f %.0f (coin %d, can afford %d)", i, in, v.x, v.y, v.z, coin, afford);
+        }
     }
 }
 
