@@ -22,6 +22,7 @@ public static class Admin
         "banip <ip>  /  unbanip <ip>     refuse / allow connections from an IP",
         "bans                      list banned accounts and IPs",
         "skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player",
+        "unlockheroes <name or number>   unlock every hero for a player",
     };
 
     // Runs a moderation command; null if w[0] isn't one.
@@ -91,6 +92,24 @@ public static class Admin
                 // Online: their Prologue page and home page update now.
                 if (Accounts.IsOnline(a.Suid)) Accounts.Push(a.Suid, Accounts.With(a, Handlers.CampaignProgress));
                 return new() { $"{a.Name} skips the Prologue{(Accounts.IsOnline(a.Suid) ? "" : " (from their next login)")}." };
+            }
+            case "unlockheroes":
+            {
+                if (named is not Accounts.Account a) return new() { NoSuch(who) };
+                int added = Accounts.With(a, () =>
+                {
+                    int n = 0;
+                    PlayerState.Mutate(p =>
+                    {
+                        foreach (var h in Progression.Heroes.Values)
+                            if (!p.Owned.ContainsKey(h.Guid)) { p.Owned[h.Guid] = new PlayerState.OwnedItem { Count = 1 }; n++; }
+                        p.HeroesInitialized = true;
+                    });
+                    return n;
+                });
+                Log.Info($"All heroes unlocked for {a.Name} by {by} ({added} new)");
+                if (added == 0) return new() { $"{a.Name} already has every hero." };
+                return new() { $"{a.Name} now has all {Progression.Heroes.Count} heroes ({added} new). Restart the Dashboard to see them." };
             }
             case "bans":
             {
