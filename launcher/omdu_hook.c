@@ -1141,7 +1141,7 @@ static int read_bool(void *obj, const wchar_t *name);
 static void sample_minions(void);
 static void spots_from_walk(void);
 /* Returns 0 while no warcamp is open (the waves wait, as RAEInstSpawnWave.SendWave does), else 1. */
-static int spawn_bot_waves(int wave)
+static int spawn_bot_waves(int wave, int count)
 {
     if (g_botwaves < 0)
     {
@@ -1165,7 +1165,7 @@ static int spawn_bot_waves(int wave)
         rifts[nr++] = g_rifts[i];
     }
     if (!nr) return 0;   /* none open yet: try again next second */
-    for (int k = 0, tries = 0; k < g_botwaves && tries < 40; tries++)
+    for (int k = 0, tries = 0; k < count && tries < 40; tries++)
     {
         const char *card = g_bot_cards[rand() % g_bot_ncards];
         if (!_strnicmp(card, "Spell_", 6)) continue;
@@ -1208,6 +1208,7 @@ static void bot_give_coin(void *bot, int amount)
 }
 
 static void bot_place_trap(int i, void *bot, void *pawn);
+static void bot_place_guardian(int i, void *bot);
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1235,9 +1236,19 @@ static void bots_check(void)
     if (on_break != 1) sample_minions();
     if (round_coin && g_bot_last_wave_was_set) spots_from_walk();
     g_bot_last_wave_was_set = 1;
-    if (spawn_at && now >= spawn_at && on_break != 1 && wave_since && now >= wave_since + 8000)
+    /* each of this round's bot cards at its own moment, 8-60 s into the wave */
+    static ULONGLONG card_at[8]; static int ncard_at;
+    if (spawn_at && on_break != 1 && wave_since && now >= wave_since + 8000)
     {
-        if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1) || now > spawn_at + 120000) spawn_at = 0;   /* sent, or gave up */
+        spawn_at = 0;
+        if (g_botwaves < 0) spawn_bot_waves(wave + 1, 0);   /* reads how many */
+        ncard_at = g_botwaves > 8 ? 8 : g_botwaves > 0 ? g_botwaves : 0;
+        for (int k = 0; k < ncard_at; k++) card_at[k] = now + (ULONGLONG)(rand() % 52000);
+    }
+    for (int k = 0; k < ncard_at; k++)
+    {
+        if (!card_at[k] || now < card_at[k] || on_break == 1) continue;
+        if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1, 1) || now > card_at[k] + 60000) card_at[k] = 0;   /* sent, or gave up */
     }
     for (int i = 0; i < 8; i++)
     {
@@ -1250,6 +1261,7 @@ static void bots_check(void)
         if (!pawn) continue;
         if (g_bot_done[i] == pawn)
         {
+            if (g_bot_trap_tick[i]++ % 3 == 0) bot_place_guardian(i, bot);
             for (int t = 0; t < 3; t++) bot_place_trap(i, bot, pawn);
             continue;
         }
@@ -1521,6 +1533,72 @@ static void spots_from_walk(void)
     for (int i = 0; i < 8; i++) g_spot_next[i] = 0;
     logf_("bots: %d trap spots from where minions walked", g_nspots);
     g_walk_new = 0;
+}
+
+/* Bots place guardians the way ServerPlaceGuardian does, minus the controller-only parts: a free
+ * guardian zone of their team (IsInteractable, GuardianTeam, !mHasGuardian; AllowsInteractionsFrom
+ * relies on a client-side flag), nearest the rift; pay GRI.GetGuardianPlacementCost() unless within the
+ * free limit; zone.SetGuardian(pri.Guardians[idx], pri) and pri.UpdateGuardianCount(idx, 1). */
+static int call_int(void *obj, const wchar_t *fname, int arg, int has_arg)
+{
+    void *fn = find_func(obj, fname);
+    if (!fn) return -1;
+    uint8_t q[64] = {0};
+    if (has_arg) *(int32_t *)q = arg;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(obj, fn, q, 0);
+    int o = fn_parm_off(fn, L"ReturnValue");
+    return o >= 0 ? *(int32_t *)(q + o) : -1;
+}
+
+static void bot_place_guardian(int i, void *bot)
+{
+    static int logged;
+    int off = find_prop(bot, L"PlayerReplicationInfo");
+    void *pri = off > 0 ? *(void **)((uint8_t *)bot + off) : 0;
+    if (!pri || !g_bot_gri) return;
+    int team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
+    int o_g = find_prop(pri, L"Guardians"), o_cnt = find_prop(pri, L"GuardianCount"), o_coin = find_prop(pri, L"Coin");
+    if (o_g < 0 || o_cnt < 0 || o_coin < 0) { if (!logged++) logf_("bots: guardian fields not found"); return; }
+    int cost = call_int(g_bot_gri, L"GetGuardianPlacementCost", 0, 0);
+    scan_rifts();
+    int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
+    for (int idx = 0; idx < 2; idx++)
+    {
+        int limit = call_int(pri, L"GetGuardianLimit", idx, 1), count = *(int32_t *)((uint8_t *)pri + o_cnt + idx * 4), coin = *(int32_t *)((uint8_t *)pri + o_coin);
+        int within = limit >= 0 && count < limit;
+        if (!within && coin < cost) continue;
+        /* the nearest free zone of this team */
+        void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1;
+        for (int z = 0; z < 48; z++)
+        {
+            wchar_t nm[32]; swprintf(nm, 32, L"RGuardianZone_%d", z);
+            void *zone = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (!zone) continue;
+            if (off_loc < 0) { off_loc = find_prop(zone, L"Location"); off_team = find_prop(zone, L"GuardianTeam"); }
+            if (off_loc < 0 || off_team < 0) return;
+            if (*(int32_t *)((uint8_t *)zone + off_team) != team) continue;
+            if (read_bool(zone, L"IsInteractable") != 1 || read_bool(zone, L"mHasGuardian") == 1) continue;
+            float *p = (float *)((uint8_t *)zone + off_loc);
+            float d = ri >= 0 ? (p[0] - g_rift_loc[ri][0]) * (p[0] - g_rift_loc[ri][0]) + (p[1] - g_rift_loc[ri][1]) * (p[1] - g_rift_loc[ri][1]) : 0;
+            if (d < bd) { bd = d; best = zone; }
+        }
+        if (!best) { if (logged++ < 3) logf_("bots: no free guardian zone for team %d", team); return; }
+        void *sg = find_func(best, L"SetGuardian");
+        if (!sg) return;
+        int p_t = fn_parm_off(sg, L"placeableGuardianTemplate"), p_pri = fn_parm_off(sg, L"placerPri");
+        if (p_t < 0 || p_pri <= p_t) return;
+        uint8_t q[128] = {0};
+        memcpy(q + p_t, (uint8_t *)pri + o_g + idx * (p_pri - p_t), p_pri - p_t);   /* the TemplateHolder */
+        if (!*(void **)(q + p_t)) continue;   /* no guardian of this kind */
+        *(void **)(q + p_pri) = pri;
+        if (!within) { bot_give_coin(bot, -cost); call_int(g_bot_gri, L"OnGuardianPlacedAtCost", 0, 0); }
+        void *ug = find_func(pri, L"UpdateGuardianCount");
+        if (ug) { uint8_t u[16] = {0}; *(int32_t *)u = idx; *(int32_t *)(u + 4) = 1; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, ug, u, 0); }
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(best, sg, q, 0);
+        char zn[48]; obj_name(best, zn, sizeof zn);
+        logf_("bots: bot %d placed guardian %d at %s (%s)", i, idx, zn, within ? "free" : "paid");
+        return;   /* one at a time */
+    }
 }
 
 static void bot_place_trap(int i, void *bot, void *pawn)
