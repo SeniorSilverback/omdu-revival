@@ -150,6 +150,8 @@ public static class GameLaunch
 
     // Which bots a game server spawns: written to DefaultGame.ini just before that server starts
     // (match servers start one at a time). Returns how many.
+    public static int OtherTeamBots(bool leadersTeam) => Math.Min(leadersTeam ? TestBotsTheirs : TestBots, Math.Max(0, BotIds.Count - (leadersTeam ? TestBots : 0)));
+
     public static int SetServerBots(bool leadersTeam)
     {
         var ids = leadersTeam ? BotIds.Take(TestBots) : BotIds.Skip(TestBots).Take(TestBotsTheirs);

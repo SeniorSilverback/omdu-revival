@@ -1018,8 +1018,7 @@ static ULONGLONG g_bot_list_at[8];
  * list (omdu_sabotage.txt) and picks two of them, through the same PRI functions the game's picker
  * ends in (SetRolledConsumables, SetPickedConsumables). */
 static char g_bot_cards[48][64];
-static int g_bot_ncards, g_off_wavecount = -1, g_bot_last_wave = -1, g_off_ctrl_pri = -1;
-typedef struct { wchar_t *data; int32_t num, max; } FStringW;
+static int g_bot_ncards, g_off_wavecount = -1, g_bot_last_wave = -1;
 
 static void bots_setup(void *gri)
 {
@@ -1047,33 +1046,64 @@ static int fn_parm_off(void *fn, const wchar_t *name)
     return prop ? *(int32_t *)((uint8_t *)prop + 0x8c) : -1;
 }
 
-/* A bot "uses" two cards: RCrossServerDataManager.TriggerRemoteConsumable(SourcePRI, srcDefaultObj,
-   srcFireMode, srcTrigHandlerIdx, TargetPlayerIndex, TargetLocation, displayTargetIcon), the call a
-   used card ends in; the other server then runs the card (a wave spawns at one of its warcamps). */
-static void bot_cards(void *bot, int wave)
+/* The other team's bots "send" waves: each round, this server spawns n random wave cards from the
+   match's card list (n from omdu_botwaves_<port>.txt, written by the server: the other team's bot
+   count), the way a card that arrives from the other server is handled (RAEInstSpawnWave.SendWave):
+   the card's action <pkg>.<pkg>_Action holds a RAEDataSpawnWave whose waveClass goes to
+   RRift.ForceSpawnWave on one of this map's warcamps. Spell cards are left out. */
+static char g_botwaves_file[MAX_PATH];
+static int g_botwaves = -1;
+
+static void spawn_bot_waves(int wave)
 {
-    if (g_bot_ncards < 1 || !g_cdm) return;
-    if (g_off_ctrl_pri < 0) g_off_ctrl_pri = find_prop(bot, L"PlayerReplicationInfo");
-    void *pri = g_off_ctrl_pri > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pri) : 0;
-    if (!pri) return;
-    void *reg = find_func(g_cdm, L"RegisterNewPlayer");
-    if (reg) { void *parm = pri; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_cdm, reg, &parm, 0); }
-    void *trig = find_func(g_cdm, L"TriggerRemoteConsumable");
-    if (!trig) { logf_("bots: no TriggerRemoteConsumable"); return; }
-    int o_src = fn_parm_off(trig, L"SourcePRI"), o_obj = fn_parm_off(trig, L"srcDefaultObj"), o_mode = fn_parm_off(trig, L"srcFireMode"),
-        o_th = fn_parm_off(trig, L"srcTrigHandlerIdx"), o_tgt = fn_parm_off(trig, L"TargetPlayerIndex");
-    if (o_src < 0 || o_obj < 0 || o_mode < 0 || o_th < 0 || o_tgt < 0) { logf_("bots: TriggerRemoteConsumable parameters not found"); return; }
-    for (int k = 0; k < 2; k++)
+    if (g_botwaves < 0)
+    {
+        g_botwaves = 0;
+        FILE *f = fopen(g_botwaves_file, "r");
+        if (f) { if (fscanf(f, "%d", &g_botwaves) != 1) g_botwaves = 0; fclose(f); }
+        if (g_botwaves > 0) logf_("bots: the other team's bots send %d wave card(s) a round", g_botwaves);
+    }
+    if (g_botwaves <= 0 || g_bot_ncards < 1) return;
+    void *rifts[16]; int nr = 0, off_warcamp = -1;
+    for (int i = 0; i < 32 && nr < 16; i++)
+    {
+        wchar_t nm[24]; swprintf(nm, 24, L"RRift_%d", i);
+        void *r = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!r) continue;
+        if (off_warcamp < 0) off_warcamp = find_prop(r, L"IsWarcamp");
+        if (off_warcamp < 0) break;
+        void *bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, *(void **)((uint8_t *)r + 0x50), L"IsWarcamp", 0);
+        uint32_t mask = bp ? *(uint32_t *)((uint8_t *)bp + 0x90) : 1;   /* UBoolProperty::BitMask */
+        if (!mask || (mask & (mask - 1))) mask = 0xffffffffu;   /* not a single bit: take the whole word */
+        if (*(uint32_t *)((uint8_t *)r + off_warcamp) & mask) rifts[nr++] = r;
+    }
+    if (!nr) { logf_("bots: no warcamps to send waves from"); return; }
+    for (int k = 0, tries = 0; k < g_botwaves && tries < 40; tries++)
     {
         const char *card = g_bot_cards[rand() % g_bot_ncards];
-        wchar_t path[80]; swprintf(path, 80, L"%hs", card);
-        void *obj = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
-        if (!obj) { logf_("bots: card %s not loaded", card); continue; }
-        uint8_t parms[128] = {0};
-        *(void **)(parms + o_src) = pri; *(void **)(parms + o_obj) = obj;
-        parms[o_mode] = 0; *(int32_t *)(parms + o_th) = 0; *(int32_t *)(parms + o_tgt) = 0;
-        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_cdm, trig, parms, 0);
-        logf_("bots: wave %d, a bot uses %s", wave, card);
+        if (!_strnicmp(card, "Spell_", 6)) continue;
+        char pkg[64]; snprintf(pkg, sizeof pkg, "%s", card); char *dot = strchr(pkg, '.'); if (dot) *dot = 0;
+        wchar_t path[160]; swprintf(path, 160, L"%hs.%hs_Action.RAEDataSpawnWave", pkg, pkg);
+        void *data = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
+        if (!data) continue;
+        int o_wc = find_prop(data, L"waveClass"), o_seg = find_prop(data, L"TargetSegment");
+        void *wc = o_wc > 0 ? *(void **)((uint8_t *)data + o_wc) : 0;
+        if (!wc) continue;
+        void *rift = rifts[rand() % nr];
+        void *fn = find_func(rift, L"ForceSpawnWave");
+        if (!fn) { logf_("bots: no ForceSpawnWave"); return; }
+        int p_wc = fn_parm_off(fn, L"waveClass"), p_lvl = fn_parm_off(fn, L"cardLevel"), p_seg = fn_parm_off(fn, L"extraSegment"),
+            p_pid = fn_parm_off(fn, L"remotePlayerID"), p_cid = fn_parm_off(fn, L"RemoteConsumableID");
+        if (p_wc < 0 || p_lvl < 0) { logf_("bots: ForceSpawnWave parameters not found"); return; }
+        uint8_t parms[256] = {0};
+        *(void **)(parms + p_wc) = wc; *(int32_t *)(parms + p_lvl) = 0;
+        if (p_seg >= 0 && o_seg > 0) *(void **)(parms + p_seg) = *(void **)((uint8_t *)data + o_seg);
+        if (p_pid >= 0) parms[p_pid] = 255;
+        if (p_cid >= 0) parms[p_cid] = 255;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rift, fn, parms, 0);
+        char rn[64]; obj_name(rift, rn, sizeof rn);
+        logf_("bots: wave %d, the other team sends %s (from %s)", wave, card, rn);
+        k++;
     }
 }
 
@@ -1086,14 +1116,13 @@ static void bots_check(void)
     next = now + 1000;
     if (((uint8_t *)g_bot_gri)[g_off_gamestate] != 2) return;
     int wave = g_off_wavecount > 0 ? *(int32_t *)((uint8_t *)g_bot_gri + g_off_wavecount) : -1;
-    int new_wave = g_bot_ncards >= 2 && wave != g_bot_last_wave;
+    if (g_bot_ncards >= 1 && wave != g_bot_last_wave && wave >= 1) spawn_bot_waves(wave);
     g_bot_last_wave = wave;
     for (int i = 0; i < 8; i++)
     {
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
         void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!bot) continue;
-        if (new_wave) bot_cards(bot, wave);
         if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
         void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
         if (!pawn || g_bot_done[i] == pawn) continue;
@@ -1572,6 +1601,10 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_log, sizeof g_log, "%s\\omdu_hook.txt", exe);
         snprintf(g_chaos_file, sizeof g_chaos_file, "%s\\omdu_chaos.txt", exe);
         snprintf(g_sab_file, sizeof g_sab_file, "%s\\omdu_sabotage.txt", exe);
+        {
+            const wchar_t *pp = wcsstr(GetCommandLineW(), L"-port=");
+            snprintf(g_botwaves_file, sizeof g_botwaves_file, "%s\\omdu_botwaves_%d.txt", exe, pp ? _wtoi(pp + 6) : 7777);
+        }
         snprintf(g_preload_file, sizeof g_preload_file, "%s\\omdu_preload.txt", exe);
         snprintf(g_par_file, sizeof g_par_file, "%s\\omdu_par.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
