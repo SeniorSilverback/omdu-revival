@@ -1013,7 +1013,7 @@ static void *g_bot_gri;
 static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
 static void *g_bot_done[8];
 static ULONGLONG g_bot_list_at[8];
-static int g_bot_trap_tick[8];
+static int g_bot_trap_tick[8], g_trap_tries[8];
 
 /* Sabotage: the game deals cards ("Rolling consumables") only to human players, so bots never send
  * anything. Each round (GRI.WaveCount changes) the hook deals each bot six cards from the match's card
@@ -1089,28 +1089,42 @@ static void scan_rifts(void)
 }
 
 /* A wave card's RAEDataSpawnWave: card (RConsumable) -> AbilityActions[] (RActionData) -> Effects[]. */
-static void *card_spawn_wave_data(const wchar_t *card)
+static void *action_spawn_wave(void *act)
 {
-    void *c = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, card, 0);
-    if (!c) return 0;
-    int o_acts = find_prop(c, L"AbilityActions");
-    if (o_acts < 0) return 0;
-    TArray *acts = (TArray *)((uint8_t *)c + o_acts);
-    for (int i = 0; i < acts->num && acts->data; i++)
+    int o_fx = act ? find_prop(act, L"Effects") : -1;
+    if (o_fx < 0) return 0;
+    TArray *fx = (TArray *)((uint8_t *)act + o_fx);
+    for (int k = 0; k < fx->num && fx->data; k++)
     {
-        void *act = ((void **)acts->data)[i];
-        if (!act) continue;
-        int o_fx = find_prop(act, L"Effects");
-        if (o_fx < 0) continue;
-        TArray *fx = (TArray *)((uint8_t *)act + o_fx);
-        for (int k = 0; k < fx->num && fx->data; k++)
-        {
-            void *e = ((void **)fx->data)[k];
-            char cn[64]; class_name(e, cn, sizeof cn);
-            if (!strcmp(cn, "RAEDataSpawnWave")) return e;
-        }
+        void *e = ((void **)fx->data)[k];
+        char cn[64]; class_name(e, cn, sizeof cn);
+        if (!strcmp(cn, "RAEDataSpawnWave")) return e;
     }
     return 0;
+}
+
+static void *card_spawn_wave_data(const wchar_t *card)
+{
+    static int logged;
+    void *c = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, card, 0);
+    int n_acts = -1;
+    if (c)
+    {
+        int o_acts = find_prop(c, L"AbilityActions");
+        if (o_acts >= 0)
+        {
+            TArray *acts = (TArray *)((uint8_t *)c + o_acts);
+            n_acts = acts->num;
+            for (int i = 0; i < acts->num && acts->data; i++) { void *e = action_spawn_wave(((void **)acts->data)[i]); if (e) return e; }
+        }
+    }
+    /* The card's action is <package>.<card name>_Action (ShieldTroll_Med.ShieldTroll_Med_Action,
+       inf_bulgod_regular.Bulgod_Regular_Action). */
+    wchar_t path[128]; swprintf(path, 128, L"%ls_Action", card);
+    void *act = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
+    void *e = action_spawn_wave(act);
+    if (!e && logged++ < 4) logf_("bots: %ls: card %p with %d actions, %ls %p", card, c, n_acts, path, act);
+    return e;
 }
 
 /* The other team's bots "send" waves: each round, this server spawns n random wave cards from the
@@ -1163,6 +1177,19 @@ static void spawn_bot_waves(int wave)
     }
 }
 
+/* Bots earn no kill coin (they hardly kill), so they get coin to build with: 1500 at the start and
+   600 + 150 x round each round, through RPlayerReplicationInfo.AdjustCoin(Delta). */
+static void bot_give_coin(void *bot, int amount)
+{
+    int off = find_prop(bot, L"PlayerReplicationInfo");
+    void *pri = off > 0 ? *(void **)((uint8_t *)bot + off) : 0;
+    void *fn = pri ? find_func(pri, L"AdjustCoin") : 0;
+    if (!fn) { logf_("bots: no AdjustCoin"); return; }
+    uint8_t q[32] = {0};
+    *(int32_t *)(q + (fn_parm_off(fn, L"Delta") >= 0 ? fn_parm_off(fn, L"Delta") : 0)) = amount;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, fn, q, 0);
+}
+
 static void bot_place_trap(int i, void *bot, void *pawn);
 static void bots_check(void)
 {
@@ -1176,7 +1203,13 @@ static void bots_check(void)
     /* The other team's bot waves come ~40 s into each round (a human uses cards during the wave);
        the round counter only moves at a round's end. */
     static ULONGLONG spawn_at;
-    if (wave != g_bot_last_wave) spawn_at = now + 40000;
+    int round_coin = 0;
+    if (wave != g_bot_last_wave)
+    {
+        spawn_at = now + 40000;
+        round_coin = g_bot_last_wave < 0 ? 1500 : 600 + 150 * wave;
+        for (int i = 0; i < 8; i++) g_trap_tries[i] = 0;
+    }
     g_bot_last_wave = wave;
     if (spawn_at && now >= spawn_at) { spawn_at = 0; if (g_bot_ncards >= 1) spawn_bot_waves(wave + 1); }
     for (int i = 0; i < 8; i++)
@@ -1184,6 +1217,7 @@ static void bots_check(void)
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
         void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!bot) continue;
+        if (round_coin) { bot_give_coin(bot, round_coin); logf_("bots: %ls gets %d coin (round %d)", nm, round_coin, wave + 1); }
         if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
         void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
         if (!pawn) continue;
@@ -1234,7 +1268,7 @@ static void bots_check(void)
  * spot and the coin and returns the trap or None. One try per bot every 2 s. */
 typedef struct { float x, y, z; } vec3;
 static vec3 g_spots[240];
-static int g_nspots = -1, g_spot_next[8], g_trap_tries[8], g_traps_placed[8], g_trap_rb_next[8];
+static int g_nspots = -1, g_spot_next[8], g_traps_placed[8], g_trap_rb_next[8];
 
 static int spot_cmp_d(const void *a, const void *b) { float d = ((const float *)a)[3] - ((const float *)b)[3]; return d < 0 ? -1 : d > 0; }
 
