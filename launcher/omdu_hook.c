@@ -1646,6 +1646,66 @@ static void bot_place_guardian(int i, void *bot)
     }
 }
 
+/* Bots walk to where they build, the way the game's "Bot move to" script action does it
+ * (RSeqAct_BotMoveTo): the bot's RBotRBMoveTo behaviour, SetActorMoveToRadius, SetShouldFollowActor
+ * (false), SetMoveToActor(actor). It moves to an actor, so each bot has an invisible marker
+ * (Engine.EmitterSpawnable, no template) that is moved to the next spot. */
+static void *g_bot_marker[8], *g_bot_moveto[8];
+static vec3 g_bot_goal[8]; static int g_bot_has_goal[8]; static ULONGLONG g_bot_goal_since[8];
+
+static void call_obj(void *obj, const wchar_t *fname, void *arg)
+{
+    void *fn = find_func(obj, fname);
+    if (!fn) return;
+    uint8_t q[64] = {0}; *(void **)q = arg;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(obj, fn, q, 0);
+}
+
+static int bot_walk_to(int i, void *bot, void *pawn, vec3 goal)
+{
+    if (!g_bot_moveto[i])
+    {
+        void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"SpitfireGame.RBotRBMoveTo", 0);
+        void *get = find_func(bot, L"GetBotRB"), *add = find_func(bot, L"InitializeResponsiveBehavior");
+        if (!cls || !add) return 0;
+        uint8_t q[64] = {0};
+        if (get) { memset(q, 0, sizeof q); *(void **)q = cls; *(int32_t *)(q + 8) = -1; *(int32_t *)(q + 12) = -1;
+                   ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0); int o = fn_parm_off(get, L"ReturnValue"); if (o >= 0) g_bot_moveto[i] = *(void **)(q + o); }
+        if (!g_bot_moveto[i]) { memset(q, 0, sizeof q); *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) g_bot_moveto[i] = *(void **)(q + o); }
+        if (!g_bot_moveto[i]) { logf_("bots: no move-to behaviour"); return 0; }
+    }
+    if (!g_bot_marker[i])
+    {
+        void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, L"Engine.EmitterSpawnable", 0);
+        void *sp = find_func(pawn, L"Spawn");
+        if (!cls || !sp) { logf_("bots: cannot spawn a marker (%p %p)", cls, sp); return 0; }
+        int o_cls = fn_parm_off(sp, L"SpawnClass"), o_loc = fn_parm_off(sp, L"SpawnLocation"), o_nc = fn_parm_off(sp, L"bNoCollisionFail"), o_ret = fn_parm_off(sp, L"ReturnValue");
+        if (o_cls < 0 || o_loc < 0 || o_ret < 0) return 0;
+        uint8_t q[128] = {0};
+        *(void **)(q + o_cls) = cls; *(vec3 *)(q + o_loc) = goal; if (o_nc >= 0) *(uint32_t *)(q + o_nc) = 1;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sp, q, 0);
+        g_bot_marker[i] = *(void **)(q + o_ret);
+        if (!g_bot_marker[i]) { logf_("bots: marker spawn failed"); return 0; }
+    }
+    /* move the marker to the goal: Actor.SetLocation(NewLocation) */
+    void *sl = find_func(g_bot_marker[i], L"SetLocation");
+    if (sl) { uint8_t q[32] = {0}; *(vec3 *)q = goal; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_bot_marker[i], sl, q, 0); }
+    void *mv = g_bot_moveto[i];
+    { void *fn = find_func(mv, L"SetDisabled"); if (fn) { uint8_t q[16] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
+    { void *fn = find_func(mv, L"SetActorMoveToRadius"); if (fn) { uint8_t q[16] = {0}; *(float *)q = 300.f; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
+    { void *fn = find_func(mv, L"SetShouldFollowActor"); if (fn) { uint8_t q[16] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
+    call_obj(mv, L"SetMoveToActor", g_bot_marker[i]);
+    return 1;
+}
+
+static float pawn_dist2(void *pawn, vec3 v)
+{
+    int o = find_prop(pawn, L"Location");
+    if (o < 0) return 0;
+    float *p = (float *)((uint8_t *)pawn + o);
+    return (p[0] - v.x) * (p[0] - v.x) + (p[1] - v.y) * (p[1] - v.y);
+}
+
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -1684,6 +1744,18 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         if (tmpl) { int fl = read_bool(tmpl, L"PlaceFloor"), wl = read_bool(tmpl, L"PlaceWall"), cl = read_bool(tmpl, L"PlaceCeiling");
             surface = fl == 1 ? 0 : wl == 1 ? 1 : cl == 1 ? 2 : 0; }
     }
+    /* walk to the next spot first; build there once within ~500 units (or after 15 s, so the bots
+       keep building if a spot can't be reached) */
+    ULONGLONG tnow = GetTickCount64();
+    if (!g_bot_has_goal[i])
+    {
+        g_bot_goal[i] = g_spots[g_spot_next[i] % g_nspots];
+        g_bot_has_goal[i] = bot_walk_to(i, bot, pawn, g_bot_goal[i]) ? 1 : 2;   /* 2: can't walk, build from afar */
+        g_bot_goal_since[i] = tnow;
+        if (g_bot_has_goal[i] == 1) return;
+    }
+    if (g_bot_has_goal[i] == 1 && pawn_dist2(pawn, g_bot_goal[i]) > 500.f * 500.f && tnow < g_bot_goal_since[i] + 15000) return;
+    g_bot_has_goal[i] = 0;
     for (int t = 0; t < 3; t++)   /* a few spots per try: walls and ceilings don't fit floor nodes */
     {
         vec3 v0 = g_spots[g_spot_next[i]++ % g_nspots], v;
@@ -1693,11 +1765,11 @@ static void bot_place_trap(int i, void *bot, void *pawn)
                (out to the sides at wall height, or straight up) until one takes */
             static const float dirs[4][2] = { {1, 0}, {0, 1}, {-1, 0}, {0, -1} };
             void *placed = 0; vec3 at = v0;
-            for (int g = 0; g < 16 && !placed; g++)
+            for (int g = 0; g < (surface == 2 ? 34 : 16) && !placed; g++)
             {
                 vec3 c = v0;
                 if (surface == 1) { const float *d = dirs[g & 3]; float r = 300.f + 230.f * (g >> 2); c.x += d[0] * r; c.y += d[1] * r; c.z += 120.f; }
-                else c.z += 300.f + 40.f * g;
+                else c.z += 300.f + 60.f * g;
                 uint8_t pp[96] = {0};
                 *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
                 ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
