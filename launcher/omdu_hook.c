@@ -1224,7 +1224,11 @@ static void bots_check(void)
         for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); }
     }
     g_bot_last_wave = wave;
-    if (spawn_at && now >= spawn_at)
+    /* not during a build phase (GRI.mOnGoBreak): ~8 s into the wave itself, like a played card */
+    static ULONGLONG wave_since;
+    int on_break = read_bool(g_bot_gri, L"mOnGoBreak");
+    if (on_break == 1) wave_since = 0; else if (!wave_since) wave_since = now;
+    if (spawn_at && now >= spawn_at && on_break != 1 && wave_since && now >= wave_since + 8000)
     {
         if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1) || now > spawn_at + 120000) spawn_at = 0;   /* sent, or gave up */
     }
