@@ -176,7 +176,7 @@ static const wchar_t *g_stats[] = {
     L"RPlayerReplicationInfo TrapsBuilt", L"RPlayerReplicationInfo TrapsSold", L"RPlayerReplicationInfo TotalCoin",
     L"RPlayerReplicationInfo ComboCoinEarned", L"RPlayerReplicationInfo CombosEarned", L"RPlayerReplicationInfo BestCombo",
     L"RPlayerReplicationInfo PrimaryAbilityUseCount", L"RPlayerReplicationInfo SecondaryAbilityUseCount",
-    L"RPlayerReplicationInfo TertiaryAbilityUseCount", L"RPlayerReplicationInfo PlayerDamageDealt",
+    L"RPlayerReplicationInfo TertiaryAbilityUseCount", L"RPlayerReplicationInfo WeaponSecondaryUseCount", L"RPlayerReplicationInfo PlayerDamageDealt",
     L"RPlayerReplicationInfo MobDamageDealt", L"RPlayerReplicationInfo TrapDamageDealt", L"RPlayerReplicationInfo HealingDone",
     L"RPlayerReplicationInfo DamageTaken", L"RPlayerReplicationInfo DamageMitigated", L"RPlayerReplicationInfo BattleLevel",
     L"RPlayerReplicationInfo PickupCoinEarned", L"RPlayerReplicationInfo TrapCoinSpent", L"RGameReplicationInfo WaveCount",

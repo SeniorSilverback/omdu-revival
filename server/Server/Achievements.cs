@@ -126,13 +126,13 @@ public static class Achievements
         new(1061, H, "ico_ach_hogarth_passive", 50),
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
         new(1063, H, "ico_ach_blackpaw_passive", 1_000),
-        new(1064, H, "ico_ach_blackpaw_secondary", 1_000),
+        new(1064, H, "ico_ach_blackpaw_secondary", 1_000, Track.HeroLifetime, "WeaponSecondaryUseCount", "Blackpaw"),   // Pounce (right click)
         new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500),
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
-        new(1067, H, "ico_ach_bloodspike_shiftE", 30),
+        new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
         new(1068, H, "ico_ach_smolder_e", 50_000),
         new(1069, H, "ico_ach_smolder_naptha", 1_000),
-        new(1070, H, "ico_ach_gabriella_e", 500),
+        new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
         new(1071, H, "ico_ach_mesmerize_minions_single_use", 50),
         new(1072, H, "ico_ach_maximilian_secondary", 50),
         new(1073, H, "ico_ach_maximilian_e", 10_000),
@@ -148,14 +148,14 @@ public static class Achievements
         new(1083, K, "ico_ach_kobolds_10000", 10_000),
         new(1084, D, "ico_ach_open_chest_100", 100, Track.ChestsOpened),
         new(1085, S, "ico_ach_total_stars_200", 200, Track.TotalStars),
-        new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100),
+        new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
         new(1087, H, "ico_ach_gabriella_secondary", 5_000),
         new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
         new(1089, H, "ico_ach_ivy_secondary", 5_000),
         new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
         new(1091, H, "ico_ach_Zoey_Pet_Kills", 500),
-        new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200),
-        new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100),
+        new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)
+        new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100, Track.HeroLifetime, "PrimaryAbilityUseCount", "Blackpaw"),   // Call to the Beyond (Q), one per use
         new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
         new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500),
         new(1096, H, "ico_ach_Zoey_Change_Schools", 250),
@@ -444,7 +444,8 @@ public static class Achievements
     {
         if (st == null || st.Count == 0) return;
         string heroName = Progression.Heroes.TryGetValue(hero, out var h) ? h.Name : "";
-        double Get(string k) => k == "Damage" ? st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt") : st.Get(k);
+        double Get(string k) => k == "Damage" ? st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt")
+            : k.Contains('+') ? k.Split('+').Sum(st.Get) : st.Get(k);
         PlayerState.Mutate(p =>
         {
             foreach (Def d in Catalog.Where(d => d.Track is Track.BestInMatch or Track.HeroLifetime))
