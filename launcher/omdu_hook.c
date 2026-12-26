@@ -1382,7 +1382,7 @@ static void find_spots(void)
         if (nf >= 12)
         {
             static float srt[400][4];
-            for (int j = 0; j < nf; j++) { float ddx = fp[j][0] - rl.x, ddy = fp[j][1] - rl.y; srt[j][0] = fp[j][0]; srt[j][1] = fp[j][1]; srt[j][2] = fp[j][2]; srt[j][3] = ddx * ddx + ddy * ddy; }
+            for (int j = 0; j < nf; j++) { float ddx = fp[j][0] - rl.x, ddy = fp[j][1] - rl.y; srt[j][0] = fp[j][0]; srt[j][1] = fp[j][1]; srt[j][2] = fp[j][2]; srt[j][3] = fabsf(sqrtf(ddx * ddx + ddy * ddy) - 2500.f); }   /* the route ~2500 in front of the rift first */
             qsort(srt, nf, sizeof srt[0], spot_cmp_d);
             g_nspots = 0;
             for (int j = 0; j < nf && g_nspots < 240; j++) { g_spots[g_nspots].x = srt[j][0]; g_spots[g_nspots].y = srt[j][1]; g_spots[g_nspots].z = srt[j][2]; g_nspots++; }
@@ -1539,7 +1539,7 @@ static void spots_from_walk(void)
     for (int j = 0; j < g_nwalk; j++)
     {
         float dx = g_walk[j][0] - g_rift_loc[ri][0], dy = g_walk[j][1] - g_rift_loc[ri][1];
-        all[j][0] = g_walk[j][0]; all[j][1] = g_walk[j][1]; all[j][2] = g_walk[j][2]; all[j][3] = dx * dx + dy * dy;
+        all[j][0] = g_walk[j][0]; all[j][1] = g_walk[j][1]; all[j][2] = g_walk[j][2]; all[j][3] = fabsf(sqrtf(dx * dx + dy * dy) - 2500.f);
     }
     qsort(all, g_nwalk, sizeof all[0], spot_cmp_d);
     g_nspots = 0;
@@ -1736,7 +1736,7 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (!m) continue;
             float *p = (float *)((uint8_t *)m + off_loc);
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
-            if (rx * rx + ry * ry > 4000.f * 4000.f) continue;   /* only ones heading into our base */
+            if (rx * rx + ry * ry > 6000.f * 6000.f) continue;   /* only ones heading into our base */
             float dx = p[0] - bp[0], dy = p[1] - bp[1], d = dx * dx + dy * dy;
             if (d < bd) { bd = d; best = m; }
         }
@@ -1761,13 +1761,27 @@ static int bot_fight(int i, void *bot, void *pawn)
         {
             float *p = (float *)((uint8_t *)g_bot_fighting[i] + off_loc);
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
-            if (rx * rx + ry * ry <= 4000.f * 4000.f) best = g_bot_fighting[i];
+            if (rx * rx + ry * ry <= 6000.f * 6000.f) best = g_bot_fighting[i];
         }
     }
     if (!best)
     {
         g_bot_fighting[i] = 0;
         if (firing[i] && stf) { uint8_t q[8] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, stf, q, 0); firing[i] = 0; }
+        /* during a wave, with nothing to chase: wait at a guard post on the route ~2000 in front of
+           the rift (a walked/route spot), so the bot is close when minions come */
+        static int guarding[8];
+        if (g_bot_on_break != 1 && g_nspots > 0 && !g_bot_has_goal[i])
+        {
+            vec3 gp = g_spots[0]; float bestg = 1e30f;
+            for (int k = 0; k < g_nspots; k++)
+            {
+                float gx = g_spots[k].x - g_rift_loc[ri][0], gy = g_spots[k].y - g_rift_loc[ri][1], e = fabsf(sqrtf(gx * gx + gy * gy) - 2000.f);
+                if (e < bestg) { bestg = e; gp = g_spots[k]; }
+            }
+            if (!guarding[i] || pawn_dist2(pawn, gp) > 800.f * 800.f) { bot_walk_to(i, bot, pawn, gp); guarding[i] = 1; }
+        }
+        else guarding[i] = 0;
         return 0;
     }
     /* in reach: face it (Rotator: Pitch, Yaw, Roll, 65536 = a full turn) and hold primary fire */
