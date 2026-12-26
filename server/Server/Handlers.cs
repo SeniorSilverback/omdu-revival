@@ -142,12 +142,21 @@ public static class Handlers
     }
 
     // XP needed for each level. The real curve is lost; this one grows smoothly to level 100.
+    // Total XP to reach a level (how the server keeps XP).
+    public static ulong TotalXpFor(uint l) => l <= 1 ? 0UL : (ulong)(500 * (l - 1) + 25 * (l - 1) * (l - 1));
+
+    // The Dashboard counts XP within the current level: its bar is (XP into the level) / (the next
+    // level's entry), so each entry is the XP that level takes, not a running total.
     private static List<PacketLevelCurveEntry> LevelCurve() =>
         Enumerable.Range(1, 100).Select(l => new PacketLevelCurveEntry
         {
             Level = (uint)l,
-            XP = (uint)(l == 1 ? 0 : 500 * (l - 1) + 25 * (l - 1) * (l - 1)),
+            XP = (uint)(TotalXpFor((uint)l) - TotalXpFor((uint)Math.Max(1, l - 1))),
         }).ToList();
+
+    // XP into the current level, as the Dashboard shows it.
+    public static uint XpIntoLevel(ulong totalXp, uint level) => (uint)(totalXp - Math.Min(totalXp, TotalXpFor(level)));
+    public static uint XpIntoLevel() => XpIntoLevel(PlayerState.Current.XP, PlayerState.Current.Level);
 
     // One entry per level; every trait slot is available from level 1.
     private static List<PacketLevelUnlock> LevelUnlocks() =>
@@ -336,7 +345,7 @@ public static class Handlers
         {
             Items = new List<BaseAwardItem> { Progression.ToOpened(chest, contents) },
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = XpIntoLevel(), EndingXP = XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, ShowPostGameRewards = false,
         });
         foreach (BotNetMessage m in Achievements.Pushes(s)) yield return m;
@@ -389,7 +398,7 @@ public static class Handlers
         {
             Items = new List<BaseAwardItem>(),
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = XpIntoLevel(), EndingXP = XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, OfferID = r.OfferID,
             SpentCurrency = ePriceCurrencyType.Skulls, SpentCost = status == eVirtualCurrencyTransactionStatus.Success ? price : 0,
         };
@@ -430,7 +439,7 @@ public static class Handlers
         {
             Items = new List<BaseAwardItem>(),
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = XpIntoLevel(), EndingXP = XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, OfferID = r.OfferID,
             SpentCurrency = ePriceCurrencyType.Skulls, SpentCost = ok ? price : 0,
         };
@@ -474,7 +483,7 @@ public static class Handlers
         {
             Items = new List<BaseAwardItem>(),
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = XpIntoLevel(), EndingXP = XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, OfferID = r.OfferID,
             SpentCurrency = ePriceCurrencyType.Skulls, SpentCost = ok ? price : 0,
         };
@@ -521,7 +530,7 @@ public static class Handlers
         {
             Items = new List<BaseAwardItem>(),
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = XpIntoLevel(), EndingXP = XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, OfferID = r.OfferID,
             SpentCurrency = currency, SpentCost = status == eVirtualCurrencyTransactionStatus.Success ? gibs : 0,
         };
@@ -646,11 +655,10 @@ public static class Handlers
     }
 
     // Level for an XP total on the level curve.
-    public static ulong XpForLevel(uint level) =>
-        LevelCurve().Where(e => e.Level <= level).Select(e => (ulong)e.XP).DefaultIfEmpty(0UL).Max();
+    public static ulong XpForLevel(uint level) => TotalXpFor(Math.Clamp(level, 1u, 100u));
 
     public static uint LevelForXp(ulong xp) =>
-        (uint)LevelCurve().Where(e => e.XP <= xp).Select(e => e.Level).DefaultIfEmpty(1u).Max();
+        (uint)Enumerable.Range(1, 100).Where(l => TotalXpFor((uint)l) <= xp).DefaultIfEmpty(1).Max();
 
     // Every tutorial, for every scene and tab, marked as finished. The client looks progress up
     // by (scene, tab); e.g. the Survival tutorial check is (Campaign, tab 1), and a missing
@@ -715,7 +723,7 @@ public static class Handlers
                 acct.Name = Accounts.CurrentName;
                 acct.AccountSUID = Accounts.CurrentSuid;
                 acct.PlayerLevel = PlayerState.Current.Level;
-                acct.ExperiencePoints = (uint)PlayerState.Current.XP;
+                acct.ExperiencePoints = XpIntoLevel();
                 acct.SoftCurrency = (uint)PlayerState.Current.Skulls;   // the Dashboard shows SoftCurrency as Skulls
                 acct.HardCurrency = (uint)PlayerState.Current.Gold;
                 acct.GibsCurrency = (uint)PlayerState.Current.Gibs;

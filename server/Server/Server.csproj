@@ -21,5 +21,6 @@
     <None Include="Data/battlegrounds.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Data/skins.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Data/weekly_challenges.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Data/mapinfo.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

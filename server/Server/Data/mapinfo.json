@@ -1,0 +1,603 @@
+{
+ "source": "Worked out from each map's wave classes in the game's scripts (OMDU Revival)",
+ "maps": {
+  "PvE_2Lane": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcMedium",
+    "RAIPawnOgre",
+    "RAIPawnOrcLight",
+    "RAIPawnHunter",
+    "RAIPawnTroll",
+    "RAIPawnOrcArcher",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnTrollShielded",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_ASN_CastleGates": {
+   "factions": [
+    "Chinese"
+   ],
+   "units": [
+    "Pawn_ASN_Soldier_Hvy",
+    "Pawn_ASN_Soldier_Med",
+    "Pawn_ASN_Bear",
+    "Pawn_ASN_Soldier_Lt",
+    "Pawn_ASN_Giant",
+    "Pawn_ASN_Shaman",
+    "RAIPawnElementalEarthMedium",
+    "RAIPawnElementalEarthSmall",
+    "Pawn_ASN_Archer",
+    "Pawn_ASN_Hunter",
+    "RAIPawnElementalFireLing",
+    "Pawn_ASN_MageV2",
+    "Pawn_ASN_Mage",
+    "RAIPawnTroll",
+    "RAIPawnElementalFireLordRegular",
+    "RAIPawnOgre",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnCyclopsShaman"
+   ]
+  },
+  "PvE_ASN_NightMarket": {
+   "factions": [
+    "Chinese"
+   ],
+   "units": [
+    "Pawn_ASN_Soldier_Lt",
+    "Pawn_ASN_Soldier_Hvy",
+    "Pawn_ASN_Soldier_Med",
+    "RAIPawnElementalEarthSmall",
+    "Pawn_ASN_Archer",
+    "Pawn_ASN_Giant",
+    "Pawn_ASN_Bear",
+    "Pawn_ASN_Shaman",
+    "Pawn_ASN_Hunter",
+    "Pawn_ASN_Mage",
+    "Pawn_ASN_MageV2",
+    "RAIPawnElementalFireLing"
+   ]
+  },
+  "PvE_ASN_WaterGarden": {
+   "factions": [
+    "Chinese"
+   ],
+   "units": [
+    "Pawn_ASN_Soldier_Lt",
+    "Pawn_ASN_Soldier_Med",
+    "Pawn_ASN_Bear",
+    "RAIPawnElementalEarthSmall",
+    "Pawn_ASN_Soldier_Hvy",
+    "RAIPawnElementalEarthMedium",
+    "RAIPawnTrollShielded",
+    "Pawn_ASN_Hunter",
+    "Pawn_ASN_Giant",
+    "Pawn_ASN_MageV2",
+    "Pawn_ASN_Mage",
+    "Pawn_ASN_Archer",
+    "Pawn_ASN_Shaman",
+    "RAIPawnTroll",
+    "RAIPawnOrcStilts",
+    "RAIPawnElementalFireLing",
+    "RAIPawnOgre",
+    "RAIPawnOrcLight",
+    "RAIPawnOrcMedium",
+    "RAIPawnHunter",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOrcArcher"
+   ]
+  },
+  "PvE_AcademyCanals": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcMedium",
+    "RAIPawnOrcArcher",
+    "RAIPawnHunter",
+    "RAIPawnOgrePirate",
+    "RAIPawnTrollPirate",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOgre",
+    "RAIPawnTrollShielded",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnTrollShieldedPirate",
+    "RAIPawnTroll"
+   ]
+  },
+  "PvE_AcademyDungeon": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOgre",
+    "RAIPawnOrcArcher",
+    "RAIPawnTroll",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcLight",
+    "RAIPawnOgrePirate",
+    "RAIPawnTrollShielded",
+    "RAIPawnOrcStilts",
+    "RAIPawnHunter",
+    "RAIPawnSoldierLight",
+    "RAIPawnOrcMedium",
+    "RAIPawnTrollShieldedPirate",
+    "RAIPawnTrollPirate",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnGrizzly",
+    "RAIPawnDynamiteArcher",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnTrollMountainRegular"
+   ]
+  },
+  "PvE_Avalanche": {
+   "factions": [
+    "NorthernClan",
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSoldierMediumIce",
+    "RAIPawnOrcMediumIce",
+    "RAIMinionPawnElementalIceBossSmall",
+    "RAIPawnOrcLightIce",
+    "RAIPawnOrcHeavyIce",
+    "RAIPawnSoldierLightIce",
+    "RAIPawnKoboldIce",
+    "RAIPawnGrizzlyIce",
+    "RAIPawnSoldierHeavyIce",
+    "RAIPawnTrollIce",
+    "RAIPawnOgreFrost",
+    "RAIMinionPawnElementalIceBossMedium",
+    "RAIPawnCrossbowmanIce",
+    "RAIPawnGrizzlyShieldedIce",
+    "RAIPawnOrcArcherIce",
+    "Pawn_IceSatyr",
+    "RAIPawnTrollShieldedIce",
+    "RAIPawnGrizzlyArmoredIce",
+    "RAIPawnKoboldKamikazeIce",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnOrcArcherTNTIce",
+    "Pawn_IceGiant"
+   ]
+  },
+  "PvE_BanquetHall": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrcMedium",
+    "RAIPawnOgre",
+    "RAIPawnOrcLight",
+    "RAIPawnHunter",
+    "RAIPawnTroll",
+    "RAIPawnOrderMage",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnLionHunter",
+    "RAIPawnTrollShielded",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_Baths": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcMedium",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOgre",
+    "RAIPawnOrcArcher",
+    "RAIPawnTroll",
+    "RAIPawnHunter",
+    "RAIPawnTrollShielded",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnDynamiteArcher",
+    "RAIPawnCyclopsShaman"
+   ]
+  },
+  "PvE_Corridors": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcMedium",
+    "RAIPawnOrcStilts",
+    "RAIPawnOrcLight",
+    "RAIPawnOgre",
+    "RAIPawnKoboldRunner",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOrcArcher",
+    "RAIPawnHunter",
+    "RAIPawnTroll",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_CrogonKeep": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcStilts",
+    "RAIPawnTroll",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOgre",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnTrollShielded",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnHunter",
+    "RAIPawnKoboldRunner",
+    "RAIPawnDynamiteArcher",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_Flushed": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSoldierLight",
+    "RAIPawnSoldierMedium",
+    "RAIPawnSatyrRunner",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnGrizzly",
+    "RAIPawnCrossbowman",
+    "RAIPawnGiant",
+    "RAIPawnLionHunter",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnDwarfShaman"
+   ]
+  },
+  "PvE_FrostBite": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSatyrRunner",
+    "RAIPawnGrizzlyIce",
+    "RAIPawnGrizzlyShieldedIce",
+    "RAIPawnGiant",
+    "RAIPawnSoldierLightIce",
+    "RAIPawnDwarfShaman",
+    "RAIPawnGrizzlyArmoredIce",
+    "RAIPawnSoldierMediumIce",
+    "RAIPawnGiantForest",
+    "RAIPawnSoldierHeavyIce",
+    "RAIPawnCrossbowmanIce",
+    "RAIPawnLionHunter",
+    "RAIPawnSoldierHeavy"
+   ]
+  },
+  "PvE_Gap": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcMedium",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOgre",
+    "RAIPawnTroll",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrcLight",
+    "RAIPawnTrollShielded",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnHunter",
+    "RAIPawnDynamiteArcher",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_Highlands": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcMedium",
+    "RAIPawnOgre",
+    "RAIPawnOrcArcher",
+    "RAIPawnHunter",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnTroll",
+    "RAIPawnTrollShielded",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOrcLight",
+    "RAIPawnCyclopsShaman"
+   ]
+  },
+  "PvE_Mausoleum": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcStilts",
+    "RAIPawnOgre",
+    "RAIPawnHunter",
+    "RAIPawnTroll",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOrcMedium",
+    "RAIPawnTrollShielded",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnDynamiteArcher"
+   ]
+  },
+  "PvE_OneWay": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSatyrRunner",
+    "RAIPawnSoldierMedium",
+    "RAIPawnCrossbowman",
+    "RAIPawnGiant",
+    "RAIPawnLionHunter",
+    "RAIPawnGrizzlyArmored"
+   ]
+  },
+  "PvE_OrcVil_Temple": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSatyrRunner",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnGrizzly",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnCrossbowman",
+    "RAIPawnLionHunter",
+    "RAIPawnDwarfShaman",
+    "RAIPawnSoldierMedium",
+    "RAIPawnSoldierLight",
+    "RAIPawnGiant",
+    "RAIPawnOrderMage"
+   ]
+  },
+  "PvE_Orcatraz": {
+   "factions": [
+    "Order",
+    "Pirate",
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcMedium",
+    "RAIPawnElementalEarthSmall",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOrderMage",
+    "RAIPawnTrollPirate",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnOrcPirateHeavy",
+    "RAIPawnOgre",
+    "RAIPawnGrizzly",
+    "RAIPawnCrossbowman",
+    "RAIPawnOgrePirate",
+    "RAIPawnHunter",
+    "RAIPawnGiantForest",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnTrollShieldedPirate",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnOrcArcher"
+   ]
+  },
+  "PvE_RestrictedSection": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOrcMedium",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOgre",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrcLight",
+    "RAIPawnTrollShielded",
+    "RAIPawnTroll",
+    "RAIPawnHunter",
+    "RAIPawnOrcStilts",
+    "RAIPawnCyclopsShaman",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnDynamiteArcher"
+   ]
+  },
+  "PvE_SUR_JungleTribe": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcMedium",
+    "RAIPawnOgre",
+    "RAIPawnTrollShielded",
+    "RAIPawnTroll",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOrcArcher",
+    "RAIPawnHunter",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOrcPirateHeavy"
+   ]
+  },
+  "PvE_SUR_NorthernClans": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOgre",
+    "RAIPawnHunter",
+    "RAIPawnOrcMedium",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcArcher",
+    "RAIPawnTroll",
+    "RAIPawnTrollShielded",
+    "RAIPawnTrollMountainRegular"
+   ]
+  },
+  "PvE_SUR_Pirates": {
+   "factions": [
+    "Pirate",
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOgrePirate",
+    "RAIPawnTrollPirate",
+    "RAIPawnHunter",
+    "RAIPawnDynamiteArcher",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnTroll",
+    "RAIPawnTrollShieldedPirate",
+    "RAIPawnTrollShielded",
+    "RAIPawnOrcArcher"
+   ]
+  },
+  "PvE_Sewers": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSoldierLight",
+    "RAIPawnSatyrRunner",
+    "RAIPawnSoldierMedium",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnCrossbowman",
+    "RAIPawnGrizzly",
+    "RAIPawnOrcMedium",
+    "RAIPawnDwarfShaman",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnLionHunter",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrderMage",
+    "RAIPawnGiant",
+    "RAIPawnOrcStilts",
+    "RAIPawnHunter",
+    "RAIPawnGiantForest"
+   ]
+  },
+  "PvE_SharkIsle": {
+   "factions": [
+    "Pirate"
+   ],
+   "units": [
+    "RAIPawnOrcPirateHeavy",
+    "RAIPawnTrollPirate",
+    "RAIPawnOgrePirate",
+    "RAIPawnTrollShieldedPirate",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnHunter",
+    "RAIPawnOrcArcher",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnOgre"
+   ]
+  },
+  "PvE_Surrounded": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnKoboldRunner",
+    "RAIPawnOgre",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrcStilts",
+    "RAIPawnOrcPirateHeavy",
+    "RAIPawnHunter",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnCyclopsShaman"
+   ]
+  },
+  "PvE_TheWall": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnOgre",
+    "RAIPawnTroll",
+    "RAIPawnHunter",
+    "RAIPawnOgrePirate",
+    "RAIPawnOrcArcher",
+    "RAIPawnTrollMountainRegular",
+    "RAIPawnHunterGrenadier",
+    "RAIPawnOgreArmoredRegular"
+   ]
+  },
+  "PvE_ThroneRoom": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSoldierHeavy",
+    "RAIPawnCrossbowman",
+    "RAIPawnGrizzly",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnOrderMage",
+    "RAIPawnSatyrRunner",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnGiantForest"
+   ]
+  },
+  "PvE_Towering": {
+   "factions": [
+    "Unchained"
+   ],
+   "units": [
+    "RAIPawnElementalEarthSmall",
+    "RAIPawnOrcMedium",
+    "RAIPawnOrcStilts",
+    "RAIPawnOgre",
+    "RAIPawnKoboldRunner",
+    "RAIPawnOrcArcher",
+    "RAIPawnOrcLight",
+    "RAIPawnHunter",
+    "RAIPawnTroll",
+    "RAIPawnTrollShielded",
+    "RAIPawnOgreArmoredRegular",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnElementalEarthGreatRegular"
+   ]
+  },
+  "PvE_TrainingGrounds": {
+   "factions": [
+    "Order"
+   ],
+   "units": [
+    "RAIPawnSoldierLight",
+    "RAIPawnSoldierMedium",
+    "RAIPawnGrizzly",
+    "RAIPawnSatyrRunner",
+    "RAIPawnCrossbowman",
+    "RAIPawnSoldierHeavy",
+    "RAIPawnGrizzlyShielded",
+    "RAIPawnGiant",
+    "RAIPawnKoboldRunner",
+    "RAIPawnLionHunter",
+    "RAIPawnOrcStilts",
+    "RAIPawnOrcArcher",
+    "RAIPawnOgre",
+    "RAIPawnTroll",
+    "RAIPawnGrizzlyArmored",
+    "RAIPawnTrollShielded",
+    "RAIPawnHobgoblinShaman",
+    "RAIPawnGiantForest",
+    "RAIPawnDwarfShaman",
+    "RAIPawnOrderMage",
+    "RAIPawnHunter"
+   ]
+  }
+ }
+}

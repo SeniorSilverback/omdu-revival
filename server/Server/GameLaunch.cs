@@ -221,6 +221,10 @@ public static class GameLaunch
                 "# packages to load at map start\r\n" + string.Join("\r\n", preload) + "\r\n", new UTF8Encoding(false));
             if (preload.Count > 0) Log.Info($"Item packages for this match: {string.Join(", ", preload)}");
 
+            // The map's par time for the game's star rating and time bonus (omdu_par.txt; the hook sets
+            // it in the game, which otherwise uses a fixed 5 minutes without the original servers).
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_par.txt"), ParFor(l.MapId).ToString(), new UTF8Encoding(false));
+
             // Chaos Trials: the key's tier and lives for the game, its modifiers for the hook
             // (omdu_chaos.txt next to SpitfireGame.exe; written empty for every other match).
             Chaos.Key chaosKey = l.KeystoneId != 0 ? Accounts.With(members[0].Account, () => Chaos.Find(l.KeystoneId)) : null;
@@ -351,9 +355,9 @@ public static class GameLaunch
             $"EquippableInventory={Item(hero.WeaponTemplate)}",
         });
 
-        // Hotbar: traps, then gear, 9 slots in all.
-        var hotbar = bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Trap)
-            .Concat(bySlot.Where(x => x.Info.Kind == GameData.ItemKind.Gear))
+        // Hotbar: traps and gear (trinkets) in the loadout's own order, 9 slots in all. The Dashboard
+        // puts trinkets first, and so did the original game's hotbar.
+        var hotbar = bySlot.Where(x => x.Info.Kind is GameData.ItemKind.Trap or GameData.ItemKind.Gear)
             .Take(9).ToList();
         for (int i = 0; i < 9; i++)
         {
@@ -434,6 +438,14 @@ public static class GameLaunch
     // Called by the status web server when SpitfireOMDU.exe reports that the game has exited.
     // result is "win", "loss" or "unknown" (game closed before the end), read from the game's log.
     // The other players of a match-server match, per join key, for the stats page (set just before Ended).
+    // A map's par time in seconds: a weekly challenge's own, else the Survival map's (0: none).
+    public static uint ParFor(ulong mapId)
+    {
+        if (Challenges.ByMap(mapId) is Challenges.Challenge c && c.parSeconds > 0) return c.parSeconds;
+        GameMap map = GameData.FindMap(mapId);
+        return map?.GameType == eMapGameType.MapGameType_Survival ? (uint)map.NormalParTime : ServerConfig.Current.Progression.ParSeconds;
+    }
+
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<int, List<PostGame.Mate>> MatesFor = new();
 
     public static void Ended(int joinKey, string result, int riftLeft = -1, int riftStart = -1, uint seconds = 0, uint coin = 0, uint traps = 0, uint waveSeconds = 0, MatchStats stats = null,
@@ -522,7 +534,7 @@ public static class GameLaunch
             bool won = result == "win" && !endless;
             Challenges.Challenge challenge = Challenges.ByMap(match.Map);
             // Weekly challenges are rated against their own par time.
-            uint par = challenge?.parSeconds ?? ServerConfig.Current.Progression.ParSeconds;
+            uint par = challenge?.parSeconds ?? ParFor(match.Map);
             // Like the game's own rating: time from the first wave against its par. Without the
             // original servers the game uses a fixed 5-minute par (RGameState: SetStarRatingInfo).
             // Endless: waves defeated = the wave the game ended in, minus one; stars at 5/10/15/20/25 (wiki).

@@ -226,7 +226,7 @@ public static class PostGame
             Items = items,
             RewardPercentage = 100,
             StartingLevel = m.LevelBefore, EndingLevel = m.LevelAfter,
-            StartingXP = (uint)m.XpBefore, EndingXP = (uint)m.XpAfter,
+            StartingXP = Handlers.XpIntoLevel(m.XpBefore, m.LevelBefore), EndingXP = Handlers.XpIntoLevel(m.XpAfter, m.LevelAfter),
             GameStateID = Guid.Empty, ShowPostGameRewards = true,
         };
     }

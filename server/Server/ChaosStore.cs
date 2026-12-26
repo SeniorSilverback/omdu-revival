@@ -1,4 +1,3 @@
-// Part of OMDU Revival. Free software: see LICENSE.txt.
 // Chaos Trials: buying keys in the Store, rerolling a bought key, and keys found after matches.
 //
 // Store: one offer per difficulty in the Consumables tab's key section (tag CardType_Keystone). The
@@ -99,7 +98,7 @@ public static partial class Chaos
         {
             Items = new List<BaseAwardItem>(),
             StartingLevel = PlayerState.Current.Level, EndingLevel = PlayerState.Current.Level,
-            StartingXP = (uint)PlayerState.Current.XP, EndingXP = (uint)PlayerState.Current.XP,
+            StartingXP = Handlers.XpIntoLevel(), EndingXP = Handlers.XpIntoLevel(),
             RewardPercentage = 100, GameStateID = Guid.Empty, OfferID = r.OfferID,
             SpentCurrency = ePriceCurrencyType.Skulls, SpentCost = key != null ? price : 0,
         };

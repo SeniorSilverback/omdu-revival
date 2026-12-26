@@ -404,6 +404,6 @@ public sealed class PlayerState
     private static BotNetMessage InventoryPush(Session s, ulong trap) =>
         Reply.Push(s, new PushPlayerInventoryUpdate
         {
-            Items = GameData.Inventory.Where(i => i.InventoryProtoGUID == trap).Select(GameData.WithCurrentSlots).ToList(),
+            Items = GameData.CurrentInventory().Where(i => i.InventoryProtoGUID == trap).ToList(),   // with its tier, not just its parts
         });
 }

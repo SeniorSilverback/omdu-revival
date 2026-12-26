@@ -736,6 +736,60 @@ static void rift_hud_check(void)
     memcpy(g_rift_told, v, sizeof v);
 }
 
+/* Par time. Without the original servers the game rates time against a fixed 5 minutes
+ * (RGameState: SetStarRatingInfo(false, 300, ...)). The server writes the map's own par to
+ * omdu_par.txt next to SpitfireGame.exe; at map start and then once a second (the game sets its 300
+ * after the map starts) the hook puts it in RGameReplicationInfo.ParTimeForStar, which the game
+ * replicates to joined players itself. Standalone the HUD is told with ReplicatedEvent. */
+static char g_par_file[MAX_PATH];
+static void *volatile g_par_gri;
+static int g_par_off = -1, g_par_target, g_par_logged;
+
+static void par_apply(void)
+{
+    uint8_t *gri = (uint8_t *)g_par_gri;
+    if (!gri || g_par_off < 0) return;
+    int32_t *v = (int32_t *)(gri + g_par_off);
+    if (*v == g_par_target) return;
+    *v = g_par_target;
+    uint8_t *info = *(uint8_t **)(gri + OFF_ACTOR_WORLDINFO);
+    if (info && info[OFF_WORLDINFO_NET_MODE] == 0)
+    {
+        uint64_t n = 0;
+        ((fname_ctor_t)(g_base + RVA_FNAME_CTOR))(&n, L"ParTimeForStar", 1, 1);
+        ((replicated_event_t)(*(void ***)gri)[VT_REPLICATED_EVENT])(gri, n, 0);
+    }
+    if (g_par_logged++ < 3) logf_("par time: %d seconds", g_par_target);
+}
+
+static void par_setup(void *gri)
+{
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* a joined player gets it by replication */
+    FILE *f = fopen(g_par_file, "r");
+    if (!f) return;
+    int v = 0;
+    if (fscanf(f, "%d", &v) != 1) v = 0;
+    fclose(f);
+    if (v <= 0 || v > 24 * 3600) return;
+    g_par_off = find_prop(gri, L"ParTimeForStar");
+    if (g_par_off < 0) { logf_("par time: no ParTimeForStar"); return; }
+    g_par_target = v;
+    g_par_gri = gri;
+    par_apply();
+}
+
+static void par_check(void)
+{
+    static ULONGLONG next;
+    if (!g_par_gri) return;
+    if (g_stats_written || *(volatile uint32_t *)(g_base + 0x253069c)) { g_par_gri = NULL; return; }   /* GIsRequestingExit */
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 1000;
+    par_apply();
+}
+
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -743,6 +797,7 @@ static engine_tick_fn_t g_tick_tramp;
 static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
+    par_check();
     g_tick_tramp(loop);
 }
 static void install_rift_hud_watch(void)
@@ -773,6 +828,7 @@ static void gri_set_ending_wave(void *self, int value)
     if (orig) orig(self, value);
     chaos_setup(self);
     preload_packages(self);
+    par_setup(self);
     sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
@@ -1172,6 +1228,7 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_chaos_file, sizeof g_chaos_file, "%s\\omdu_chaos.txt", exe);
         snprintf(g_sab_file, sizeof g_sab_file, "%s\\omdu_sabotage.txt", exe);
         snprintf(g_preload_file, sizeof g_preload_file, "%s\\omdu_preload.txt", exe);
+        snprintf(g_par_file, sizeof g_par_file, "%s\\omdu_par.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
         if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
         else if (wcsstr(GetCommandLineW(), L" -omduclient"))

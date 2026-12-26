@@ -259,8 +259,76 @@ public static class GameData
     private static readonly int[] SabotageLevels = { 5, 15, 30, 50 };
     public static bool IsSabotageMap(ulong id) => id > SabotageIdBase && id <= SabotageIdBase + 100;
 
+    // What each map's waves are made of (Data/mapinfo.json, from the game's wave classes): the
+    // factions for "Special conditions" and the enemies for "Notable enemies" on the map page.
+    sealed class MapInfoFile { public Dictionary<string, MapInfoEntry> maps { get; set; } = new(); }
+    sealed class MapInfoEntry { public List<string> factions { get; set; } = new(); public List<string> units { get; set; } = new(); }
+    private static Dictionary<string, MapInfoEntry> _mapInfo = new();
+    private static Dictionary<string, (ulong Guid, int Hp)> _mobs = new(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, string> _mapText = new(StringComparer.OrdinalIgnoreCase);
+
+    private static void LoadMapInfo()
+    {
+        try
+        {
+            string p = Path.Combine(AppContext.BaseDirectory, "Data", "mapinfo.json");
+            if (File.Exists(p)) _mapInfo = JsonSerializer.Deserialize<MapInfoFile>(File.ReadAllText(p))?.maps ?? new();
+        }
+        catch (Exception e) { Log.Warn($"mapinfo.json: {e.Message}"); }
+        try
+        {
+            string dm = Path.Combine(ServerConfig.Current.DashboardDataPath, "Resources", "DataMap.xml");
+            if (File.Exists(dm))
+                foreach (var e in System.Xml.Linq.XDocument.Load(dm).Descendants("RDBMob"))
+                {
+                    string name = ((string)e.Element("Name") ?? "").Split('.')[0];
+                    if (name.Length > 0 && ulong.TryParse((string)e.Element("GUID"), out ulong g))
+                        _mobs[name] = (g, int.TryParse((string)e.Element("HP"), out int hp) ? hp : 0);
+                }
+        }
+        catch (Exception e) { Log.Warn($"Map enemies: {e.Message}"); }
+        // The map descriptions from the Dashboard's own English text.
+        try
+        {
+            string loc = Path.Combine(ServerConfig.Current.DashboardDataPath, "StreamingAssets", "Localization", "en", "Dashboard_en.txt");
+            if (File.Exists(loc))
+                foreach (string line in File.ReadLines(loc))
+                    if (line.StartsWith("MapDescriptions.", StringComparison.Ordinal))
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq > 16) _mapText[line[16..eq]] = line[(eq + 1)..].Replace("\\n", "\n");
+                    }
+        }
+        catch (Exception e) { Log.Warn($"Map descriptions: {e.Message}"); }
+    }
+
+    private static string DescriptionOf(string baseName) =>
+        _mapText.TryGetValue(baseName, out string t) || _mapText.TryGetValue(baseName + "_Lvl1", out t) ? t : "";
+
+    private static void FillMapInfo(GameMap m, string baseName, bool sabotage)
+    {
+        if (!_mapInfo.TryGetValue(baseName, out MapInfoEntry info)) return;
+        if (!sabotage)
+        {
+            m.FlagOrder = info.factions.Contains("Order");
+            m.FlagUnchained = info.factions.Contains("Unchained");
+            m.FlagNorthernClan = info.factions.Contains("NorthernClan");
+            m.FlagPirate = info.factions.Contains("Pirate");
+            m.FlagChinese = info.factions.Contains("Chinese");
+            m.FlagFireFiends = info.factions.Contains("FireFiends");
+            m.FlagBarbarian = info.factions.Contains("Barbarian");
+        }
+        // Notable enemies: the toughest regular enemies the waves use (bosses aren't listed).
+        m.Mobs = info.units
+            .Where(u => !u.Contains("Boss") && !u.Contains("SupplyCart") && !u.Contains("Moneybags"))
+            .Select(u => _mobs.TryGetValue(u, out var mob) ? mob : _mobs.TryGetValue(u + "Regular", out mob) ? mob : default)
+            .Where(x => x.Guid != 0).Distinct()
+            .OrderByDescending(x => x.Hp).Take(3).Select(x => x.Guid).ToList();
+    }
+
     private static void LoadMaps()
     {
+        LoadMapInfo();
         string path = Path.Combine(AppContext.BaseDirectory, "Data", "battlegrounds.json");
         var file = JsonSerializer.Deserialize<BattlegroundFile>(File.ReadAllText(path));
         var maps = new List<GameMap>();
@@ -281,9 +349,16 @@ public static class GameData
             }
             else Difficulty[id] = (b.enemyLevel, b.accountLevel, b.trapTier, b.startingCoin);
             string baseName = b.umap.Replace(".umap", "");
-            maps.Add(NewMap(id, b.umap, b.name, endless ? eMapGameType.MapGameType_Rift : eMapGameType.MapGameType_Survival,
+            GameMap gm = NewMap(id, b.umap, b.name, endless ? eMapGameType.MapGameType_Rift : eMapGameType.MapGameType_Survival,
                 Splash.TryGetValue(baseName, out string s) ? $"customgame_map_{s}_01" : "",
-                b.enemyLevel, (uint)b.waves, (ulong)b.parSeconds, endless));
+                b.enemyLevel, (uint)b.waves, endless ? 0UL : (ulong)b.parSeconds, endless);
+            gm.MapDescription = DescriptionOf(endless ? baseName + "_Endless" : baseName);
+            if (gm.MapDescription == "") gm.MapDescription = DescriptionOf(baseName);
+            FillMapInfo(gm, baseName, false);
+            if (b.id == 1 && !endless)
+                Log.Info($"Map info: {_mapInfo.Count} maps, {_mobs.Count} enemy types, {_mapText.Count} descriptions; {b.name}: " +
+                    $"Unchained={gm.FlagUnchained} Order={gm.FlagOrder}, {gm.Mobs.Count} notable enemies, par {gm.NormalParTime}s, description {(gm.MapDescription.Length > 0 ? "yes" : "no")}");
+            maps.Add(gm);
 
             // Survival maps by difficulty tier (account level); Endless maps by their wiki tier.
             ulong bucket = endless ? endlessTier : b.accountLevel < 11 ? 1UL : b.accountLevel < 26 ? 2UL : b.accountLevel < 46 ? 3UL : 4UL;
@@ -370,9 +445,9 @@ public static class GameData
         MinionText = "",
         Leaderboard = false,
         NumWaves = waves,
-        // The game rates time against its own 5-minute par without the original servers.
-        NormalParTime = ServerConfig.Current.Progression.ParSeconds,
-        EliteParTime = ServerConfig.Current.Progression.ParSeconds,
+        // The map's own par time (the match uses it too: the hook sets it in the game).
+        NormalParTime = parSeconds > 0 ? parSeconds : ServerConfig.Current.Progression.ParSeconds,
+        EliteParTime = parSeconds > 0 ? parSeconds : ServerConfig.Current.Progression.ParSeconds,
         EndlessWaveRatingThresholds = endless ? GameLaunch.EndlessStarWaves.Select(w => (int)w).ToList() : new List<int>(),
         PresentationStyle = eMapPresentationStyle.Default,
         Mobs = new List<ulong>(),
