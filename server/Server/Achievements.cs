@@ -158,7 +158,7 @@ public static class Achievements
         new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100, Track.HeroLifetime, "PrimaryAbilityUseCount", "Blackpaw"),   // Call to the Beyond (Q), one per use
         new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
         new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500),
-        new(1096, H, "ico_ach_Zoey_Change_Schools", 250),
+        new(1096, H, "ico_ach_Zoey_Change_Schools", 250, Track.HeroLifetime, "TertiaryAbilityUseCount", "Zoey"),   // Trial and Error (Shift) changes school
         new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50),
         new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
         new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
