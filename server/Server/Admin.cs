@@ -23,7 +23,7 @@ public static class Admin
         "bans                      list banned accounts and IPs",
         "skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player",
         "unlockheroes <name or number>   unlock every hero for a player",
-        "bots <n>   test: add n bot players to the next matches (0 = off)",
+        "bots <yours> [theirs]   test: bot players in the next matches, on your team and the other Sabotage team (0 = off)",
     };
 
     // Runs a moderation command; null if w[0] isn't one.
@@ -114,10 +114,13 @@ public static class Admin
             }
             case "bots":
             {
-                if (!int.TryParse(who, out int n) || n < 0 || n > 6) return new() { "Use: bots <0-6>" };
-                GameLaunch.TestBots = n;
-                Log.Info($"Test bots set to {n} by {by}");
-                return new() { n == 0 ? "No test bots in the next matches." : $"The next matches get {n} test bot(s)." };
+                int theirs = 0;
+                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int n) || n < 0 || n > 4 || (w.Length > 2 && (!int.TryParse(w[2], out theirs) || theirs < 0 || theirs > 4)))
+                    return new() { "Use: bots <your team> [other Sabotage team], 0-4 each (bots 0 = off)" };
+                GameLaunch.TestBots = n; GameLaunch.TestBotsTheirs = theirs;
+                Log.Info($"Test bots set to {n} + {theirs} by {by}");
+                return new() { n + theirs == 0 ? "No test bots in the next matches."
+                    : $"The next matches get {n} test bot(s) on your team" + (theirs > 0 ? $" and {theirs} on the other Sabotage team." : ".") };
             }
             case "bans":
             {

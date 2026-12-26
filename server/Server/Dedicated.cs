@@ -124,7 +124,10 @@ public static class Dedicated
             {
                 // Starting coin is the map's coin shared by the team size the server expects; each
                 // server reads it from DefaultGame.ini when it starts.
-                GameLaunch.SetPlayerCount(Math.Max(1, s.Members.Count));
+                bool leadersTeam = m.Members.Count == 0 || s.Members.Contains(m.Members[0]) || m.Servers.Count == 1;
+                int bots = GameLaunch.SetServerBots(leadersTeam);
+                if (bots > 0) Log.Info($"Lobby {m.LobbyId}: {s.Name} gets {bots} test bot(s)");
+                GameLaunch.SetPlayerCount(Math.Max(1, s.Members.Count + bots));
                 if (!await StartOne(m, s, launcher)) { ready = false; break; }
             }
         }

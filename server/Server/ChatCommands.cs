@@ -27,7 +27,7 @@ public static class ChatCommands
         "/online - who is connected; /kick <who>; /ban <who> [reason]; /unban <who>",
         "/skipprologue <who> - mark the Prologue and Survival tutorial done for a player",
         "/unlockheroes <who> - unlock every hero for a player",
-        "/bots <n> - test: add n bot players to the next matches (0 = off)",
+        "/bots <yours> [theirs] - test: bot players on your team and the other Sabotage team (0 = off)",
         "/banip <ip>; /unbanip <ip>; /bans - list bans   (<who> = account name or number)",
     };
 

@@ -142,9 +142,21 @@ public static class GameLaunch
 
     public const int SabotageSecondPort = 7787;
 
-    // Test bots for the next matches (admin command "bots <n>"), and the ids written for the last launch.
-    public static int TestBots;
+    // Test bots for the next matches (admin command "bots <yours> [theirs]"): bots on the leader's
+    // team, and on the other Sabotage team. BotIds are the bot characters written for the last launch
+    // (yours first).
+    public static int TestBots, TestBotsTheirs;
     private static readonly List<string> BotIds = new();
+
+    // Which bots a game server spawns: written to DefaultGame.ini just before that server starts
+    // (match servers start one at a time). Returns how many.
+    public static int SetServerBots(bool leadersTeam)
+    {
+        var ids = leadersTeam ? BotIds.Take(TestBots) : BotIds.Skip(TestBots).Take(TestBotsTheirs);
+        var lines = ids.Select(id => ".DebugBotPlayerIDs=" + id).ToList();
+        Ini.ReplaceSection(Path.Combine(MatchRoot, "SpitfireGame", "Config", "DefaultGame.ini"), "SpitfireGame.RGameState", lines);
+        return lines.Count;
+    }
 
     public static string Prepare(Lobby l)
     {
@@ -222,14 +234,14 @@ public static class GameLaunch
             // developers' own bot test hook), with a character section like a player's. Each bot gets
             // another hero and the leader's deck.
             BotIds.Clear();
-            if (TestBots > 0)
+            if (TestBots + TestBotsTheirs > 0)
             {
                 Lobby.Member lead = members[0];
                 Accounts.With(lead.Account, () =>
                 {
                     var heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid).OrderBy(_ => Random.Shared.Next()).ToList();
                     List<Decks.Card> cards = (lead.LobbyDeckOverride ?? l.DeckOf(lead)?.Cards ?? new List<Decks.Card>()).Where(c => Progression.Owns(c.ItemGuid)).ToList();
-                    for (int i = 0; i < TestBots && i < heroes.Count; i++)
+                    for (int i = 0; i < TestBots + (l.IsSabotage ? TestBotsTheirs : 0) && i < heroes.Count; i++)
                     {
                         string id = $"OMDUBOT{i + 1}";
                         List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0);
@@ -292,7 +304,7 @@ public static class GameLaunch
 
             string defaultGame = Path.Combine(config, "DefaultGame.ini");
             Backup(defaultGame);
-            Ini.ReplaceSection(defaultGame, "SpitfireGame.RGameState", BotIds.Select(id => ".DebugBotPlayerIDs=" + id).ToList());
+            Ini.ReplaceSection(defaultGame, "SpitfireGame.RGameState", BotIds.Take(TestBots).Select(id => ".DebugBotPlayerIDs=" + id).ToList());   // match servers: per server, see SetServerBots
             if (chaosIni.Count > 0) Ini.SetKeys(defaultGame, ReplicationSection, chaosIni);
             Ini.SetKeys(defaultGame, ReplicationSection, new Dictionary<string, string>
             {

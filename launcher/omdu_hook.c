@@ -1002,6 +1002,50 @@ static void kills_write(void *glog)
     logf_("kills: %d counted in %d groups%s", g_kill_total, g_nkills, g_kill_dropped ? " (some groups dropped)" : "");
 }
 
+/* ---- Test bots (the server's "bots" command writes DebugBotPlayerIDs, and the game spawns them).
+ * RBotController only adds a hero's behaviours (attacks, abilities, traps: InitializeGeneralBotResponsive
+ * Behaviors) when it possesses a pawn while the game is in progress (CurGameState 2); our bots are made
+ * before the first wave, so they'd only run the default "walk to the front" behaviour. Once the game is
+ * in progress, this does that call for every bot that hasn't had it. A bot that dies and respawns gets
+ * it from the game itself. */
+static void *g_bot_gri;
+static int g_off_gamestate = -1, g_off_ctrl_pawn = -1, g_bot_logged;
+static void *g_bot_done[8];
+
+static void bots_setup(void *gri)
+{
+    uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
+    if (!info || info[OFF_WORLDINFO_NET_MODE] == 3) return;   /* bots run where the game runs */
+    g_off_gamestate = find_prop(gri, L"CurGameState");
+    if (g_off_gamestate > 0) g_bot_gri = gri;
+}
+
+static void bots_check(void)
+{
+    static ULONGLONG next;
+    if (!g_bot_gri || g_stats_written) return;
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 1000;
+    if (((uint8_t *)g_bot_gri)[g_off_gamestate] != 2) return;
+    for (int i = 0; i < 8; i++)
+    {
+        wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
+        void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!bot) continue;
+        if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
+        void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
+        if (!pawn || g_bot_done[i] == pawn) continue;
+        g_bot_done[i] = pawn;
+        void *fn = find_func(bot, L"InitializeGeneralBotResponsiveBehaviors");
+        if (!fn) { if (g_bot_logged++ < 3) logf_("bots: no InitializeGeneralBotResponsiveBehaviors"); continue; }
+        uint8_t parms[512] = {0};
+        memcpy(parms, &pawn, sizeof pawn);
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
+        logf_("bots: %ls got its hero behaviours", nm);
+    }
+}
+
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -1010,6 +1054,7 @@ static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
     par_check();
+    bots_check();
     g_tick_tramp(loop);
 }
 static void install_rift_hud_watch(void)
@@ -1042,6 +1087,7 @@ static void gri_set_ending_wave(void *self, int value)
     preload_packages(self);
     par_setup(self);
     kills_setup(self);
+    bots_setup(self);
     sabotage_setup(self);
     uint8_t *info = *(uint8_t **)((uint8_t *)self + OFF_ACTOR_WORLDINFO);
     if (info && info[OFF_WORLDINFO_NET_MODE] != 0)
