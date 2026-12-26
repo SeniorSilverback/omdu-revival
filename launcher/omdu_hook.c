@@ -1957,13 +1957,14 @@ static void peaks_setup(void *gri)
     g_peak_gri = gri;
 }
 
+static ULONGLONG g_peaks_next;
 static void peaks_check(void)
 {
-    static ULONGLONG next;
+    ULONGLONG *nextp = &g_peaks_next;
     if (!g_peak_gri || g_stats_written) return;
     ULONGLONG now = GetTickCount64();
-    if (now < next) return;
-    next = now + 1000;
+    if (now < *nextp) return;
+    *nextp = now + 1000;
     int arr = find_prop(g_peak_gri, L"PRIArray");
     if (arr < 0) return;
     void **pris = *(void ***)((uint8_t *)g_peak_gri + arr);
@@ -2025,6 +2026,7 @@ static void peaks_check(void)
 
 static void peaks_write(void *glog)
 {
+    g_peaks_next = 0; peaks_check();   /* one last look as the match ends */
     logf_t logf = (logf_t)(g_base + RVA_LOGF);
     for (int k = 0; k < g_npeaks; k++)
     {
