@@ -152,7 +152,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      CC3F66D213C038EF2DA6A5570E2235BA679E8D6AF84D788A30B2CF0639D88E12
+  x3daudio1_7.dll      4CC58E7F1D16B8D32FAC4390C0AD44562504DFF846B9DBB91F1BB9110EFA167F
   SpitfireOMDU64.exe   564453367019AFAEF556FF07A11D9F5687032D26CFBC3BC539D0F8FD8E242E5E
   SpitfireOMDU32.exe   E0E5098007E545D888C97A4B7269174C42862E65821AD90F0AF8F31BB98C241D
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -180,6 +180,7 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   bans                            list banned accounts and IPs
   skipprologue <name or number>   mark the Prologue and Survival tutorial done for a player
   unlockheroes <name or number>   unlock every hero for a player
+  resetachievement <id> <name or number>   clear one achievement's progress for a player
   bots <yours> [theirs]           test: bot players in the next matches, on your team and the
                                   other Sabotage team (bots 0 = off; experimental)
   accounts                        list the accounts on the server
