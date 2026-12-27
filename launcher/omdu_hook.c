@@ -2260,6 +2260,7 @@ static void bots_aim(void)
     }
 }
 
+static int g_bot_melee[8];   /* the bot's attack is a melee one (set once it has attacked) */
 static int bot_fight(int i, void *bot, void *pawn)
 {
     int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
@@ -2290,8 +2291,10 @@ static int bot_fight(int i, void *bot, void *pawn)
             {
                 /* with a kill zone: let the traps have the ones still in front of it; fight the ones
                    coming out of it or past it, and anything right at the bot */
+                /* with a kill zone: fight everything in and around it (a hero's own damage is most of
+                   a player's: the traps alone let a round through), and anything near the bot */
                 vec3 mv = { p[0], p[1], p[2] };
-                if (entry_progress(mv) < kz_prog - 0.03f && d > 1200.f * 1200.f) continue;
+                if (entry_progress(mv) < kz_prog - 0.15f && d > 2000.f * 2000.f) continue;
             }
             else if (rx * rx + ry * ry > 6000.f * 6000.f && d > 3000.f * 3000.f) continue;
             if (d < bd) { bd = d; best = m; }
@@ -2334,7 +2337,7 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (g_has_kz)
             {
                 /* with a kill zone: just past its end, where whatever the traps leave comes out */
-                gp = g_kz; gp.x += g_kz_dx * 1600.f + (float)((i % 3) - 1) * 200.f * -g_kz_dy; gp.y += g_kz_dy * 1600.f + (float)((i % 3) - 1) * 200.f * g_kz_dx;
+                gp = g_kz; gp.x += g_kz_dx * 900.f + (float)((i % 3) - 1) * 200.f * -g_kz_dy; gp.y += g_kz_dy * 900.f + (float)((i % 3) - 1) * 200.f * g_kz_dx;
                 bestg = 0;
             }
             for (int k = 0; k < g_nspots && !g_has_kz; k++)
@@ -2351,7 +2354,7 @@ static int bot_fight(int i, void *bot, void *pawn)
     {
         float *mp = (float *)((uint8_t *)best + off_loc);
         float dx = mp[0] - bp[0], dy = mp[1] - bp[1];
-        if (dx * dx + dy * dy < 1200.f * 1200.f)
+        if (dx * dx + dy * dy < 2000.f * 2000.f)
         {
             int32_t rot[3] = { 0, (int32_t)(atan2f(dy, dx) * 65536.f / (2.f * 3.14159265f)), 0 };
             void *sr = find_func(pawn, L"SetRotation");
@@ -2436,6 +2439,7 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (atk)
             {
                 char an[64]; class_name(atk, an, sizeof an);
+                g_bot_melee[i] = strstr(an, "Melee") != 0;
                 if (strstr(an, "Melee") && dx * dx + dy * dy > 380.f * 380.f)
                 {
                     if (firing[i]) bot_release(i);
@@ -2513,6 +2517,13 @@ static int bot_fight(int i, void *bot, void *pawn)
     if (best != g_bot_fighting[i])
     {
         g_bot_fighting[i] = best;
+        /* a ranged hero shoots from where it stands when the minion is in range (walking at it would
+           take it into the maze); a melee hero, or one out of range, goes after it */
+        {
+            float *mp2 = (float *)((uint8_t *)best + off_loc);
+            float ex = mp2[0] - bp[0], ey = mp2[1] - bp[1];
+            if (!g_bot_melee[i] && ex * ex + ey * ey < 1500.f * 1500.f) return 1;
+        }
         if (!bot_walk_to(i, bot, pawn, *(vec3 *)((uint8_t *)best + off_loc))) return 0;
         void *mv = g_bot_moveto[i];
         { void *fn = find_func(mv, L"SetShouldFollowActor"); if (fn) { uint8_t q[16] = {0}; *(uint32_t *)q = 1; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mv, fn, q, 0); } }
