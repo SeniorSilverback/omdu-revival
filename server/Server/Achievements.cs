@@ -87,7 +87,7 @@ public static class Achievements
         new(1021, H, "ico_ach_maximilian_e", 20_000),
         new(1022, H, "ico_ach_ring_of_fireE", 75),
         new(1023, H, "ico_ach_bloodspike_meals", 500),
-        new(1024, H, "ico_ach_ivy_q", 250),
+        new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
         new(1025, H, "ico_ach_hogarth_secondary", 2_000),
         new(1026, H, "ico_ach_dobbin_coinbag", 1_000),
         new(1027, H, "ico_ach_midnight_prowl", 30),
@@ -96,7 +96,7 @@ public static class Achievements
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
         new(1032, K, "ico_ach_minion_hazards", 1_000),
-        new(1033, K, "ico_ach_enviromental_5k", 5_000),
+        new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "KillBy_RTrapEnvironment*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60),
         new(1036, U, "ico_ach_five_star_natural", 1),
@@ -139,8 +139,8 @@ public static class Achievements
         new(1074, I, "ico_ach_damage_gear_50000", 50_000),
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
         new(1076, I, "ico_ach_oil_gallons_1000I", 200),
-        new(1077, K, "ico_ach_chandeliers_100", 100),
-        new(1078, K, "ico_ach_boulders_100", 100),
+        new(1077, K, "ico_ach_chandeliers_100", 100, Track.Lifetime, "KillByArch_*Chandelier*"),   // by archetype name; untested
+        new(1078, K, "ico_ach_boulders_100", 100, Track.Lifetime, "KillBy_*Boulder*"),   // Boulder Chute and Brimstone Boulder Chute (by source class); untested
         new(1079, K, "ico_ach_soldiers_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnSoldier*"),   // kill tally (match servers)
         new(1080, K, "ico_ach_orcs_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnOrc*"),
         new(1081, K, "ico_ach_ogres_5000", 5_000, Track.HeroLifetime, "Kill_RAIPawnOgre*"),
