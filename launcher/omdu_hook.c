@@ -815,6 +815,10 @@ static void par_apply(void)
     uint8_t *gri = (uint8_t *)g_par_gri;
     if (!gri || g_par_off < 0) return;
     int32_t *v = (int32_t *)(gri + g_par_off);
+    /* the par time the HUD shows ("Show par time") is a field of its own: NormalParTime */
+    static int off_normal = -2;
+    if (off_normal == -2) { off_normal = find_prop(gri, L"NormalParTime"); logf_("par time: NormalParTime %s", off_normal >= 0 ? "found" : "not on the GRI"); }
+    if (off_normal >= 0 && *(int32_t *)(gri + off_normal) != g_par_target) *(int32_t *)(gri + off_normal) = g_par_target;
     if (*v == g_par_target) return;
     *v = g_par_target;
     uint8_t *info = *(uint8_t **)(gri + OFF_ACTOR_WORLDINFO);
