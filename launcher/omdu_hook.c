@@ -390,6 +390,12 @@ static int g_ending_nvts;
 #define ESN_UNCHAINED_END         53
 #define ESN_USEABLE_FIRED         60
 #define ESN_RIFT_POINT_SAVED      66
+#define ESN_PORTAL_SPAWNED        30
+#define ESN_PORTAL_DESTROYED      31
+#define ESN_STEALTH_CHANGED       49
+#define ESN_PASSIVE_STACKS        58
+#define ESN_GUARDIAN_PLACED       61
+#define ESN_TRAP_FORCE_TRIGGERED  63
 #define MAX_CHAOS_MODS            16
 typedef void *(*load_package_t)(void *outer, const wchar_t *name, uint32_t flags);
 typedef void *(*find_object_t)(void *cls, void *outer, const wchar_t *name, uint32_t exact);
@@ -415,7 +421,9 @@ static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
     if (id == ESN_PICKUP_PICKED_UP && actor) on_pickup(actor, data);
     else if (actor && (id == ESN_MOB_DAMAGED || id == ESN_MOB_TAKE_DAMAGE)) on_mob_hit(id, actor, data);
     else if (actor && (id == ESN_USEABLE_FIRED || id == ESN_TOTEM_SPAWNED || id == ESN_MOB_DISABLED || id == ESN_UNCHAINED_START
-                       || id == ESN_UNCHAINED_END || id == ESN_RIFT_POINT_SAVED)) on_game_event(id, actor, data);
+                       || id == ESN_UNCHAINED_END || id == ESN_RIFT_POINT_SAVED || id == ESN_PORTAL_SPAWNED || id == ESN_PORTAL_DESTROYED
+                       || id == ESN_STEALTH_CHANGED || id == ESN_PASSIVE_STACKS || id == ESN_GUARDIAN_PLACED
+                       || id == ESN_TRAP_FORCE_TRIGGERED)) on_game_event(id, actor, data);
     if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
     {
         g_early_hero = actor;
@@ -1128,12 +1136,12 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     }
     if (id == ESN_USEABLE_FIRED && is_data) find_field_links(*(void **)((uint8_t *)data + 0x50));
     {
-        static char listed[8][64]; static int nlisted;
+        static char listed[24][64]; static int nlisted;
         const char *kinds[2] = { dc, ac };
         void *objs[2] = { is_data ? data : 0, actor };
         for (int k = 0; k < 2; k++)
         {
-            if (!objs[k] || g_off_children < 0 || nlisted >= 8) continue;
+            if (!objs[k] || g_off_children < 0 || nlisted >= 24) continue;
             if (k == 1 && strcmp(ac, "RAbility")) continue;   /* of the actors, only abilities */
             int seen = 0; for (int i = 0; i < nlisted; i++) if (!strcmp(listed[i], kinds[k])) seen = 1;
             if (seen) continue;
@@ -1192,6 +1200,24 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
     case ESN_MOB_DISABLED: break;   /* counted above, from the minion's last hit */
     case ESN_RIFT_POINT_SAVED: stat_count(pri, "RiftPointsSaved", 1); break;
+    case ESN_TRAP_FORCE_TRIGGERED: stat_count(pri, "TrapsForced", 1); snprintf(k, sizeof k, "TrapForced_%s", what); stat_count(pri, k, 1); break;
+    case ESN_PASSIVE_STACKS: stat_count(pri, "PassiveStackChanges", 1); break;
+    case ESN_GUARDIAN_PLACED: snprintf(k, sizeof k, "GuardianPlaced_%s", what); stat_count(pri, k, 1); stat_count(pri, "GuardiansPlaced", 1); break;
+    case ESN_PORTAL_SPAWNED: snprintf(k, sizeof k, "PortalSpawned_%s", what); stat_count(pri, k, 1); break;
+    case ESN_PORTAL_DESTROYED: snprintf(k, sizeof k, "PortalDestroyed_%s", what); stat_count(pri, k, 1); stat_count(pri, "PortalsDestroyed", 1); break;
+    case ESN_STEALTH_CHANGED:
+    {
+        /* each change flips stealth: the first goes in, the next comes out (timed like Unchained) */
+        static struct { char pri[48]; ULONGLONG since; } st[8];
+        int slot = -1, free_ = -1;
+        for (int i = 0; i < 8; i++) { if (!strcmp(st[i].pri, pri)) slot = i; else if (!st[i].pri[0] && free_ < 0) free_ = i; }
+        if (slot < 0 && free_ >= 0) { slot = free_; snprintf(st[slot].pri, sizeof st[0].pri, "%s", pri); st[slot].since = 0; }
+        if (slot < 0) break;
+        if (!st[slot].since) st[slot].since = GetTickCount64();
+        else { stat_count(pri, "StealthSeconds", (int)((GetTickCount64() - st[slot].since) / 1000)); st[slot].since = 0; }
+        stat_count(pri, "StealthChanges", 1);
+        break;
+    }
     case ESN_UNCHAINED_START:
     case ESN_UNCHAINED_END:
     {
@@ -1247,7 +1273,11 @@ static void on_mob_hit(uint8_t id, void *actor, void *data)
     if (logged++ < 8) { char ac[64]; class_name(actor, ac, sizeof ac); logf_("hit: %s by %s_m%d, damage %d / %.2f, player %s", ac, in, fm, di, df, cache[c].pri); }
     if (!cache[c].mine) return;
     char k[120]; snprintf(k, sizeof k, "Hit_%s_m%d", in, fm); stat_count(cache[c].pri, k, 1);
-    if (dmg > 0) { snprintf(k, sizeof k, "Dmg_%s_m%d", in, fm); stat_count(cache[c].pri, k, (int)(dmg + 0.5)); }
+    if (dmg > 0)
+    {
+        snprintf(k, sizeof k, "Dmg_%s_m%d", in, fm); stat_count(cache[c].pri, k, (int)(dmg + 0.5));
+        snprintf(k, sizeof k, "PeakHit_%s_m%d", in, fm); stat_max(cache[c].pri, k, (int)(dmg + 0.5));   /* the biggest single hit */
+    }
 }
 
 static void kill_count(const char *key)

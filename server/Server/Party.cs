@@ -29,6 +29,8 @@ public sealed class Party
 
     private static long _nextId;
     private static readonly ConcurrentDictionary<ulong, Party> All = new();
+    // Leads a party of two or more (the party leader achievement).
+    public static bool LeadsParty(ulong suid) => All.Values.Any(p => p.Leader == suid && p.Members.Count > 1);
     private static readonly object Gate = new();
 
     public static bool Handles(BotNetMessage m) =>

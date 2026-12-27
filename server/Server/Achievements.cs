@@ -80,7 +80,7 @@ public static class Achievements
         new(1014, D, "ico_ach_three_parts", 1, Track.ThreePartsInTrap, Title: TitleEngineer),
         new(1015, S, "ico_ach_five_star", 0, Track.FiveStarAll),
         new(1016, G, "ico_ach_starter_heroes_win", 3, Track.StarterHeroWins),
-        new(1017, G, "ico_ach_party_leader", 5),
+        new(1017, G, "ico_ach_party_leader", 5, Track.HeroLifetime, "PartyLeaderWin"),   // wins while leading a party of 2+ (server-side)
         new(1018, I, "ico_ach_rift_buster", 100),
         new(1019, U, "ico_ach_unchained_drops", 100, Track.Lifetime, "Pickup_RSpazPickup"),   // Unchained drops: RSpazPickup (the game calls the Unchained meter "spaz juice")
         new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
@@ -88,9 +88,9 @@ public static class Achievements
         new(1022, H, "ico_ach_ring_of_fireE", 75),
         new(1023, H, "ico_ach_bloodspike_meals", 500, Track.HeroLifetime, "Pickup_RPowerupBloodspikePassiveHeal", "Bloodspike"),   // Delicious Meals (47 in a test match)
         new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
-        new(1025, H, "ico_ach_hogarth_secondary", 2_000),
+        new(1025, H, "ico_ach_hogarth_secondary", 2_000, Track.BestInMatch, "PeakHit_Weapon_Hogarth_m1", "Hogarth"),   // the biggest single CATCH! hit (assumed his right click); untested
         new(1026, H, "ico_ach_dobbin_coinbag", 1_000, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Dobbin"),   // coin bags: RResourcePickupSpawn (26 in a Dobbin test match)
-        new(1027, H, "ico_ach_midnight_prowl", 30),
+        new(1027, H, "ico_ach_midnight_prowl", 30, Track.HeroLifetime, "StealthMinutes", "Midnight"),   // minutes in stealth (ESN_PawnStealthChanged pairs) as Midnight; untested
         new(1028, H, "ico_ach_stinkeye_orbs", 250, Track.HeroLifetime, "Pickup_RManaPickup", "Stinkeye"),   // mana orbs: RManaPickup; untested as Stinkeye
         new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
@@ -99,7 +99,7 @@ public static class Achievements
         new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "KillBy_RTrapEnvironment*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60, Track.Lifetime, "UnchainedMinutes"),   // minutes Unchained (the hook times ESN_PlayerUnchainedStart/End)
-        new(1036, U, "ico_ach_five_star_natural", 1),
+        new(1036, U, "ico_ach_five_star_natural", 1, Track.HeroLifetime, "FiveStarNoUnchained"),   // a five-star Master/Rift Lord win without going Unchained (server-side; own Unchained time)
         new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1, Track.HeroLifetime, "KillAir_Weapon_Blackpaw_m1", "Blackpaw"),   // a midair kill with Pounce (his right click); untested
         new(1038, D, "ico_ach_traps_tier7", 20, Track.TrapsTier7, Title: TitleTinkerer),
         new(1040, I, "ico_ach_combo_fifteen", 15, Track.BestInMatch, "BestCombo"),
@@ -149,7 +149,7 @@ public static class Achievements
         new(1084, D, "ico_ach_open_chest_100", 100, Track.ChestsOpened),
         new(1085, S, "ico_ach_total_stars_200", 200, Track.TotalStars),
         new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
-        new(1087, H, "ico_ach_gabriella_secondary", 5_000),
+        new(1087, H, "ico_ach_gabriella_secondary", 5_000, Track.HeroLifetime, "TrapsForced", "Gabriella"),   // traps reset (ESN_TrapForceTriggered) as Gabriella; untested
         new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
         new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged; 106 in a test match)
         new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),

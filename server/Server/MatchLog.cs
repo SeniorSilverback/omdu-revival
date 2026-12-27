@@ -149,6 +149,7 @@ public sealed class MatchLog
                 double sv = double.Parse(st.Groups[3].Value, CultureInfo.InvariantCulture);
                 sp.Stats.Values[sk] = sp.Stats.Values.GetValueOrDefault(sk) + sv;
                 if (sk == "UnchainedSeconds") sp.Stats.Values["UnchainedMinutes"] = sp.Stats.Values.GetValueOrDefault("UnchainedMinutes") + sv / 60;
+                if (sk == "StealthSeconds") sp.Stats.Values["StealthMinutes"] = sp.Stats.Values.GetValueOrDefault("StealthMinutes") + sv / 60;
                 continue;
             }
             Match k = KillLine.Match(lines[i]);

@@ -617,6 +617,13 @@ public static class GameLaunch
             uint oldBestStars = PlayerState.Current.MapResults.Where(r => r.Map == match.Map).Select(r => r.Stars).DefaultIfEmpty(0u).Max();
             if (sabotage) { sabotageResult = Sabotage.Settle(won, sabotageInfo.Opponents); Sabotage.RecordCardUses(stats); }
             if (ownRecords) PlayerState.RecordMatch(match.Hero, match.Map, won, stars, seconds, endless ? wavesCleared : null);
+            // Server-side achievement stats: a win as a party's leader, and a five-star Master or Rift Lord
+            // win without going Unchained (the hook times Unchained as UnchainedSeconds).
+            if (stats != null)
+            {
+                if (won && Accounts.Current != null && OMDU.Server.Party.LeadsParty(Accounts.Current.Suid)) stats.Values["PartyLeaderWin"] = 1;
+                if (won && ownRecords && stars >= 5 && GameData.BucketOf(match.Map) >= 3 && stats.Get("UnchainedSeconds") <= 0) stats.Values["FiveStarNoUnchained"] = 1;
+            }
             Achievements.RecordMatch(match.Hero, stats);
             playedMap = match.Map;
             Log.Info($"Result recorded: {map?.MapDisplayName ?? match.Map.ToString()} with hero {match.Hero}: " +
