@@ -2017,9 +2017,12 @@ static float route_where(vec3 v, float *side, float *dirx, float *diry, int *lan
 static float entry_progress(vec3 v);
 static vec3 g_kz; static int g_has_kz; static float g_kz_dx, g_kz_dy;
 static void pick_kill_zone(void);
+static int g_kz_team = -1;
+static int call_int(void *obj, const wchar_t *fn, int arg, int has_arg);
 static void bot_place_guardian(int i, void *bot)
 {
     if (g_nspots < 0) find_spots();
+    if (g_kz_team < 0) g_kz_team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
     pick_kill_zone();   /* the guardian goes by the kill zone, so choose that first */
     static int logged;
     int off = find_prop(bot, L"PlayerReplicationInfo");
@@ -2712,11 +2715,29 @@ static void pick_kill_zone(void)
     static vec3 cand[1600]; int nc = 0;
     for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k];
     for (int l = 0; l < g_nlanes; l++) for (float t = 0; t <= 1.f && nc < 1600; t += 0.005f) { float dx, dy; cand[nc++] = route_point(l, t, &dx, &dy); }
+    /* our team's guardian zones in front of the rift */
+    static vec3 zones[32]; int nzones = 0;
+    {
+        float rift_p = entry_progress(*(vec3 *)g_rift_loc[g_kz_rift]);
+        int off_loc = -1, off_team = -1;
+        for (int z = 0; z < 48 && nzones < 32; z++)
+        {
+            wchar_t nm[32]; swprintf(nm, 32, L"RGuardianZone_%d", z);
+            void *zone = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (!zone) continue;
+            if (off_loc < 0) { off_loc = find_prop(zone, L"Location"); off_team = find_prop(zone, L"GuardianTeam"); }
+            if (off_loc < 0) break;
+            if (g_kz_team >= 0 && off_team >= 0 && *(int32_t *)((uint8_t *)zone + off_team) != g_kz_team) continue;
+            vec3 zp = *(vec3 *)((uint8_t *)zone + off_loc);
+            if (entry_progress(zp) > rift_p - 0.02f) continue;
+            zones[nzones++] = zp;
+        }
+    }
     float best = -1e9f, bp = 0; vec3 at = cand[0]; int found = 0;
     for (int k = 0; k < nc; k++)
     {
         float pr = entry_progress(cand[k]);
-        if (pr < 0.35f || pr > 0.65f) continue;
+        if (pr < 0.2f || pr > 0.65f) continue;
         float score = 0;
         for (int s = 0; s < 3; s++)
             for (int g = 0; g < g_ngrids[s]; g++)
@@ -2724,7 +2745,10 @@ static void pick_kill_zone(void)
                 float ex = g_grids[s][g].loc.x - cand[k].x, ey = g_grids[s][g].loc.y - cand[k].y, ez = g_grids[s][g].loc.z - cand[k].z;
                 if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
             }
-        score -= fabsf(pr - 0.5f) * 6.f;
+        score -= fabsf(pr - 0.45f) * 6.f;
+        /* next to one of our guardian zones in front of the rift: the guardian becomes part of the maze */
+        if (nzones) { float zb = 0; for (int z = 0; z < nzones; z++) { float zx = zones[z].x - cand[k].x, zy = zones[z].y - cand[k].y, zd = zx * zx + zy * zy;
+                        if (zd < 1500.f * 1500.f && fabsf(zones[z].z - cand[k].z) < 600.f) { float b = 6.f * (1.f - sqrtf(zd) / 1500.f); if (b > zb) zb = b; } } score += zb; }
         if (score > best) { best = score; at = cand[k]; bp = pr; found = 1; }
     }
     if (!found) return;
@@ -2746,7 +2770,7 @@ static void pick_kill_zone(void)
     }
     g_kz_dx = ax; g_kz_dy = ay;
     g_kz = at; g_has_kz = 1;
-    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way in, minions walking %.2f %.2f (%s; score %.1f)", at.x, at.y, at.z, bp * 100.f, ax, ay, nw >= 8 ? "from where they walked" : "entry to rift", best);
+    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way in, minions walking %.2f %.2f (%s; score %.1f; %d guardian zones in front)", at.x, at.y, at.z, bp * 100.f, ax, ay, nw >= 8 ? "from where they walked" : "entry to rift", best, nzones);
 }
 
 /* A channel, the way a player builds it: the kill zone's floor is closed with barricades across its
@@ -2887,6 +2911,7 @@ static char g_rb_barr[8][16], g_rb_skip[8][16];   /* which of a bot's trap kinds
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
+    if (g_kz_team < 0) g_kz_team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
     pick_kill_zone();
     if (g_nspots <= 0 || g_trap_tries[i] > 400) return;
     int off_rbs = find_prop(bot, L"ResponsiveBehaviors");
