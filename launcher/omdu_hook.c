@@ -1461,10 +1461,12 @@ static char g_bot_cards[128][64];
 static int g_bot_ncards, g_off_wavecount = -1, g_bot_last_wave = -1;
 
 /* Behaviours the game has but never gives a hero bot: only 15 of the 39 hero abilities name their
- * bot behaviour (RActivatableController.ResponsiveBehaviorClass), and the generic combat reaction
- * RespondToEnemy (priority 500, target scoring, strafing) is given to nobody. RBotController.
+ * bot behaviour (RActivatableController.ResponsiveBehaviorClass). RBotController.
  * InitializeResponsiveBehavior takes a class, so each missing one is added by class (found by DK,
- * OMDU World docs/BOT_AI_AND_ROLES). One the bot already has (GetBotRB finds it) is left alone. */
+ * OMDU World docs/BOT_AI_AND_ROLES). One the bot already has (GetBotRB finds it) is left alone.
+ * Only concrete classes may go here: making an abstract one (RBotRBRespondToEnemy, RBotRBPrimary
+ * Attack) is a fatal error that takes the match server down. All of these are concrete (ClassFlags
+ * bit 0 clear in SpitfireGame.upk). */
 static int fn_parm_off(void *fn, const wchar_t *name);
 static void bot_add_behaviours(const wchar_t *nm, void *bot, void *pawn)
 {
@@ -1486,7 +1488,6 @@ static void bot_add_behaviours(const wchar_t *nm, void *bot, void *pawn)
     int oa = find_prop(pawn, L"ObjectArchetype");
     if (oa > 0) safe_obj_name(*(uint64_t *)((uint8_t *)pawn + oa), arch, sizeof arch);
     const wchar_t *list[8]; int n = 0;
-    list[n++] = L"RBotRBRespondToEnemy";
     for (size_t h = 0; h < sizeof per / sizeof per[0]; h++)
         if (strstr(arch, per[h].hero))
             for (int k = 0; k < 4 && per[h].cls[k]; k++) list[n++] = per[h].cls[k];
