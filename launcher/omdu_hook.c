@@ -2124,6 +2124,33 @@ static void bot_release(int i)
     void *rel = find_func(a, L"ReleaseTrigger"); uint8_t q[16] = {0};
     if (rel) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(a, rel, q, 0);
 }
+/* Quick aim: five times a second, a fighting bot faces its target and keeps its focal point on it
+   (the main bot check runs once a second; minions move in between). Only objects still live. */
+static void *g_aim_bot[8], *g_aim_pawn[8], *g_aim_target[8];
+static wchar_t g_aim_names[8][3][64];
+static void bots_aim(void)
+{
+    static ULONGLONG next;
+    ULONGLONG now = GetTickCount64();
+    if (now < next || g_stats_written) return;
+    next = now + 200;
+    for (int i = 0; i < 8; i++)
+    {
+        if (!g_aim_target[i]) continue;
+        if (!still_there(g_aim_bot[i], g_aim_names[i][0]) || !still_there(g_aim_pawn[i], g_aim_names[i][1]) || !still_there(g_aim_target[i], g_aim_names[i][2]))
+        { g_aim_target[i] = 0; continue; }
+        int ol = find_prop(g_aim_pawn[i], L"Location");
+        if (ol < 0) continue;
+        float *bp = (float *)((uint8_t *)g_aim_pawn[i] + ol), *mp = (float *)((uint8_t *)g_aim_target[i] + ol);
+        float dx = mp[0] - bp[0], dy = mp[1] - bp[1];
+        int32_t rot[3] = { 0, (int32_t)(atan2f(dy, dx) * 65536.f / (2.f * 3.14159265f)), 0 };
+        void *sr = find_func(g_aim_pawn[i], L"SetRotation");
+        if (sr) { uint8_t q[16] = {0}; memcpy(q, rot, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_aim_pawn[i], sr, q, 0); }
+        void *fp = find_func(g_aim_bot[i], L"SetFocalPoint");
+        if (fp) { uint8_t q[32] = {0}; memcpy(q, mp, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_aim_bot[i], fp, q, 0); }
+    }
+}
+
 static int bot_fight(int i, void *bot, void *pawn)
 {
     int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
@@ -2175,7 +2202,7 @@ static int bot_fight(int i, void *bot, void *pawn)
     }
     if (!best)
     {
-        g_bot_fighting[i] = 0;
+        g_bot_fighting[i] = 0; g_aim_target[i] = 0;
         if (firing[i]) bot_release(i);
         firing[i] = 0;
         /* during a wave, with nothing to chase: wait at a guard post on the route ~2000 in front of
@@ -2218,15 +2245,63 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (fp) { uint8_t q[32] = {0}; memcpy(q, mp, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fp, q, 0); }
             if (atk)
             {
+                /* Hold the trigger while the target is in reach (as a player holds the button): pull once,
+                   then leave it held; only re-pull every 4 s in case the behaviour let go. Releasing and
+                   pulling every second (as before) gave at most one attack a second. */
+                static int held[8];
                 void *rel = find_func(atk, L"ReleaseTrigger"), *pull = find_func(atk, L"PullTrigger");
                 uint8_t q[16] = {0};
-                if (rel && firing[i]) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, rel, q, 0);
-                if (pull) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, pull, q, 0);
-                if (!firing[i]) { static int lg; char cn[64]; class_name(atk, cn, sizeof cn); if (lg++ < 4) logf_("bots: bot %d attacks with %s (pull %p)", i, cn, pull); }
+                if (!firing[i] || g_bot_atk[i] != atk)
+                {
+                    if (firing[i]) bot_release(i);
+                    if (pull) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, pull, q, 0);
+                    held[i] = 0;
+                    static int lg; char cn[64]; class_name(atk, cn, sizeof cn); if (lg++ < 4) logf_("bots: bot %d attacks with %s, holding", i, cn);
+                }
+                else if (++held[i] >= 4)
+                {
+                    if (rel) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, rel, q, 0);
+                    if (pull) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(atk, pull, q, 0);
+                    held[i] = 0;
+                }
                 firing[i] = 1; if (g_bot_atk[i] != atk) remember_name(atk, g_bot_atk_name[i]); g_bot_atk[i] = atk;
             }
+            /* Abilities: the bot's other behaviours whose class names an ability or a spell, used every
+               ~5 s while it fights (the game refuses one that is cooling down). The list is logged once. */
+            {
+                static int listed[8], ab_tick[8]; static void *ab_held[8]; static wchar_t ab_name[8][64];
+                if (ab_held[i])   /* let go of the one pulled last time */
+                {
+                    if (still_there(ab_held[i], ab_name[i])) { void *rf = find_func(ab_held[i], L"ReleaseTrigger"); uint8_t q[16] = {0}; if (rf) ((process_event_t)(g_base + RVA_PROCESS_EVENT))(ab_held[i], rf, q, 0); }
+                    ab_held[i] = 0;
+                }
+                void *abs_[8]; int nab = 0; char lst[600]; int ll = 0; lst[0] = 0;
+                for (int k = 0; ra && k < ra->num && ra->data; k++)
+                {
+                    void *rb = ((void **)ra->data)[k]; if (!rb || rb == atk) continue;
+                    char cn[64]; class_name(rb, cn, sizeof cn);
+                    if (!listed[i] && ll < (int)sizeof lst - 70) ll += snprintf(lst + ll, sizeof lst - ll, " %s", cn);
+                    if ((strstr(cn, "Ability") || strstr(cn, "Spell") || strstr(cn, "Cast") || strstr(cn, "SecondaryAttack")) && nab < 8) abs_[nab++] = rb;
+                }
+                if (!listed[i]++) logf_("bots: bot %d behaviours:%s", i, lst);
+                if (nab && ++ab_tick[i] >= 5)
+                {
+                    ab_tick[i] = 0;
+                    void *ab = abs_[rand() % nab];
+                    void *pf = find_func(ab, L"PullTrigger");
+                    if (pf)
+                    {
+                        uint8_t q[16] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(ab, pf, q, 0);
+                        ab_held[i] = ab; remember_name(ab, ab_name[i]);
+                        static int lg2; char cn[64]; class_name(ab, cn, sizeof cn); if (lg2++ < 12) logf_("bots: bot %d uses %s", i, cn);
+                    }
+                }
+            }
+            /* for the quick aim between these checks */
+            g_aim_bot[i] = bot; g_aim_pawn[i] = pawn; g_aim_target[i] = best;
+            remember_name(bot, g_aim_names[i][0]); remember_name(pawn, g_aim_names[i][1]); remember_name(best, g_aim_names[i][2]);
         }
-        else { if (firing[i]) bot_release(i); firing[i] = 0; }
+        else { if (firing[i]) bot_release(i); firing[i] = 0; g_aim_target[i] = 0; }
     }
     if (best != g_bot_fighting[i])
     {
@@ -2497,6 +2572,7 @@ static void hooked_engine_tick(void *loop)
     rift_hud_check();
     par_check();
     bots_check();
+    bots_aim();
     peaks_check();
     g_tick_tramp(loop);
 }

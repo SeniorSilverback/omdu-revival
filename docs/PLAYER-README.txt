@@ -152,7 +152,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      83EC4A7C706C8005BDD90D83351D462E78C5BC6466650DFF200138BB7DBF95A0
+  x3daudio1_7.dll      F03639B8CEDF3DB2C8B0DA6D520D4EA6026A63AFE3F1DCA2D2428FBE0CAB3A7D
   SpitfireOMDU64.exe   9DBEA591A1E6E12EA0B636DBCBE56C15CF67DA6871D97EA65382B9B51D9FB057
   SpitfireOMDU32.exe   8E1BDA745F9BEFF5A9B12CD2A2EC324FA7CC70B8A288DB9DCA9CD0ADABC3568F
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
