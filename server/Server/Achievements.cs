@@ -81,18 +81,18 @@ public static class Achievements
         new(1015, S, "ico_ach_five_star", 0, Track.FiveStarAll),
         new(1016, G, "ico_ach_starter_heroes_win", 3, Track.StarterHeroWins),
         new(1017, G, "ico_ach_party_leader", 5, Track.HeroLifetime, "PartyLeaderWin"),   // wins while leading a party of 2+ (server-side)
-        new(1018, I, "ico_ach_rift_buster", 100),
+        new(1018, I, "ico_ach_rift_buster", 100, Track.HeroLifetime, "Task_SilverKillRifts"),   // rifts destroyed (the game's own counter)
         new(1019, U, "ico_ach_unchained_drops", 100, Track.Lifetime, "Pickup_RSpazPickup"),   // Unchained drops: RSpazPickup (the game calls the Unchained meter "spaz juice")
         new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
-        new(1021, H, "ico_ach_maximilian_e", 20_000, Track.HeroLifetime, "Dmg_LightningShield_Warmage_m*", "Maximilian"),   // Can't Touch This damage to minions; untested
-        new(1022, H, "ico_ach_ring_of_fireE", 75),
+        new(1021, H, "ico_ach_maximilian_e", 20_000, Track.HeroLifetime, "Task_BronzeMaxDealDamageWithShield|Dmg_LightningShield_Warmage_m*", "Maximilian"),   // Can't Touch This damage to minions; untested
+        new(1022, H, "ico_ach_ring_of_fireE", 75, Track.BestInMatch, "Task_BronzeSmolderBurnEnemies", "Smolder"),   // enemies burning at once (the game's own counter)
         new(1023, H, "ico_ach_bloodspike_meals", 500, Track.HeroLifetime, "Pickup_RPowerupBloodspikePassiveHeal", "Bloodspike"),   // Delicious Meals (47 in a test match)
-        new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
-        new(1025, H, "ico_ach_hogarth_secondary", 2_000, Track.BestInMatch, "PeakHit_Weapon_Hogarth_m1", "Hogarth"),   // the biggest single CATCH! hit (assumed his right click); untested
+        new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "Task_BronzeIvyKillSnaredEnemies|KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
+        new(1025, H, "ico_ach_hogarth_secondary", 2_000, Track.BestInMatch, "Task_BronzeHogarthDealDamageWithCatch|PeakHit_Weapon_Hogarth_m1", "Hogarth"),   // the biggest single CATCH! hit (assumed his right click); untested
         new(1026, H, "ico_ach_dobbin_coinbag", 1_000, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Dobbin"),   // coin bags: RResourcePickupSpawn (26 in a Dobbin test match)
-        new(1027, H, "ico_ach_midnight_prowl", 30, Track.HeroLifetime, "StealthMinutes", "Midnight"),   // minutes in stealth (ESN_PawnStealthChanged pairs) as Midnight; untested
+        new(1027, H, "ico_ach_midnight_prowl", 30, Track.HeroLifetime, "Task_BronzeMidnightStayInvisible/60|StealthMinutes", "Midnight"),   // minutes in stealth (ESN_PawnStealthChanged pairs) as Midnight; untested
         new(1028, H, "ico_ach_stinkeye_orbs", 250, Track.HeroLifetime, "Pickup_RManaPickup", "Stinkeye"),   // mana orbs: RManaPickup; untested as Stinkeye
-        new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
+        new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "Task_BronzeZoeyKillWithBookClub|KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
         new(1032, K, "ico_ach_minion_hazards", 1_000, Track.Lifetime, "KillDmg_RDamageTypeDamageVolume"),   // any death by hazard damage, whatever pushed it in (a hero, a flip trap)
@@ -100,45 +100,45 @@ public static class Achievements
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60, Track.Lifetime, "UnchainedMinutes"),   // minutes Unchained (the hook times ESN_PlayerUnchainedStart/End)
         new(1036, U, "ico_ach_five_star_natural", 1, Track.HeroLifetime, "FiveStarNoUnchained"),   // a five-star Master/Rift Lord win without going Unchained (server-side; own Unchained time)
-        new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1, Track.HeroLifetime, "KillAir_Weapon_Blackpaw_m1", "Blackpaw"),   // a midair kill with Pounce (his right click); untested
+        new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1, Track.HeroLifetime, "Task_SilverBlackpawPounceKill|KillAir_Weapon_Blackpaw_m1", "Blackpaw"),   // a midair kill with Pounce (his right click); untested
         new(1038, D, "ico_ach_traps_tier7", 20, Track.TrapsTier7, Title: TitleTinkerer),
         new(1040, I, "ico_ach_combo_fifteen", 15, Track.BestInMatch, "BestCombo"),
         new(1041, K, "ico_ach_boss_kills", 500, Track.Lifetime, "NumBossKills"),
-        new(1042, H, "ico_ach_tundra_shift", 250_000),
-        new(1043, H, "ico_ach_gabriella_q", 30, Track.BestInMatch, "PeakKillsAfterUse_*FireAllTraps*", "Gabriella"),   // most kills within 1s of Kinetic Pulse; untested
+        new(1042, H, "ico_ach_tundra_shift", 250_000, Track.HeroLifetime, "Task_TundraRollDistance", "Tundra"),   // distance rolled (the game's own counter)
+        new(1043, H, "ico_ach_gabriella_q", 30, Track.BestInMatch, "Task_SorceressKillWithKineticPulse|PeakKillsAfterUse_*FireAllTraps*", "Gabriella"),   // most kills within 1s of Kinetic Pulse; untested
         new(1044, S, "ico_ach_weekly_challenge_50star", 50, Track.ChallengeStars),
         new(1045, I, "ico_ach_endless_wave_15", 15, Track.EndlessWaves),
         new(1046, I, "ico_ach_endless_wave_25", 25, Track.EndlessWaves),
         new(1047, I, "ico_ach_endless_wave_35", 35, Track.EndlessWaves),
         new(1048, I, "ico_ach_endless_wave_45", 45, Track.EndlessWaves, Title: TitleEndless),
-        new(1049, H, "ico_ach_oziel_secondary", 1_000),
+        new(1049, H, "ico_ach_oziel_secondary", 1_000, Track.BestInMatch, "Task_OzielDealDamageWithSurge", "Oziel"),   // Surge damage (the game's own counter)
         new(1050, H, "ico_ach_oziel_passive", 2_000, Track.BestInMatch, "PeakGenericResource", "Oziel"),
         new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
         new(1052, H, "ico_ach_tundra_e", 5_000, Track.HeroLifetime, "DisableSt_Frozen_with_None", "Tundra"),   // Flash Freeze: freezes by Tundra with no weapon hit behind them
-        new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
-        new(1054, H, "ico_ach_midnight_stunned_500", 500, Track.HeroLifetime, "KillSt_Stun", "Midnight"),   // kill tally: enemy stunned when it died
+        new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "Task_MidnightKillKoboldsWithRC|KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
+        new(1054, H, "ico_ach_midnight_stunned_500", 500, Track.HeroLifetime, "Task_MidnightKillStunnedMinions|KillSt_Stun", "Midnight"),   // kill tally: enemy stunned when it died
         new(1055, H, "ico_ach_bionka_secondary", 5_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Bionka"),   // Slam It Down = right click (tested)
-        new(1056, H, "ico_ach_bionka_rifts_50", 50),
+        new(1056, H, "ico_ach_bionka_rifts_50", 50, Track.HeroLifetime, "Task_BionkaDestroyRifts", "Bionka"),   // rifts destroyed (the game's own counter)
         new(1057, H, "ico_ach_bionka_kobolds_1000", 1_000, Track.HeroLifetime, "Kill_*Kobold*", "Bionka"),
         new(1058, H, "ico_ach_stinkeye_secondary", 1_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Stinkeye"),   // Arcane Anomaly = right click (both shots are Bomb_Stinkeye)
         new(1059, H, "ico_ach_dobbin_eA", 150, Track.BestInMatch, "KillByArch_Dynamite_ThrownObject_Dobbin", "Dobbin"),   // Spare Dynamite, in 1 match
         new(1060, H, "ico_ach_dobbin_earn_5m", 5_000_000, Track.HeroLifetime, "TotalCoin", "Dobbin"),
         new(1061, H, "ico_ach_hogarth_passive", 50, Track.BestInMatch, "PeakBuffStacks", "Hogarth"),   // ANGRY! at once (hook: highest stack count on a HUD buff)
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
-        new(1063, H, "ico_ach_blackpaw_passive", 1_000),   // Wound the Prey isn't one of the game's debuff types
+        new(1063, H, "ico_ach_blackpaw_passive", 1_000, Track.HeroLifetime, "Task_BlackpawKillMarkedEnemies", "Blackpaw"),   // kills of wounded (marked) prey (the game's own counter)
         new(1064, H, "ico_ach_blackpaw_secondary", 1_000, Track.HeroLifetime, "Use_Weapon_Blackpaw_m1", "Blackpaw"),   // Pounce: his right click (38 uses in a test match)
-        new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
+        new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "Task_IvyPenetratingShotHazardKills|KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
-        new(1068, H, "ico_ach_smolder_e", 50_000, Track.HeroLifetime, "Dmg_Incinerate_Smolder_m*", "Smolder"),   // Incinerate damage (ESN_MobDamaged's Damage); untested
-        new(1069, H, "ico_ach_smolder_naptha", 1_000, Track.HeroLifetime, "KillSt_Armor", "Smolder"),   // naphtha: an armor debuff (+fire damage taken)
+        new(1068, H, "ico_ach_smolder_e", 50_000, Track.HeroLifetime, "Task_SmolderDealDamageWithIncinerate|Dmg_Incinerate_Smolder_m*", "Smolder"),   // Incinerate damage (ESN_MobDamaged's Damage); untested
+        new(1069, H, "ico_ach_smolder_naptha", 1_000, Track.HeroLifetime, "Task_SmolderKillEnemiesWithNaptha|KillSt_Armor", "Smolder"),   // naphtha: an armor debuff (+fire damage taken)
         new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
-        new(1071, H, "ico_ach_mesmerize_minions_single_use", 50, Track.BestInMatch, "PeakDisablesAfterUse_Mesmerize_Sorceress", "Gabriella"),   // most disables within 1s of Devious Allure; untested
-        new(1072, H, "ico_ach_maximilian_secondary", 50, Track.BestInMatch, "PeakKillBurst_ShotgunBlast_Warmage_m0", "Maximilian"),   // most In Your Faces kills within a second; untested
+        new(1071, H, "ico_ach_mesmerize_minions_single_use", 50, Track.BestInMatch, "Task_SorceressMesmerize|PeakDisablesAfterUse_Mesmerize_Sorceress", "Gabriella"),   // most disables within 1s of Devious Allure; untested
+        new(1072, H, "ico_ach_maximilian_secondary", 50, Track.BestInMatch, "Task_WarmageKillMinionsWithE|PeakKillBurst_ShotgunBlast_Warmage_m0", "Maximilian"),   // most In Your Faces kills within a second; untested
         new(1073, H, "ico_ach_maximilian_e", 10_000, Track.HeroLifetime, "DisableSt_Stun", "Maximilian"),   // stuns credited to the player as Maximilian
         new(1074, I, "ico_ach_damage_gear_50000", 50_000, Track.Lifetime, "Dmg_gear_*"),   // damage by gear items (gear_firebracers, ...)
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
-        new(1076, I, "ico_ach_oil_gallons_1000I", 200),
+        new(1076, I, "ico_ach_oil_gallons_1000I", 200, Track.HeroLifetime, "Task_DamageMinionsWithOil"),   // oil (the game's own counter; the game counts 5 gallons a unit)
         new(1077, K, "ico_ach_chandeliers_100", 100, Track.Lifetime, "KillByArch_*Chandelier*"),   // by archetype name; untested
         new(1078, K, "ico_ach_boulders_100", 100, Track.Lifetime, "KillBy_*Boulder*"),   // Boulder Chute and Brimstone Boulder Chute (by source class); untested
         new(1079, K, "ico_ach_soldiers_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnSoldier*"),   // kill tally (match servers)
@@ -149,21 +149,21 @@ public static class Achievements
         new(1084, D, "ico_ach_open_chest_100", 100, Track.ChestsOpened),
         new(1085, S, "ico_ach_total_stars_200", 200, Track.TotalStars),
         new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
-        new(1087, H, "ico_ach_gabriella_secondary", 5_000, Track.HeroLifetime, "TrapsForced", "Gabriella"),   // traps reset (ESN_TrapForceTriggered) as Gabriella; untested
-        new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
-        new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged; 106 in a test match)
-        new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
+        new(1087, H, "ico_ach_gabriella_secondary", 5_000, Track.HeroLifetime, "Task_SorceressFireTraps|TrapsForced", "Gabriella"),   // traps reset (ESN_TrapForceTriggered) as Gabriella; untested
+        new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50, Track.HeroLifetime, "Task_BloodspikeExecuteOgres", "Bloodspike"),   // ogres executed (the game's own counter)
+        new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Task_IvyDamageMinionsWithPenetratingShot|Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged; 106 in a test match)
+        new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000, Track.HeroLifetime, "Task_OzielDamageSelfWithLifeTap", "Oziel"),   // self-damage with Life Tap (the game's own counter)
         new(1091, H, "ico_ach_Zoey_Pet_Kills", 500, Track.HeroLifetime, "KillBy_RApprenticeFamiliar*", "Zoey"),   // Feebee's shots (RApprenticeFamiliarSeekingProjectile<School>)
         new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)
         new(1093, H, "ico_ach_Blackpaw_Summon_Gnolls", 100, Track.HeroLifetime, "PrimaryAbilityUseCount", "Blackpaw"),   // Call to the Beyond (Q), one per use
-        new(1094, H, "ico_ach_Midnight_Dash_Distance", 26),
-        new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500, Track.HeroLifetime, "KillWith_None_by_Pawn_*", "Smolder"),   // From the Ashes: her own fire with no weapon or ability behind it
+        new(1094, H, "ico_ach_Midnight_Dash_Distance", 26, Track.HeroLifetime, "Task_MidnightDashDistance/30769", "Midnight"),   // dash distance: the game's task completes at 800,000, shown as 26 miles
+        new(1095, H, "ico_ach_Smolder_Kill_With_Passive", 500, Track.HeroLifetime, "Task_SmolderKillWithPassive|KillWith_None_by_Pawn_*", "Smolder"),   // From the Ashes: her own fire with no weapon or ability behind it
         new(1096, H, "ico_ach_Zoey_Change_Schools", 250, Track.HeroLifetime, "TertiaryAbilityUseCount", "Zoey"),   // Trial and Error (Shift) changes school
         new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50, Track.BestInMatch, "PeakBuffStacks", "Bloodspike"),   // Bloodbath (right click, decays): highest stack count on a HUD buff
-        new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
-        new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
+        new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15, Track.HeroLifetime, "Task_ZoeyStunYourself", "Zoey"),   // times stunned by her own fizzle (the game's own counter)
+        new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10, Track.HeroLifetime, "Task_ScrollResurrectTeammates"),   // teammates revived with a scroll (the game's own counter)
         new(1101, I, "ico_ach_Rift_Points_Saved", 50, Track.Lifetime, "RiftPointsSaved"),   // ESN_RiftPointSaved events; untested
-        new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Temper"),   // hazard kills as Temper (his knockback is Bull Rush); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
+        new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500, Track.HeroLifetime, "Task_TemperKillWithHazards|KillBy_RDamageVolume", "Temper"),   // hazard kills as Temper (his knockback is Bull Rush); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1103, H, "ico_ach_Temper_Gain_Rage", 50, Track.HeroLifetime, "GenericResourceMaxed", "Temper"),   // max rage reached (hook: his rage bar, a generic resource, at its max)
         new(1125, I, "ico_ach_win_one_chaos_trial", 1, Track.ChaosWins),
         new(1126, I, "ico_ach_win_five_chaos_trialI", 5, Track.ChaosWins),
@@ -196,16 +196,16 @@ public static class Achievements
         new(1119, G, "ico_ach_use_kobold_pups", 25, Track.SabotageCardUse, Stat: "koboldpup_med", Item: 102212),
         new(1120, G, "ico_ach_use_hire_merc", 75, Track.SabotageCardUse, Stat: "spell_spawnrandommerc", Item: 102215),
         new(1129, G, "ico_ach_use_polymorph", 75, Track.SabotageCardUse, Stat: "spell_polychicken_t", Item: 102465),
-        new(1130, H, "ico_ach_deadeye_bombA", 5_000, Track.HeroLifetime, "Hit_Weapon_Deadeye_m1", "Deadeye"),   // Bouncing Bomb hits (assumed his right click); untested
-        new(1131, H, "ico_ach_deadeye_stacks", 1_000),
-        new(1132, H, "ico_ach_deadeye_use_dashA", 500, Track.HeroLifetime, "Use_DodgeRoll_Deadeye", "Deadeye"),   // Outta the Way uses; untested
-        new(1133, H, "ico_ach_master_use_rift", 100, Track.HeroLifetime, "Use_Rift_Cygnus", "Cygnus"),   // Rift Shard uses; untested
+        new(1130, H, "ico_ach_deadeye_bombA", 5_000, Track.HeroLifetime, "Task_DeadeyeDamageMinionsWithBomb|Hit_Weapon_Deadeye_m1", "Deadeye"),   // Bouncing Bomb hits (assumed his right click); untested
+        new(1131, H, "ico_ach_deadeye_stacks", 1_000, Track.HeroLifetime, "Task_DeadeyeGainStacks", "Deadeye"),   // passive stacks gained (the game's own counter)
+        new(1132, H, "ico_ach_deadeye_use_dashA", 500, Track.HeroLifetime, "Task_DeadeyeUseDash|Use_DodgeRoll_Deadeye", "Deadeye"),   // Outta the Way uses; untested
+        new(1133, H, "ico_ach_master_use_rift", 100, Track.HeroLifetime, "Task_MasterSummonRifts|Use_Rift_Cygnus", "Cygnus"),   // Rift Shard uses; untested
         new(1134, H, "ico_ach_master_chain_lightning", 2_500, Track.HeroLifetime, "KillWith_Weapon_Cygnus_m1", "Cygnus"),   // Chain Lightning: his right click (kills by its jumps may show with no item and aren't counted)
         new(1135, H, "ico_ach_yilin_use_rc", 100, Track.HeroLifetime, "Use_Weapon_HookSword_m1", "Yi-Lin"),   // Imperial Reach: her right click (57 uses in a test match)
-        new(1136, H, "ico_ach_yilin_e_hits", 2_500, Track.HeroLifetime, "Hit_SpinAttack_HookSword_m0", "Yi-Lin"),   // Tempest Strike hits; untested
+        new(1136, H, "ico_ach_yilin_e_hits", 2_500, Track.HeroLifetime, "Task_YiLinHitEnemiesWithE|Hit_SpinAttack_HookSword_m0", "Yi-Lin"),   // Tempest Strike hits; untested
         new(1137, H, "ico_ach_brass_rc_kills", 2_500, Track.HeroLifetime, "KillWith_Weapon_Brass_m1", "Brass"),   // Cannonball: her right click
         new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: RPickupScrap (37 in a Brass test match)
-        new(1139, H, "ico_ach_brass_pickup_coinbags", 500, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Brass"),   // Dobbin's coin bags, picked up as Brass; untested
+        new(1139, H, "ico_ach_brass_pickup_coinbags", 500, Track.HeroLifetime, "Task_BrassCoinBags|Pickup_RResourcePickupSpawn", "Brass"),   // Dobbin's coin bags, picked up as Brass; untested
     };
 
     public static IEnumerable<ulong> RewardTitles => Catalog.Where(d => d.Title != 0).Select(d => d.Title);
@@ -452,8 +452,22 @@ public static class Achievements
         double One(string k) => k.Contains('*')
             ? st.Values.Where(kv => Glob(k).IsMatch(kv.Key)).Sum(kv => kv.Value)
             : st.Get(k);
-        double Get(string k) => k == "Damage" ? st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt")
-            : k.Split('+').Sum(One);
+        // "Task_X|old": the game's own counter when this match has them (FeatTasks), else the old
+        // stat. "X/n": X divided by n (units the Dashboard shows differently).
+        bool hasTasks = st.Values.Keys.Any(x => x.StartsWith("Task_", StringComparison.Ordinal));
+        double Scaled(string k)
+        {
+            int slash = k.IndexOf('/');
+            return slash > 0 && double.TryParse(k[(slash + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double n) && n > 0
+                ? One(k[..slash]) / n : One(k);
+        }
+        double Get(string k)
+        {
+            if (k == "Damage") return st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt");
+            int bar = k.IndexOf('|');
+            if (bar > 0) k = hasTasks ? k[..bar] : k[(bar + 1)..];
+            return k.Split('+').Sum(Scaled);
+        }
         PlayerState.Mutate(p =>
         {
             foreach (Def d in Catalog.Where(d => d.Track is Track.BestInMatch or Track.HeroLifetime))

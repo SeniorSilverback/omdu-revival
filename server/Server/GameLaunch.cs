@@ -258,7 +258,8 @@ public static class GameLaunch
                     // Traits are in the game's package, but their assets come in Trait_SF (loaded at login).
                     if (loadout.Any(x => x.StartsWith("PassiveUpgrades=") && x.Length > 16) && !preload.Contains("Trait.Trait")) preload.Add("Trait.Trait");
                     Log.Info($"Loadout for {Accounts.CurrentName} ({hero.Name}) as RCharacterData_{guid}:");
-                    foreach (string line in loadout) Log.Info("  " + line);
+                    foreach (string line in loadout.Where(x => !x.StartsWith("Tasks="))) Log.Info("  " + line);
+                    Log.Info($"  ({loadout.Count(x => x.StartsWith("Tasks="))} achievement counters)");
                     return null;
                 });
                 if (error != null) return $"{m.Account?.Name ?? "player"}: {error}";
@@ -508,6 +509,8 @@ public static class GameLaunch
         for (int i = 0; i < 3; i++)
             lines.Add("PassiveUpgrades=" + (traits[i] != null && traits[i].TraitType == slotType[i] ? traits[i].BonusTemplate : ""));
         lines.Add("PassiveUpgrades=");
+        // The game's own achievement counters for this hero (see FeatTasks).
+        lines.AddRange(FeatTasks.Lines(hero.Template));
         return lines;
     }
 
