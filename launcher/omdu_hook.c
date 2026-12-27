@@ -3807,6 +3807,7 @@ static int g_pe_lines;
 static void hooked_process_event(void *self, void *fn, void *parms, void *result)
 {
     if (g_name_off < 0 && g_pe_kind) { static ULONGLONG nt; ULONGLONG now = GetTickCount64(); if (now > nt) { nt = now + 3000; name_layout(); } }
+    if (g_off_name < 0 && g_name_off >= 0) g_off_name = 0x48;   /* UObject.Name (as the field lists show) */
     if (fn && g_pe_kind && g_pe_lines < 4000 && g_name_off >= 0)
     {
         int32_t idx = *(int32_t *)((uint8_t *)fn + 0x48);
@@ -3817,7 +3818,9 @@ static void hooked_process_event(void *self, void *fn, void *parms, void *result
                 char nm[96] = "";
                 name_entry_text(idx, nm, sizeof nm);
                 static const char *want[] = { "QuickAbility", "Ability", "Blink", "Teleport", "Dash", "StartFire", "StopFire",
-                                              "InputKey", "Cancel", "Abort", "Interrupt", "Charge", "Targeting", "Rush", "Pounce", 0 };
+                                              "InputKey", "Cancel", "Abort", "Interrupt", "Charge", "Targeting", "Rush", "Pounce",
+                                              "Activate", "Execute", "Cooldown", "BeginFire", "EndFire", "FireAmmunition",
+                                              "Lunge", "Leap", "Warp", 0 };
                 int w = 0; for (int k = 0; want[k] && !w; k++) if (strstr(nm, want[k])) w = 1;
                 if (strstr(nm, "Tick") || strstr(nm, "GetAbilityIcon") || strstr(nm, "UI")) w = 0;
                 g_pe_kind[idx] = w ? 2 : 1;
