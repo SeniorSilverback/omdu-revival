@@ -1286,6 +1286,20 @@ static void bots_check(void)
                 char on[64] = "-";
                 if (k < 4) safe_obj_name(raw, on, sizeof on);
                 logf_("bots: %ls %ls = %#llx (%d) %s", nm, dp[k], (unsigned long long)raw, (int)(uint32_t)raw, on);
+                /* The difficulty the server asked for (omdu_botskill.txt): the player's own server
+                   leaves BotDifficulty at 0 whatever the config says, so set it on the bot. */
+                if (k == 4)
+                {
+                    char sf[MAX_PATH]; snprintf(sf, sizeof sf, "%s", g_sab_file); char *sl = strrchr(sf, '\\');
+                    if (sl) snprintf(sl, sf + sizeof sf - sl, "\\omdu_botskill.txt");
+                    FILE *f = fopen(sf, "r"); int want = -1;
+                    if (f) { if (fscanf(f, "%d", &want) != 1) want = -1; fclose(f); }
+                    if (want >= 0 && want <= 9 && want != (int)(uint32_t)raw)
+                    {
+                        *(int32_t *)((uint8_t *)bot + o) = want;
+                        logf_("bots: %ls BotDifficulty set to %d", nm, want);
+                    }
+                }
             }
             /* The skill levels there are: RAIBlackboard.GetBotDifficultySettingsForStarLevel(n) for
                n = 0..6, asked once, of a real blackboard only (never the class default). */
@@ -1301,7 +1315,7 @@ static void bots_check(void)
                 if (p_lvl < 0 && p_ret != 0) p_lvl = 0;
                 logf_("bots: difficulty lookup parms: level at %d, result at %d", p_lvl, p_ret);
                 if (p_ret >= 0 && p_lvl >= 0 && p_ret < 96)
-                    for (int lv = 0; lv <= 6; lv++)
+                    for (int lv = 0; lv <= 10; lv++)
                     {
                         uint8_t q[128] = {0};
                         *(int32_t *)(q + p_lvl) = lv;

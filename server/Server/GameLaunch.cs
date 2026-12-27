@@ -270,6 +270,8 @@ public static class GameLaunch
                             var guardians = loadout.Where(x => x.StartsWith("PlaceableGuardians="))
                                 .Select(x => System.Text.RegularExpressions.Regex.Match(x, "ItemTemplateName=\"([^\"]+)\"")).Where(g => g.Success).Select(g => g.Groups[1].Value).ToList();
                             File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_botguardians.txt"), string.Join("\r\n", guardians) + "\r\n", new UTF8Encoding(false));
+                            // The player's own server doesn't take BotDifficulty from the config; the hook sets it.
+                            File.WriteAllText(Path.Combine(Path.GetDirectoryName(matchExe), "omdu_botskill.txt"), BotDifficulty + "\r\n");
                         }
                     }
                     return 0;
