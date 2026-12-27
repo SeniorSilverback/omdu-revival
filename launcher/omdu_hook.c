@@ -2737,7 +2737,8 @@ static void find_forks(void)
     }
     if (!g_nforks) logf_("route: no forks seen (%d walked spots)", np);
 }
-/* Closing a fork's way at its narrowest point, where it takes the fewest barricades: along the
+/* Closing a fork's way at its narrowest point, where it takes the fewest barricades (the deepest
+   such point, so minions walk in and have to come back out): along the
    fork, the free floor across that way is measured with the game's placement check (barricade
    middles every 250 out from the way's middle); the narrowest stretch is filled wall to wall,
    barricades every 500 (only where the opening is a whole number of barricades: a 250 gap lets
@@ -2772,7 +2773,9 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
                 if ((g_forks[f].left && a < 300.f) || (!g_forks[f].left && b > -300.f)) continue;
                 /* barricades come in 500s: an opening 250 over leaves a gap minions fit through */
                 if (fmodf(b - a + 1.f, 500.f) > 2.f) continue;
-                if (b - a < bw) { bw = b - a; g_fork_t[f] = t; g_fork_a[f] = a; g_fork_b[f] = b; }
+                /* as few barricades as anywhere, and of those the deepest (nearest the rift): minions
+                   walk into the closed way, find the block late and walk back out (the user's tip) */
+                if (b - a < bw - 1.f || (fabsf((b - a) - bw) < 1.f && t > g_fork_t[f])) { bw = b - a; g_fork_t[f] = t; g_fork_a[f] = a; g_fork_b[f] = b; }
             }
             if (bw > 2600.f) { logf_("bots: fork %d: no narrow place to close it, left open", f); continue; }
             g_fork_state[f] = 1; g_fork_next[f] = 0;
