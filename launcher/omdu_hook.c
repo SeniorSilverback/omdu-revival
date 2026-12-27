@@ -2840,7 +2840,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
     return 0;
 }
 
-static char g_rb_barr[8][16];   /* which of a bot's trap kinds is a barricade */
+static char g_rb_barr[8][16], g_rb_skip[8][16];   /* which of a bot's trap kinds is a barricade / left out */
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -2890,13 +2890,15 @@ static void bot_place_trap(int i, void *bot, void *pawn)
             void *it = *(void **)(q + o_r); char nmb[64] = "-";
             if (it) { arch_name(it, nmb, sizeof nmb); if (!strcmp(nmb, "-")) class_name(it, nmb, sizeof nmb); }
             g_rb_barr[i][c] = strstr(nmb, "Barricade") != 0;
+            /* flip traps only help aimed at a hazard, which the bots can't do: left out */
+            g_rb_skip[i][c] = strstr(nmb, "Flip") != 0;
         }
         barr_known[i] = 1;
     }
     /* the channel's barricades come first: other traps would take their spots */
     if (g_has_kz && !g_maze_full)
         for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 14) { ri = c; break; }
-    for (int t = 0; t < nrb && ri < 0; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
+    for (int t = 0; t < nrb && ri < 0; t++) { int c = g_trap_rb_next[i]++ % nrb; if (!g_rb_skip[i][c] && g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
