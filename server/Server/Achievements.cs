@@ -203,8 +203,8 @@ public static class Achievements
         new(1134, H, "ico_ach_master_chain_lightning", 2_500),
         new(1135, H, "ico_ach_yilin_use_rc", 100),
         new(1136, H, "ico_ach_yilin_e_hits", 2_500),
-        new(1137, H, "ico_ach_brass_rc_kills", 2_500),
-        new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: ARPickupScrap (class from the exe); untested
+        new(1137, H, "ico_ach_brass_rc_kills", 2_500, Track.HeroLifetime, "KillWith_Weapon_Brass_m1", "Brass"),   // Cannonball: her right click
+        new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: RPickupScrap (37 in a Brass test match)
         new(1139, H, "ico_ach_brass_pickup_coinbags", 500, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Brass"),   // Dobbin's coin bags, picked up as Brass; untested
     };
 
