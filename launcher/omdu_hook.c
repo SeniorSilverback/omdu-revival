@@ -926,6 +926,7 @@ static void stat_count(const char *pri, const char *key, int n)
 }
 
 static void safe_obj_name(uint64_t raw, char *out, size_t n);
+static int victim_debuffs(void *pawn);
 /* A pickup was picked up (ESN_PickupPickedUp: the pickup actor, and data, which should be who took it).
    Counted for that player as Pickup_<class> and PickupArch_<archetype>; the first ones are logged in
    full to see what each pickup and data are. */
@@ -977,10 +978,10 @@ static int owner_pri(void *obj, char *out, size_t n)
         int op = find_prop(obj, L"PlayerReplicationInfo");
         void *r = op > 0 ? *(void **)((uint8_t *)obj + op) : 0;
         if (r && looks_like_object((uint64_t)(uintptr_t)r)) { obj_name(r, out, n); return !strncmp(out, "RPlayerReplicationInfo_", 23); }
-        static const wchar_t *links[] = { L"Instigator", L"InstigatorPawn", L"InstigatorController", L"Causer", L"DamageCauser",
+        static const wchar_t *links[] = { L"Instigator", L"mInstigator", L"InstigatorPawn", L"InstigatorController", L"Causer", L"DamageCauser",
                                           L"Attacker", L"User", L"OwnerPawn", L"Owner" };
         void *next = 0;
-        for (int l = 0; l < 9 && !next; l++)
+        for (int l = 0; l < 10 && !next; l++)
         {
             int o = find_prop(obj, links[l]);
             if (o > 0 && looks_like_object(*(uint64_t *)((uint8_t *)obj + o))) next = *(void **)((uint8_t *)obj + o);
@@ -1083,7 +1084,33 @@ static void on_game_event(uint8_t id, void *actor, void *data)
             list_fields(objs[k], k ? "the ability" : "the event data");
         }
     }
-    /* whose: a disable is about the minion (the actor), so the event data says who did it */
+    /* A disable's event data only names the minion (DisabledMob). Who did it and how: the minion's last
+       hit, as for kills (LastDamageSource {Useable, FireMode}, else LastDamager), and which debuffs it
+       has now. Counted as Disable_<item>_m<mode> and DisableSt_<debuff> (Frozen, Stun, ...). */
+    if (id == ESN_MOB_DISABLED)
+    {
+        if (g_off_lastsrc < 0) g_off_lastsrc = find_prop(actor, L"LastDamageSource");
+        if (g_off_lastdmg < 0) g_off_lastdmg = find_prop(actor, L"LastDamager");
+        void *item = g_off_lastsrc > 0 ? *(void **)((uint8_t *)actor + g_off_lastsrc) : 0;
+        int fm = g_off_lastsrc > 0 ? ((uint8_t *)actor + g_off_lastsrc)[0x10] : 0;
+        void *src = g_off_lastdmg > 0 ? *(void **)((uint8_t *)actor + g_off_lastdmg) : 0;
+        if (item && !looks_like_object((uint64_t)(uintptr_t)item)) item = 0;
+        if (src && !looks_like_object((uint64_t)(uintptr_t)src)) src = 0;
+        int who = item ? owner_pri(item, pri, sizeof pri) : 0;
+        if (!who && src) who = owner_pri(src, pri, sizeof pri);
+        int deb = victim_debuffs(actor);
+        char in[64] = "-", sn[64] = "-";
+        if (item) { arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in); }
+        if (src) class_name(src, sn, sizeof sn);
+        if (logged[id]++ < 10) logf_("event 38: %s disabled, last hit %s_m%d (by %s), debuffs %d, player %s", ac, in, fm, sn, deb, pri);
+        if (!who) return;
+        char k[120];
+        if (item) { snprintf(k, sizeof k, "Disable_%s_m%d", in, fm); stat_count(pri, k, 1); }
+        static const char *dn_[12] = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
+        for (int bit = 0; deb > 0 && bit < 12; bit++) if (deb & (1 << bit)) { snprintf(k, sizeof k, "DisableSt_%s", dn_[bit]); stat_count(pri, k, 1); }
+        return;
+    }
+    /* whose: from the actor (an item, a totem, a player info), else the event data */
     int mine = 0;
     if (id != ESN_MOB_DISABLED) mine = owner_pri(actor, pri, sizeof pri);
     if (!mine && (is_data || strstr(dc, "Pawn") || strstr(dc, "Controller") || strstr(dc, "ReplicationInfo"))) mine = owner_pri(data, pri, sizeof pri);
@@ -1095,7 +1122,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     {
     case ESN_USEABLE_FIRED: snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1); break;
     case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
-    case ESN_MOB_DISABLED:  snprintf(k, sizeof k, "Disable_%s", what); stat_count(pri, k, 1); break;
+    case ESN_MOB_DISABLED: break;   /* counted above, from the minion's last hit */
     case ESN_RIFT_POINT_SAVED: stat_count(pri, "RiftPointsSaved", 1); break;
     case ESN_UNCHAINED_START:
     case ESN_UNCHAINED_END:
