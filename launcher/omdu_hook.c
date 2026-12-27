@@ -2891,12 +2891,20 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
         {
             if (g_grids[surface][g].tries >= 8) continue;
             float d = grid_dist2(g_grids[surface][g].loc);
+            if (surface == 1 && g_grids[surface][g].loc.z - g_kz.z > 700.f) continue;   /* a wall section up high: nothing walks there */
             if (d < bd && fabsf(g_grids[surface][g].loc.z - g_kz.z) < 900.f) { bd = d; bestg = g; }
         }
         if (bestg < 0) { if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
-        if (surface == 1) { c.x += off[t][0] * 0.5f; c.y += off[t][1] * 0.5f; c.z += (t & 1 ? 120.f : -60.f); }
+        if (surface == 1)
+        {
+            /* a wall trap shoots straight out, a couple of squares: it goes low on the wall, at the
+               height the minions walk (the kill zone's floor + ~200), sliding along the wall */
+            static const float slide[8] = { 0, 250, -250, 500, -500, 125, -125, 750 };
+            c.x += g_kz_dx * slide[t]; c.y += g_kz_dy * slide[t];
+            c.z = g_kz.z + 200.f + (t & 1 ? 50.f : 0.f);
+        }
         else { c.x += off[t][0]; c.y += off[t][1]; if (surface == 0) c.z += off[t][2] * 0.f; }
         uint8_t pp[96] = {0};
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
