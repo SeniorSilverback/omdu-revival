@@ -1182,6 +1182,19 @@ static void on_game_event(uint8_t id, void *actor, void *data)
         }
         return;
     }
+    /* REventDataGuardianPlaced: PlayerPlacerPRI@0x60, PlacedGuardian@0x68, GuardianZone@0x70, IsAtHome@0x78 */
+    if (id == ESN_GUARDIAN_PLACED && is_data)
+    {
+        void *placer = *(void **)((uint8_t *)data + 0x60);
+        if (!placer || !looks_like_object((uint64_t)(uintptr_t)placer)) return;
+        obj_name(placer, pri, sizeof pri);
+        if (strncmp(pri, "RPlayerReplicationInfo_", 23)) return;
+        int home = ((uint8_t *)data)[0x78] & 1;
+        if (logged[id]++ < 8) logf_("event 61: guardian placed by %s, at home %d", pri, home);
+        stat_count(pri, "GuardiansPlaced", 1);
+        if (home) stat_count(pri, "GuardiansAtHome", 1);
+        return;
+    }
     /* whose: from the actor (an item, a totem, a player info), else the event data */
     int mine = 0;
     if (id != ESN_MOB_DISABLED) mine = owner_pri(actor, pri, sizeof pri);
@@ -1202,7 +1215,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     case ESN_RIFT_POINT_SAVED: stat_count(pri, "RiftPointsSaved", 1); break;
     case ESN_TRAP_FORCE_TRIGGERED: stat_count(pri, "TrapsForced", 1); snprintf(k, sizeof k, "TrapForced_%s", what); stat_count(pri, k, 1); break;
     case ESN_PASSIVE_STACKS: stat_count(pri, "PassiveStackChanges", 1); break;
-    case ESN_GUARDIAN_PLACED: snprintf(k, sizeof k, "GuardianPlaced_%s", what); stat_count(pri, k, 1); stat_count(pri, "GuardiansPlaced", 1); break;
+    case ESN_GUARDIAN_PLACED: snprintf(k, sizeof k, "GuardianPlaced_%s", what); stat_count(pri, k, 1); stat_count(pri, "GuardiansPlaced", 1); break;   /* (handled above) */
     case ESN_PORTAL_SPAWNED: snprintf(k, sizeof k, "PortalSpawned_%s", what); stat_count(pri, k, 1); break;
     case ESN_PORTAL_DESTROYED: snprintf(k, sizeof k, "PortalDestroyed_%s", what); stat_count(pri, k, 1); stat_count(pri, "PortalsDestroyed", 1); break;
     case ESN_STEALTH_CHANGED:

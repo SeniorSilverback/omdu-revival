@@ -76,7 +76,7 @@ public static class Achievements
         new(1010, D, "ico_ach_part_fivetraps", 5, Track.PartsInTraps),
         new(1011, I, "ico_ach_coin_collector", 150_000, Track.BestInMatch, "TotalCoin"),
         new(1012, K, "ico_ach_minions_in_air", 50, Track.Lifetime, "KillAir"),   // kills of enemies in the air (Physics falling); untested
-        new(1013, I, "ico_ach_home_guardians", 100),
+        new(1013, I, "ico_ach_home_guardians", 100, Track.Lifetime, "GuardiansAtHome"),   // guardians placed at home (REventDataGuardianPlaced.IsAtHome)
         new(1014, D, "ico_ach_three_parts", 1, Track.ThreePartsInTrap, Title: TitleEngineer),
         new(1015, S, "ico_ach_five_star", 0, Track.FiveStarAll),
         new(1016, G, "ico_ach_starter_heroes_win", 3, Track.StarterHeroWins),
@@ -136,7 +136,7 @@ public static class Achievements
         new(1071, H, "ico_ach_mesmerize_minions_single_use", 50, Track.BestInMatch, "PeakDisablesAfterUse_Mesmerize_Sorceress", "Gabriella"),   // most disables within 1s of Devious Allure; untested
         new(1072, H, "ico_ach_maximilian_secondary", 50, Track.BestInMatch, "PeakKillBurst_ShotgunBlast_Warmage_m0", "Maximilian"),   // most In Your Faces kills within a second; untested
         new(1073, H, "ico_ach_maximilian_e", 10_000, Track.HeroLifetime, "DisableSt_Stun", "Maximilian"),   // stuns credited to the player as Maximilian
-        new(1074, I, "ico_ach_damage_gear_50000", 50_000),
+        new(1074, I, "ico_ach_damage_gear_50000", 50_000, Track.Lifetime, "Dmg_gear_*"),   // damage by gear items (gear_firebracers, ...)
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
         new(1076, I, "ico_ach_oil_gallons_1000I", 200),
         new(1077, K, "ico_ach_chandeliers_100", 100, Track.Lifetime, "KillByArch_*Chandelier*"),   // by archetype name; untested
