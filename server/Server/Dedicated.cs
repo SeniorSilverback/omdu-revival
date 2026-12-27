@@ -262,7 +262,21 @@ public static class Dedicated
                 if (hero == null) continue;
                 var info = GameData.Items.Values.FirstOrDefault(i => i.Kind == GameData.ItemKind.Hero && string.Equals(i.Name, hero, StringComparison.OrdinalIgnoreCase));
                 MatchStats st = s.Result.StatsOf(p);
-                var mate = new PostGame.Mate { Name = "Bot " + hero, Hero = info?.Guid ?? 0, Level = 1, Stats = st, Coin = p.Coin, Traps = p.Traps };
+                // The game counts no damage for bots (MobDamageDealt stays 0): use the hook's own count of
+                // the bot's hits (Dmg_<item>_m<mode>), which catches its weapon and abilities.
+                if (st.U("MobDamageDealt") == 0)
+                {
+                    double dmg = st.Values.Where(kv => System.Text.RegularExpressions.Regex.IsMatch(kv.Key, @"^Dmg_.+_m\d+$")).Sum(kv => (double)kv.Value);
+                    if (dmg > 0) st.Values["MobDamageDealt"] = dmg;
+                }
+                // A portrait for the results screens: the hero's own avatar where there is one, else crossed swords.
+                string avatar = hero.ToLowerInvariant() switch
+                {
+                    "hogarth" => "Avatar_Standard_HogarthAxe", "gabriella" => "Avatar_Standard_SorceressWand",
+                    "tundra" => "Avatar_Standard_TundraStaff", "zoey" => "Avatar_Premium_ZoeySpecial", _ => "Avatar_Standard_CrossSwords",
+                };
+                ulong avatarGuid = ProfileVanity.All.Values.FirstOrDefault(v => v.Type == "Avatar" && v.Name == avatar)?.Guid ?? 0;
+                var mate = new PostGame.Mate { Name = "Bot " + hero, Hero = info?.Guid ?? 0, Level = 1, Stats = st, Coin = p.Coin, Traps = p.Traps, Avatar = avatarGuid };
                 if (mate.Coin == 0 && st.Has("TotalCoin")) mate.Coin = st.U("TotalCoin");
                 if (mate.Traps == 0 && st.Has("TrapsBuilt")) mate.Traps = st.U("TrapsBuilt");
                 bots.Add((s, mate));
@@ -278,7 +292,7 @@ public static class Dedicated
                 SameTeam = l.X.Team == x.Team,
             }).Concat(bots.Select(b => new PostGame.Mate
             {
-                Name = b.Mate.Name, Hero = b.Mate.Hero, Level = 1, Coin = b.Mate.Coin, Traps = b.Mate.Traps, Stats = b.Mate.Stats,
+                Name = b.Mate.Name, Hero = b.Mate.Hero, Level = 1, Coin = b.Mate.Coin, Traps = b.Mate.Traps, Stats = b.Mate.Stats, Avatar = b.Mate.Avatar,
                 SameTeam = b.S == own || m.Servers.Count == 1,
             })).ToList();
         }
