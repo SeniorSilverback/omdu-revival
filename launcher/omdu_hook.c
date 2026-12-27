@@ -2430,6 +2430,20 @@ static int bot_fight(int i, void *bot, void *pawn)
                 if (strstr(cn, "MeleeAttack") || strstr(cn, "RangedAttack") || strstr(cn, "PrimaryAttack")) atk = rb;
             }
             if (!atk && g_bot_added_atk[i] && still_there(g_bot_added_atk[i], g_bot_added_atk_name[i])) atk = g_bot_added_atk[i];
+            /* A melee attack only from up close: held from afar it roots the bot in place swinging at
+               nothing (Blackpaw stood still while minions walked by). Out of reach, let go and keep
+               walking at it; the move-to follows the minion. */
+            if (atk)
+            {
+                char an[64]; class_name(atk, an, sizeof an);
+                if (strstr(an, "Melee") && dx * dx + dy * dy > 380.f * 380.f)
+                {
+                    if (firing[i]) bot_release(i);
+                    firing[i] = 0; atk = 0;
+                    static ULONGLONG rewalk[8]; ULONGLONG tn = GetTickCount64();
+                    if (tn >= rewalk[i]) { rewalk[i] = tn + 1000; g_bot_fighting[i] = 0; }   /* re-issue the walk below */
+                }
+            }
             void *fp = find_func(bot, L"SetFocalPoint");
             if (fp) { uint8_t q[32] = {0}; memcpy(q, mp, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fp, q, 0); }
             if (atk)
