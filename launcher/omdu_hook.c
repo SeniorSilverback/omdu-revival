@@ -2843,16 +2843,32 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
     if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: the kill zone's walls aren't both known"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
+    static unsigned char out_done[ZZ_ROWS];
     for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
     {
         float from = r & 1 ? g_ch_wr : g_ch_wl, to = r & 1 ? g_ch_wl : g_ch_wr, step = from > to ? -500.f : 500.f;
+        float along = -1000.f + 1000.f * r;
+        /* the wall spots only tell roughly where the wall is: a row's starting end may have floor past
+           it (a gap there makes two ways through). Try barricades further out on that side, until
+           one doesn't fit: that is the wall. */
+        while (out_done[r] < 3)
+        {
+            int o = out_done[r]++;
+            float side = from + step * 0.5f - step * (1 + o);   /* 500, 1000, 1500 past the first spot, wall-ward */
+            vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            if (*(void **)(pp + p_ret)) { g_maze_placed++; *where = c; logf_("bots: zigzag row %d reaches further than the wall spots (%.0f)", r, side); return *(void **)(pp + p_ret); }
+            out_done[r] = 3;   /* the wall: done on this side */
+            if (++attempts >= 8) return 0;
+        }
         for (int n = 0; n < CH_STEPS; n++)
         {
             if (g_maze_tried[r][n]) continue;
             g_maze_tried[r][n] = 1;
             float side = from + step * 0.5f + step * n;   /* barricade middles: 250 off the wall, then every 500 */
             if (fabsf(to - side) < 750.f) { for (int q = n; q < CH_STEPS; q++) g_maze_tried[r][q] = 1; break; }   /* leave the gap */
-            float along = -1000.f + 1000.f * r;
             vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
