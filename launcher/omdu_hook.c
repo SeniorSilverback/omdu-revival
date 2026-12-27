@@ -1669,6 +1669,19 @@ static void bot_place_trap(int i, void *bot, void *pawn);
 static void bot_place_guardian(int i, void *bot);
 static int bot_fight(int i, void *bot, void *pawn);
 static int g_bot_on_break = -1;
+/* minions walking the lanes right now (RLane.Minions of every lane) */
+static int lane_minions(void)
+{
+    int minions = 0;
+    for (int l = 0; l < 16; l++)
+    {
+        wchar_t ln[24]; swprintf(ln, 24, L"RLane_%d", l);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
+        int om = lane ? find_prop(lane, L"Minions") : -1;
+        if (om > 0) minions += ((TArray *)((uint8_t *)lane + om))->num;
+    }
+    return minions;
+}
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1693,7 +1706,9 @@ static void bots_check(void)
     static ULONGLONG wave_since;
     int on_break = read_bool(g_bot_gri, L"mOnGoBreak");
     g_bot_on_break = on_break;
-    if (on_break == 1) wave_since = 0; else if (!wave_since) wave_since = now;
+    /* the clock starts once the wave's own minions are out (the door is down): the build phase
+       can end some seconds before the door opens */
+    if (on_break == 1) wave_since = 0; else if (!wave_since && lane_minions() > 0) wave_since = now;
     if (on_break != 1) sample_minions();
     if (round_coin && g_bot_last_wave_was_set) spots_from_walk();
     g_bot_last_wave_was_set = 1;
