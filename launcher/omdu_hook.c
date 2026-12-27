@@ -2015,7 +2015,7 @@ static int call_int(void *obj, const wchar_t *fname, int arg, int has_arg)
 
 static float route_where(vec3 v, float *side, float *dirx, float *diry, int *lane_out);
 static float entry_progress(vec3 v);
-static vec3 g_kz; static int g_has_kz;
+static vec3 g_kz; static int g_has_kz; static float g_kz_dx, g_kz_dy;
 static void pick_kill_zone(void);
 static void bot_place_guardian(int i, void *bot)
 {
@@ -2239,6 +2239,7 @@ static int bot_fight(int i, void *bot, void *pawn)
     if (off_loc < 0) return 0;
     float *bp = (float *)((uint8_t *)pawn + off_loc);
     void *best = 0; float bd = 1e30f;
+    float kz_prog = g_has_kz ? entry_progress(g_kz) : 0;
     for (int l = 0; l < 16; l++)
     {
         wchar_t nm[24]; swprintf(nm, 24, L"RLane_%d", l);
@@ -2256,7 +2257,14 @@ static int bot_fight(int i, void *bot, void *pawn)
             float dx = p[0] - bp[0], dy = p[1] - bp[1], d = dx * dx + dy * dy;
             /* ones heading into our base, or any within 3000 of the bot (where the player and the
                traps are fighting, out at the front) */
-            if (rx * rx + ry * ry > 6000.f * 6000.f && d > 3000.f * 3000.f) continue;
+            if (g_has_kz)
+            {
+                /* with a kill zone: let the traps have the ones still in front of it; fight the ones
+                   coming out of it or past it, and anything right at the bot */
+                vec3 mv = { p[0], p[1], p[2] };
+                if (entry_progress(mv) < kz_prog - 0.03f && d > 1200.f * 1200.f) continue;
+            }
+            else if (rx * rx + ry * ry > 6000.f * 6000.f && d > 3000.f * 3000.f) continue;
             if (d < bd) { bd = d; best = m; }
         }
     }
@@ -2294,7 +2302,13 @@ static int bot_fight(int i, void *bot, void *pawn)
         if (g_bot_on_break != 1 && g_nspots > 0 && !g_bot_has_goal[i])
         {
             vec3 gp = g_spots[0]; float bestg = 1e30f;
-            for (int k = 0; k < g_nspots; k++)
+            if (g_has_kz)
+            {
+                /* with a kill zone: just past its end, where whatever the traps leave comes out */
+                gp = g_kz; gp.x += g_kz_dx * 1600.f + (float)((i % 3) - 1) * 200.f * -g_kz_dy; gp.y += g_kz_dy * 1600.f + (float)((i % 3) - 1) * 200.f * g_kz_dx;
+                bestg = 0;
+            }
+            for (int k = 0; k < g_nspots && !g_has_kz; k++)
             {
                 float gx = g_spots[k].x - g_rift_loc[ri][0], gy = g_spots[k].y - g_rift_loc[ri][1], e = fabsf(sqrtf(gx * gx + gy * gy) - 3500.f);
                 if (e < bestg) { bestg = e; gp = g_spots[k]; }
@@ -2687,7 +2701,6 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
    or where minions walked), the one with the most trap grids around (walls and ceilings double: a
    corridor), away from any fork. Its axis is the way the minions walk there: the main direction of
    the walked spots around it, else the entry-to-rift line. */
-static float g_kz_dx, g_kz_dy;
 static void pick_kill_zone(void)
 {
     if (g_has_kz || g_nspots <= 0) return;
