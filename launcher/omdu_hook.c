@@ -2860,17 +2860,43 @@ static void channel_setup(void)
    the floor traps between the rows. Only built where both walls are known (a wrong wall could
    close the way, and then they break barricades instead). */
 #define ZZ_ROWS 3
+static unsigned char g_row_ok[ZZ_ROWS] = { 1, 1, 1 }; static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
+/* One row's own walls: the wall grids level with it (within 400 along). A row out in a room
+   beyond the narrow part has its walls far apart (or none found): a row there only partly closes
+   the room, with ways round both ends, so it is left out. */
+static int row_walls(float along, float *wl, float *wr)
+{
+    float px = -g_kz_dy, py = g_kz_dx, l = 1e9f, r = -1e9f; int nl = 0, nr = 0;
+    for (int g = 0; g < g_ngrids[1]; g++)
+    {
+        float dx = g_grids[1][g].loc.x - g_kz.x, dy = g_grids[1][g].loc.y - g_kz.y;
+        float a = dx * g_kz_dx + dy * g_kz_dy, sd = dx * px + dy * py;
+        if (fabsf(a - along) > 400.f || fabsf(sd) > 3000.f || fabsf(g_grids[1][g].loc.z - g_kz.z) > 900.f) continue;
+        if (sd > 0) { if (sd < l) l = sd; nl++; } else { if (sd > r) r = sd; nr++; }
+    }
+    *wl = l; *wr = r;
+    return nl > 0 && nr > 0 && l - r > 1100.f && l - r < 2600.f;
+}
 static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     channel_setup();
     if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: the kill zone's walls aren't both known"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
-    static unsigned char out_done[ZZ_ROWS];
+    static unsigned char out_done[ZZ_ROWS], row_known[ZZ_ROWS];
+    unsigned char *row_ok = g_row_ok; float *row_l = g_row_l, *row_r = g_row_r;
     for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
     {
-        float from = r & 1 ? g_ch_wr : g_ch_wl, to = r & 1 ? g_ch_wl : g_ch_wr, step = from > to ? -500.f : 500.f;
         float along = -1000.f + 1000.f * r;
+        if (!row_known[r])
+        {
+            row_known[r] = 1;
+            row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
+            if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
+            logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
+        }
+        if (!row_ok[r]) continue;
+        float from = r & 1 ? row_r[r] : row_l[r], to = r & 1 ? row_l[r] : row_r[r], step = from > to ? -500.f : 500.f;
         /* the wall spots only tell roughly where the wall is: a row's starting end may have floor past
            it (a gap there makes two ways through). Try barricades further out on that side, until
            one doesn't fit: that is the wall. */
@@ -2918,7 +2944,11 @@ static int channel_floor_spot(vec3 *v)
     else
     {
         int q = g_ch_floor_next++;
-        if (q < ZZ_ROWS) { along = -1000.f + 1000.f * q; float to = q & 1 ? g_ch_wl : g_ch_wr; side = to + (to > 0 ? -250.f : 250.f); }
+        if (q < ZZ_ROWS)
+        {
+            if (!g_row_ok[q] || !g_row_l[q]) { if (g_row_ok[q]) { along = -1000.f + 1000.f * q; float to = q & 1 ? g_ch_wl : g_ch_wr; side = to + (to > 0 ? -250.f : 250.f); } else return channel_floor_spot(v); }
+            else { along = -1000.f + 1000.f * q; float to = q & 1 ? g_row_l[q] : g_row_r[q]; side = to + (to > 0 ? -250.f : 250.f); }
+        }
         else
         {
             q -= ZZ_ROWS;
