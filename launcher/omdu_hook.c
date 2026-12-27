@@ -2657,12 +2657,32 @@ static float entry_progress(vec3 v)
     return ((v.x - e.x) * ex + (v.y - e.y) * ey) / len2;   /* along the entry-to-rift line */
 }
 
+/* Side offset from the entry-to-rift line (+ to the left of the way in) and a point on it. */
+static float entry_side(vec3 v)
+{
+    if (g_nlanes <= 0 || g_kz_rift < 0) return 0;
+    vec3 e = g_lanes[0].p[0]; float *r = g_rift_loc[g_kz_rift];
+    float ex = r[0] - e.x, ey = r[1] - e.y, len = sqrtf(ex * ex + ey * ey);
+    if (len < 1.f) return 0;
+    return ((v.x - e.x) * -ey + (v.y - e.y) * ex) / len;
+}
+static vec3 entry_point(float t, float *dx, float *dy)
+{
+    vec3 e = g_lanes[0].p[0]; float *r = g_rift_loc[g_kz_rift];
+    float ex = r[0] - e.x, ey = r[1] - e.y, len = sqrtf(ex * ex + ey * ey);
+    *dx = len > 1 ? ex / len : 1; *dy = len > 1 ? ey / len : 0;
+    /* the floor height: the nearest walked spot's */
+    vec3 c = { e.x + ex * t, e.y + ey * t, e.z };
+    float bd = 1e30f;
+    for (int k = 0; k < g_nspots; k++) { float ax = g_spots[k].x - c.x, ay = g_spots[k].y - c.y, d = ax * ax + ay * ay; if (d < bd) { bd = d; c.z = g_spots[k].z; } }
+    return c;
+}
 /* Forks: where minions have walked two ways round something (the two sides of a room, round a
    pillar), the less-walked way is closed with barricades, so every minion takes the other way.
    From the walked spots: in steps of 2.5% along the route, the spots' side offsets split into two
    groups 500+ apart, each with 3+ spots. */
 #define MAX_FORKS 3
-static struct { int lane; float t, lo, hi; } g_forks[MAX_FORKS];
+static struct { int lane; float t0, t1, lo, hi; int left; } g_forks[MAX_FORKS];
 static int g_nforks = -1;
 static int cmp_float(const void *a, const void *b) { float d = *(const float *)a - *(const float *)b; return d < 0 ? -1 : d > 0; }
 static void find_forks(void)
@@ -2673,37 +2693,43 @@ static void find_forks(void)
     if (g_nlanes <= 0) return;
     static float pts[2400][3]; int np = load_walk_file(pts, 1200);
     for (int j = 0; j < g_nwalk && np < 2400; j++) { pts[np][0] = g_walk[j][0]; pts[np][1] = g_walk[j][1]; pts[np][2] = g_walk[j][2]; np++; }
-    static float tt[2400], ss[2400]; static int ll[2400];
-    for (int j = 0; j < np; j++) { vec3 v = { pts[j][0], pts[j][1], pts[j][2] + 40.f }; tt[j] = route_where(v, &ss[j], 0, 0, &ll[j]); }
-    int run = 0; float run_t = 0, run_lo = 0, run_hi = 0; int run_lane = 0, run_small = 0, run_big = 0;
+    static float tt[2400], ss[2400];
+    /* along and to the side of the straight entry-to-rift line (the lane's own path can stop short
+       of the rift and double back: the room in front of the rift was never looked at) */
+    for (int j = 0; j < np; j++) { vec3 v = { pts[j][0], pts[j][1], pts[j][2] + 40.f }; tt[j] = entry_progress(v); ss[j] = entry_side(v); }
+    /* a run of steps where the walked spots split into a left and a right group (500+ apart); each
+       side's spots and spread are kept apart, and the side with fewer spots is the one closed */
+    int run = 0; float run_t = 0, l_lo = 0, l_hi = 0, r_lo = 0, r_hi = 0; int nl = 0, nr = 0;
     for (float t0 = 0.05f; t0 < 0.97f; t0 += 0.025f)
     {
-        float off[400]; int n = 0, lane = 0;
-        for (int j = 0; j < np && n < 400; j++) if (tt[j] >= t0 && tt[j] < t0 + 0.025f) { off[n++] = ss[j]; lane = ll[j]; }
+        float off[400]; int n = 0;
+        for (int j = 0; j < np && n < 400; j++) if (tt[j] >= t0 && tt[j] < t0 + 0.025f) off[n++] = ss[j];
         int found = 0;
         if (n >= 6)
         {
             qsort(off, n, sizeof off[0], cmp_float);
             for (int k = 3; k <= n - 3 && !found; k++)
-                if (off[k] - off[k - 1] > 500.f)
+                if (off[k] - off[k - 1] > 500.f && off[k - 1] < 0.f && off[k] > 0.f)   /* the two sides of the line */
                 {
                     found = 1;
-                    int left_small = k < n - k;   /* the smaller group is closed */
-                    float lo = left_small ? off[0] : off[k], hi = left_small ? off[k - 1] : off[n - 1];
-                    if (!run) { run_t = t0; run_lo = lo; run_hi = hi; run_lane = lane; run_small = 0; run_big = 0; }
-                    else { if (lo < run_lo) run_lo = lo; if (hi > run_hi) run_hi = hi; }
-                    run_small += left_small ? k : n - k; run_big += left_small ? n - k : k;
+                    if (!run) { run_t = t0; l_lo = off[k]; l_hi = off[n - 1]; r_lo = off[0]; r_hi = off[k - 1]; nl = nr = 0; }
+                    if (off[k] < l_lo) l_lo = off[k];
+                    if (off[n - 1] > l_hi) l_hi = off[n - 1];
+                    if (off[0] < r_lo) r_lo = off[0];
+                    if (off[k - 1] > r_hi) r_hi = off[k - 1];
+                    nl += n - k; nr += k;
                     run++;
                 }
         }
         if ((!found || t0 + 0.025f >= 0.97f) && run)
         {
-            if (g_nforks < MAX_FORKS && run_small >= 8)   /* a handful of strays isn't a second way */
+            int left = nl < nr, small = left ? nl : nr, big = left ? nr : nl;
+            if (g_nforks < MAX_FORKS && small >= 8 && run >= 2)   /* a handful of strays isn't a second way */
             {
-                g_forks[g_nforks].lane = run_lane; g_forks[g_nforks].t = run_t + 0.0125f * run;
-                g_forks[g_nforks].lo = run_lo; g_forks[g_nforks].hi = run_hi;
-                logf_("route: a fork at %.0f%% of the way: closing the way %.0f to %.0f to the side (%d spots that way, %d the other)",
-                      g_forks[g_nforks].t * 100.f, run_lo, run_hi, run_small, run_big);
+                g_forks[g_nforks].lane = 0; g_forks[g_nforks].t0 = run_t; g_forks[g_nforks].t1 = run_t + 0.025f * run;
+                g_forks[g_nforks].lo = left ? l_lo : r_lo; g_forks[g_nforks].hi = left ? l_hi : r_hi; g_forks[g_nforks].left = left;
+                logf_("route: two ways from %.0f%% to %.0f%% of the way: closing the %s one (%.0f to %.0f to the side; %d spots that way, %d the other)",
+                      run_t * 100.f, (run_t + 0.025f * run) * 100.f, left ? "left" : "right", g_forks[g_nforks].lo, g_forks[g_nforks].hi, small, big);
                 g_nforks++;
             }
             run = 0;
@@ -2711,33 +2737,60 @@ static void find_forks(void)
     }
     if (!g_nforks) logf_("route: no forks seen (%d walked spots)", np);
 }
-/* One barricade towards closing a fork: two rows 300 apart across the closed way, 250 steps from
-   its near edge to its far wall. Each spot is tried once; 0 once all are tried. */
-static unsigned char g_fork_tried[MAX_FORKS][2][24];
+/* Closing a fork's way at its narrowest point, where it takes the fewest barricades: along the
+   fork, the free floor across that way is measured with the game's placement check (barricade
+   middles every 250 out from the way's middle); the narrowest stretch is filled wall to wall,
+   barricades every 500 (only where the opening is a whole number of barricades: a 250 gap lets
+   minions through). Placed one a call; 0 when done. */
+static int spot_free(vec3 c);
+static float g_fork_t[MAX_FORKS], g_fork_a[MAX_FORKS], g_fork_b[MAX_FORKS];
+static int g_fork_state[MAX_FORKS], g_fork_next[MAX_FORKS];   /* 0 not measured, 1 placing, 2 done */
 static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     find_forks();
-    int attempts = 0;
     for (int f = 0; f < g_nforks; f++)
-        for (int r = 0; r < 2; r++)
+    {
+        if (g_fork_state[f] == 2) continue;
+        float dx, dy, px, py;
+        if (g_fork_state[f] == 0)
         {
-            float dx, dy; vec3 c0 = route_point(g_forks[f].lane, g_forks[f].t, &dx, &dy);
-            float px = -dy, py = dx;   /* + side: left of the walking direction */
-            int steps = (int)((g_forks[f].hi - g_forks[f].lo + 500.f) / 250.f) + 1; if (steps > 24) steps = 24;
-            for (int n = steps; n < 24; n++) g_fork_tried[f][r][n] = 1;   /* past the far wall: nothing to try */
-            for (int n = 0; n < steps; n++)
+            g_fork_state[f] = 2;
+            float mid = 0.5f * (g_forks[f].lo + g_forks[f].hi), bw = 1e9f;
+            for (float t = g_forks[f].t0; t <= g_forks[f].t1 + 0.001f; t += 0.0125f)
             {
-                if (g_fork_tried[f][r][n]) continue;
-                g_fork_tried[f][r][n] = 1;
-                float off = g_forks[f].lo - 250.f + 250.f * n, along = 300.f * r;
-                vec3 c = { c0.x + dx * along + px * off, c0.y + dy * along + py * off, c0.z - 40.f };
-                uint8_t pp[96] = {0};
-                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
-                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
-                if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
-                if (++attempts >= 6) return 0;
+                vec3 c0 = entry_point(t, &dx, &dy); px = -dy; py = dx;
+                /* the way's free floor at the side of its middle: out both ways until not free */
+                float a = mid, b = mid; int ok = 1;
+                vec3 c = { c0.x + px * mid, c0.y + py * mid, c0.z - 40.f };
+                int fr = spot_free(c);
+                if (fr < 0) { logf_("bots: fork: no placement check, left open"); return 0; }
+                if (!fr) continue;
+                for (int k = 1; k < 16; k++) { vec3 q = { c0.x + px * (mid - 250.f * k), c0.y + py * (mid - 250.f * k), c.z }; if (spot_free(q) != 1) break; a = mid - 250.f * k; if (k == 15) ok = 0; }
+                for (int k = 1; k < 16; k++) { vec3 q = { c0.x + px * (mid + 250.f * k), c0.y + py * (mid + 250.f * k), c.z }; if (spot_free(q) != 1) break; b = mid + 250.f * k; if (k == 15) ok = 0; }
+                if (!ok) continue;   /* no wall on a side: not a corridor here */
+                /* the line itself must stay open: the closed way is wholly on its own side */
+                if ((g_forks[f].left && a < 300.f) || (!g_forks[f].left && b > -300.f)) continue;
+                /* barricades come in 500s: an opening 250 over leaves a gap minions fit through */
+                if (fmodf(b - a + 1.f, 500.f) > 2.f) continue;
+                if (b - a < bw) { bw = b - a; g_fork_t[f] = t; g_fork_a[f] = a; g_fork_b[f] = b; }
             }
+            if (bw > 2600.f) { logf_("bots: fork %d: no narrow place to close it, left open", f); continue; }
+            g_fork_state[f] = 1; g_fork_next[f] = 0;
+            logf_("bots: fork %d: closing it at %.0f%% of the way, %.0f wide (%d barricades)", f, g_fork_t[f] * 100.f, bw + 500.f, (int)((bw + 499.f) / 500.f) + 1);
         }
+        vec3 c0 = entry_point(g_fork_t[f], &dx, &dy); px = -dy; py = dx;
+        for (int tries = 0; tries < 8; tries++)
+        {
+            float off = g_fork_a[f] + 500.f * g_fork_next[f];
+            if (off > g_fork_b[f] + 1.f) { g_fork_state[f] = 2; break; }
+            g_fork_next[f]++;
+            vec3 c = { c0.x + px * off, c0.y + py * off, c0.z - 40.f };
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
+        }
+    }
     return 0;
 }
 
@@ -3293,7 +3346,7 @@ build:
             g_trap_tries[i]++;
             if (bar) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
                        logf_("bots: bot %d placed %s (closing a fork) at %.0f %.0f %.0f (%d placed)", i, bn, at.x, at.y, at.z, g_traps_placed[i]); return; }
-            int left = 0; for (int f = 0; f < g_nforks; f++) for (int r = 0; r < 2; r++) for (int n = 0; n < 24; n++) if (!g_fork_tried[f][r][n]) left++;
+            int left = 0; for (int f = 0; f < g_nforks; f++) if (g_fork_state[f] != 2) left++;
             if (!left || g_nforks <= 0) { forks_done = 1; if (g_nforks > 0) logf_("bots: forks closed as far as the game allows"); }
             else return;
         }
