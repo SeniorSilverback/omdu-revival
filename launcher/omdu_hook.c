@@ -2975,6 +2975,23 @@ static float grid_dist2(vec3 g)
     if (g_ch_ok) return over * over * 4.f + 0.05f * side * side;   /* zigzag: either wall along the zone */
     return over * over + side * side;
 }
+/* A wall trap shoots straight out from its wall: behind a zigzag row's barricades (the row starts at
+   that wall, so the barricades stand right in front of it) it only hits barricades. Such spots are
+   left out; next to a row's gap, or between rows, the minions walk right in front of it. */
+static int wall_blocked(vec3 g, int t)
+{
+    if (!g_ch_ok) return 0;
+    static const float slide[8] = { 0, 250, -250, 500, -500, 125, -125, 750 };
+    float dx = g.x - g_kz.x + g_kz_dx * slide[t & 7], dy = g.y - g_kz.y + g_kz_dy * slide[t & 7];
+    float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx;
+    for (int r = 0; r < ZZ_ROWS; r++)
+    {
+        if (!g_row_ok[r] || fabsf(along - (-1000.f + 1000.f * r)) > 450.f) continue;
+        int from_left = !(r & 1);   /* even rows start at the + (left) wall */
+        if ((side > 0) == from_left) return 1;
+    }
+    return 0;
+}
 static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int surface, vec3 *where)
 {
     channel_setup();
@@ -2992,6 +3009,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
         if (bestg < 0) { if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
+        if (surface == 1 && wall_blocked(c, t)) continue;
         if (surface == 1)
         {
             /* a wall trap shoots straight out, a couple of squares: it goes low on the wall, at the
