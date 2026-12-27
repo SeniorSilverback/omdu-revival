@@ -153,6 +153,8 @@ public static class GameLaunch
     // The game's bot skill ([SpitfireGame.RServerManager] BotDifficulty; the game picks its
     // RBotDifficultySettings by it). Unset in the game's own config, so 0; DK's OMDUWorld ran bots at 1.
     public static int BotDifficulty = 1;
+    // Heroes with bot behaviours in the game (Oziel is "Ancestor", Zoey "Apprentice", Maximilian "Warmage").
+    static readonly string[] BotHeroes = { "Oziel", "Zoey", "Bionka", "Blackpaw", "Hogarth", "Ivy", "Smolder", "Maximilian" };
     private static readonly List<string> BotIds = new();
 
     // Which bots a game server spawns: written to DefaultGame.ini just before that server starts
@@ -248,7 +250,11 @@ public static class GameLaunch
                 Lobby.Member lead = members[0];
                 Accounts.With(lead.Account, () =>
                 {
-                    var heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid).OrderBy(_ => Random.Shared.Next()).ToList();
+                    // Only heroes the game has bot behaviours for (their attack and abilities: RBotRB<Hero>... in
+                    // the game); a bot on any other hero has nothing to fight with and just stands there.
+                    var heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid
+                            && BotHeroes.Contains(i.Name, StringComparer.OrdinalIgnoreCase)).OrderBy(_ => Random.Shared.Next()).ToList();
+                    if (heroes.Count == 0) heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid).OrderBy(_ => Random.Shared.Next()).ToList();
                     List<Decks.Card> cards = (lead.LobbyDeckOverride ?? l.DeckOf(lead)?.Cards ?? new List<Decks.Card>()).Where(c => Progression.Owns(c.ItemGuid)).ToList();
                     for (int i = 0; i < TestBots + (l.IsSabotage ? TestBotsTheirs : 0) && i < heroes.Count; i++)
                     {
