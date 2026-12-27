@@ -2779,16 +2779,28 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
             logf_("bots: fork %d: closing it at %.0f%% of the way, %.0f wide (%d barricades)", f, g_fork_t[f] * 100.f, bw + 500.f, (int)((bw + 499.f) / 500.f) + 1);
         }
         vec3 c0 = entry_point(g_fork_t[f], &dx, &dy); px = -dy; py = dx;
+        /* each barricade next to where the last one really went (the game snaps them to its grid,
+           so the planned 500 steps can drift and leave a barricade-wide hole) */
+        static float last_off[MAX_FORKS]; static int have_last[MAX_FORKS];
         for (int tries = 0; tries < 8; tries++)
         {
-            float off = g_fork_a[f] + 500.f * g_fork_next[f];
-            if (off > g_fork_b[f] + 1.f) { g_fork_state[f] = 2; break; }
-            g_fork_next[f]++;
+            float off = have_last[f] ? last_off[f] + 500.f : g_fork_a[f];
+            if (tries & 1) off += (tries & 2) ? -250.f : 250.f;   /* a miss: try a quarter step either way */
+            if (off > g_fork_b[f] + 260.f) { g_fork_state[f] = 2; break; }
             vec3 c = { c0.x + px * off, c0.y + py * off, c0.z - 40.f };
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
-            if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
+            void *trap = *(void **)(pp + p_ret);
+            if (trap)
+            {
+                int ol = find_prop(trap, L"Location");
+                vec3 at = ol > 0 ? *(vec3 *)((uint8_t *)trap + ol) : c;
+                last_off[f] = (at.x - c0.x) * px + (at.y - c0.y) * py; have_last[f] = 1;
+                if (last_off[f] >= g_fork_b[f] - 1.f) g_fork_state[f] = 2;   /* reached the far wall */
+                *where = at; return trap;
+            }
+            if (tries == 7) { g_fork_state[f] = 2; logf_("bots: fork %d: a barricade wouldn't fit at %.0f, stopped", f, off); }
         }
     }
     return 0;
