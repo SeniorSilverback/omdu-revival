@@ -2426,6 +2426,25 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         void *rb = ((void **)a->data)[k];
         char c[64]; class_name(rb, c, sizeof c);
         if (!strcmp(c, "RBotRBPlaceTrap")) rbs[nrb++] = rb;
+        /* Once: what the game's own trap behaviour holds (does it know of designed trap spots?),
+           with the trap grid objects of the map. */
+        static int looked;
+        if (!strcmp(c, "RBotRBPlaceTrap") && !looked && g_off_children >= 0)
+        {
+            looked = 1;
+            char an[64]; arch_name(rb, an, sizeof an);
+            logf_("trap ai: behaviour %s, archetype %s", c, an);
+            list_fields(rb, "bot trap behaviour");
+            static const wchar_t *grids[] = { L"RTrapGridManager_0", L"RTrapGrid_0", L"RTrapGrid_1", L"RAIBlackboard_0" };
+            for (int gi = 0; gi < 4; gi++)
+            {
+                void *go = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, grids[gi], 0);
+                logf_("trap ai: %ls %p", grids[gi], go);
+                if (go && gi < 3) list_fields(go, "trap grid");
+            }
+            int n = 0; for (int gi = 0; gi < 400; gi++) { wchar_t gn[32]; swprintf(gn, 32, L"RTrapGrid_%d", gi); if (((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, gn, 0)) n++; }
+            logf_("trap ai: %d trap grids on the map", n);
+        }
     }
     if (!nrb) return;
     int ri = -1;
