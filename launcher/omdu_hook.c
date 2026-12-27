@@ -14,6 +14,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <ctype.h>
 #include <mmsystem.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1660,6 +1661,30 @@ static void bots_check(void)
         if (!card_at[k] || now < card_at[k] || on_break == 1) continue;
         if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1, 1) || now > card_at[k] + 60000) card_at[k] = 0;   /* sent, or gave up */
     }
+    static ULONGLONG status_at;
+    if (now >= status_at)
+    {
+        status_at = now + 15000;
+        int nb = 0, ready = 0, minions = 0;
+        for (int l = 0; l < 16; l++)
+        {
+            wchar_t ln[24]; swprintf(ln, 24, L"RLane_%d", l);
+            void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
+            int om = lane ? find_prop(lane, L"Minions") : -1;
+            if (om > 0) minions += ((TArray *)((uint8_t *)lane + om))->num;
+        }
+        for (int i = 0; i < 8; i++)
+        {
+            wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
+            void *b2 = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (!b2) continue;
+            nb++;
+            void *pw = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)b2 + g_off_ctrl_pawn) : 0;
+            if (pw && g_bot_done[i] == pw) ready++;
+        }
+        logf_("bots: status (port %s): wave %d, break %d, %d bots (%d set up), %d minions in the lanes, rifts %d",
+              g_sab_file[0] ? strrchr(g_sab_file, '_') ? strrchr(g_sab_file, '_') + 1 : "?" : "-", wave, on_break, nb, ready, minions, g_nrifts);
+    }
     for (int i = 0; i < 8; i++)
     {
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
@@ -2242,26 +2267,67 @@ static int bot_fight(int i, void *bot, void *pawn)
                 void *rb = ((void **)ra->data)[k]; char cn[64]; class_name(rb, cn, sizeof cn);
                 if (strstr(cn, "MeleeAttack") || strstr(cn, "RangedAttack") || strstr(cn, "PrimaryAttack")) atk = rb;
             }
-            /* No attack behaviour (some heroes' bots get only their abilities): add one, as walking
-               adds RBotRBMoveTo (GetBotRB, else InitializeResponsiveBehavior), ranged first, then melee. */
-            static int tried_add[8];
-            if (!atk && !tried_add[i]++)
+            /* The game only makes some of a bot hero's behaviours. Add the hero's missing ones (its
+               RBotRB<Hero>RangedAttack, Q, E, RC and Shift, where the game has them) once per pawn, as
+               walking adds RBotRBMoveTo; with no attack of its own, a generic melee or ranged attack. */
+            static void *filled_for[8];
+            if (filled_for[i] != pawn)
             {
-                static const wchar_t *kinds[2] = { L"SpitfireGame.RBotRBRangedAttack", L"SpitfireGame.RBotRBMeleeAttack" };
-                void *get = find_func(bot, L"GetBotRB"), *add = find_func(bot, L"InitializeResponsiveBehavior");
-                for (int kk = 0; kk < 2 && !atk && add; kk++)
+                filled_for[i] = pawn;
+                static const char *heroes[][2] = { {"Ancestor","oziel"}, {"Apprentice","zoey"}, {"Bionka","bionka"}, {"BlackPaw","blackpaw"},
+                                                   {"Hogarth","hogarth"}, {"Ivy","ivy"}, {"Smolder","smolder"}, {"Warmage","warmage"} };
+                int hero = -1;
+                for (int k = 0; ra && k < ra->num && ra->data && hero < 0; k++)
                 {
-                    void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, kinds[kk], 0);
-                    if (!cls) continue;
-                    uint8_t q[64];
-                    if (get) { memset(q, 0, sizeof q); *(void **)q = cls; *(int32_t *)(q + 8) = -1; *(int32_t *)(q + 12) = -1;
-                               ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0); int o = fn_parm_off(get, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
-                    if (!atk) { memset(q, 0, sizeof q); *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
-                    if (atk && !looks_like_object((uint64_t)(uintptr_t)atk)) atk = 0;
-                    logf_("bots: bot %d had no attack behaviour; added %ls: %p", i, kinds[kk], atk);
+                    char cn[64]; class_name(((void **)ra->data)[k], cn, sizeof cn);
+                    for (int h = 0; h < 8; h++) if (!strncmp(cn + 6, heroes[h][0], strlen(heroes[h][0]))) hero = h;
                 }
+                if (hero < 0)
+                {
+                    char pa[64]; arch_name(pawn, pa, sizeof pa); for (char *c = pa; *c; c++) *c = (char)tolower(*c);
+                    for (int h = 0; h < 8; h++) if (strstr(pa, heroes[h][1]) || (h == 7 && strstr(pa, "maximilian"))) hero = h;
+                }
+                void *get = find_func(bot, L"GetBotRB"), *add = find_func(bot, L"InitializeResponsiveBehavior");
+                const char *suffix[5] = { "RangedAttack", "Q", "E", "RC", "Shift" };
+                char added[300] = ""; int al = 0;
+                for (int sfx = 0; hero >= 0 && add && sfx < 5; sfx++)
+                {
+                    wchar_t cnw[96]; swprintf(cnw, 96, L"SpitfireGame.RBotRB%hs%hs", heroes[hero][0], suffix[sfx]);
+                    void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, cnw, 0);
+                    if (!cls) continue;
+                    int have = 0;
+                    for (int k = 0; ra && k < ra->num && ra->data; k++) if (*(void **)((uint8_t *)((void **)ra->data)[k] + 0x50) == cls) have = 1;
+                    if (have) continue;
+                    uint8_t q[64] = {0}; *(void **)q = cls;
+                    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0);
+                    int o = fn_parm_off(add, L"ReturnValue"); void *nb = o >= 0 ? *(void **)(q + o) : 0;
+                    if (nb && looks_like_object((uint64_t)(uintptr_t)nb) && al < 260) al += snprintf(added + al, sizeof added - al, " %s%s", heroes[hero][0], suffix[sfx]);
+                    if (sfx == 0 && nb && looks_like_object((uint64_t)(uintptr_t)nb)) atk = nb;
+                }
+                if (!atk && add)
+                {
+                    int melee = hero == 2 || hero == 3 || hero == 4;   /* Bionka, Blackpaw, Hogarth */
+                    void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, melee ? L"SpitfireGame.RBotRBMeleeAttack" : L"SpitfireGame.RBotRBRangedAttack", 0);
+                    if (cls)
+                    {
+                        uint8_t q[64];
+                        if (get) { memset(q, 0, sizeof q); *(void **)q = cls; *(int32_t *)(q + 8) = -1; *(int32_t *)(q + 12) = -1;
+                                   ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0); int o = fn_parm_off(get, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
+                        if (!atk) { memset(q, 0, sizeof q); *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
+                        if (atk && !looks_like_object((uint64_t)(uintptr_t)atk)) atk = 0;
+                        if (atk && al < 260) al += snprintf(added + al, sizeof added - al, " generic %s", melee ? "MeleeAttack" : "RangedAttack");
+                    }
+                }
+                logf_("bots: bot %d is %s; added:%s", i, hero >= 0 ? heroes[hero][0] : "an unknown hero", al ? added : " nothing");
                 g_bot_added_atk[i] = atk;
                 if (atk) remember_name(atk, g_bot_added_atk_name[i]);
+                ra = orb > 0 ? (TArray *)((uint8_t *)bot + orb) : 0;   /* the list grew */
+                if (atk) { /* use the hero's own attack if it has one now */ }
+            }
+            for (int k = 0; !atk && ra && k < ra->num && ra->data; k++)
+            {
+                void *rb = ((void **)ra->data)[k]; char cn[64]; class_name(rb, cn, sizeof cn);
+                if (strstr(cn, "MeleeAttack") || strstr(cn, "RangedAttack") || strstr(cn, "PrimaryAttack")) atk = rb;
             }
             if (!atk && g_bot_added_atk[i] && still_there(g_bot_added_atk[i], g_bot_added_atk_name[i])) atk = g_bot_added_atk[i];
             void *fp = find_func(bot, L"SetFocalPoint");
@@ -2305,8 +2371,9 @@ static int bot_fight(int i, void *bot, void *pawn)
                     char cn[64]; class_name(rb, cn, sizeof cn);
                     if (!listed[i] && ll < (int)sizeof lst - 70) ll += snprintf(lst + ll, sizeof lst - ll, " %s", cn);
                     /* abilities: everything that isn't trap placing, chests, upgrades, movement, a role or an attack */
-                    static const char *chores[] = { "PlaceTrap", "PickUpChest", "ChooseWeaver", "DefaultBehavior", "Role", "MoveTo", "Hunt", "Attack" };
-                    int chore = 0; for (int c2 = 0; c2 < 8; c2++) if (strstr(cn, chores[c2])) chore = 1;
+                    static const char *chores[] = { "PlaceTrap", "PickUpChest", "ChooseWeaver", "DefaultBehavior", "Role", "MoveTo", "Hunt", "Attack",
+                                                    "Retreat", "Break", "Respond", "PathTo", "Neutral", "TouchVolume", "PlaceItem", "PlayWave", "Spawn" };
+                    int chore = 0; for (int c2 = 0; c2 < 17; c2++) if (strstr(cn, chores[c2])) chore = 1;
                     if (!chore && nab < 8) abs_[nab++] = rb;
                 }
                 if (!listed[i]++) logf_("bots: bot %d behaviours:%s", i, lst);
