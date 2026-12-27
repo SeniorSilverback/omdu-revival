@@ -3335,50 +3335,6 @@ static void peaks_write(void *glog)
     }
 }
 
-/* Diagnostic, in a joined game: the name fields of the bots' player entries and their text (the
-   nameplate shows "?INT?SpitfireGame.<name>..." for bots: which field it localizes, and how). */
-static void bot_name_scan(void)
-{
-    static ULONGLONG next; static int done;
-    if (done >= 2) return;
-    ULONGLONG now = GetTickCount64();
-    if (now < next) return;
-    next = now + 5000;
-    if (g_off_children < 0) { g_off_next = 0x60; g_off_children = 0xa8; }
-    for (int k = 0; k < 40; k++)
-    {
-        wchar_t nm[48]; swprintf(nm, 48, L"RPlayerReplicationInfo_%d", k);
-        void *pri = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-        if (!pri) continue;
-        uint8_t *info = *(uint8_t **)((uint8_t *)pri + OFF_ACTOR_WORLDINFO);
-        if (!info || info[OFF_WORLDINFO_NET_MODE] != 3) return;
-        int op = find_prop(pri, L"PlayerName"); if (op < 0) return;
-        wchar_t *w = *(wchar_t **)((uint8_t *)pri + op); int len = *(int32_t *)((uint8_t *)pri + op + 8);
-        if (!w || len < 4 || len > 80 || (wcsncmp(w, L"BotNames", 8) && wcsncmp(w, L"Bot ", 4))) continue;
-        done++;
-        logf_("names: %ls PlayerName '%ls'", nm, w);
-        void *cls = *(void **)((uint8_t *)pri + 0x50);
-        for (int depth = 0; cls && depth < 6; depth++)
-        {
-            void *f = *(void **)((uint8_t *)cls + g_off_children);
-            for (int n = 0; f && n < 300 && looks_like_object((uint64_t)(uintptr_t)f); n++)
-            {
-                char fn[64], fc[64]; obj_name(f, fn, sizeof fn); class_name(f, fc, sizeof fc);
-                if (strstr(fc, "Property") && (strstr(fn, "Name") || strstr(fn, "Locali") || strstr(fn, "Bot")))
-                {
-                    int off = *(int32_t *)((uint8_t *)f + 0x8c);
-                    if (strstr(fc, "Str")) { wchar_t *sv = *(wchar_t **)((uint8_t *)pri + off); int sl = *(int32_t *)((uint8_t *)pri + off + 8);
-                        logf_("names:   %s (%s) @%#x = '%ls'", fn, fc, off, sv && sl > 0 && sl < 200 ? sv : L""); }
-                    else logf_("names:   %s (%s) @%#x = %#x", fn, fc, off, *(uint32_t *)((uint8_t *)pri + off));
-                }
-                f = *(void **)((uint8_t *)f + g_off_next);
-            }
-            cls = *(void **)((uint8_t *)cls + 0x78);
-        }
-        if (done >= 2) return;
-    }
-}
-
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -3390,7 +3346,6 @@ static void hooked_engine_tick(void *loop)
     bots_check();
     bots_aim();
     peaks_check();
-    bot_name_scan();
     g_tick_tramp(loop);
 }
 static void install_rift_hud_watch(void)
