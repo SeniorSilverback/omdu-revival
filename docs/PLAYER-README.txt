@@ -282,7 +282,9 @@ Works:
   - Trap upgrades, parts and gibs.
   - Daily quests and the daily login calendar.
   - Endless mode with wave stars and milestone rewards; the weekly challenges in rotation.
-  - Achievements, title rewards, the post-match stats page and map leaderboards.
+  - Achievements (124 of the 137 are tracked; the hook counts kills, hits, damage, pickups,
+    ability uses and more in each match), title rewards, the post-match stats page and map
+    leaderboards.
   - Profile items (avatars, backgrounds, badges, titles): the Standard and starter ones are
     free; Premium and event ones come from the Grand Vanity Chest (half the time instead of a
     skin or dye); some titles are achievement rewards; community, staff and founder items are
@@ -304,6 +306,12 @@ Known limits:
   - Sabotage is new and in testing (see section 3). Leaving a Sabotage match counts as a loss.
   - Chaos Keys are not part of the daily login rewards.
   - Map leaderboards show only your own best score.
+  - 13 achievements aren't tracked yet (distances, some single-use and hero-specific ones,
+    resurrection scrolls, unstable rifts); they stay at 0. A few others count close to, but not
+    exactly, the original rule.
+  - Test bots ("bots" command) are for testing: only 8 heroes have bot behaviours in the game
+    (Oziel, Zoey, Bionka, Blackpaw, Hogarth, Ivy, Smolder, Maximilian), and they fight well below
+    a real player.
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.
