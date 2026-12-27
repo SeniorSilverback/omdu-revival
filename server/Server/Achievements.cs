@@ -126,7 +126,7 @@ public static class Achievements
         new(1061, H, "ico_ach_hogarth_passive", 50, Track.BestInMatch, "PeakBuffStacks", "Hogarth"),   // ANGRY! at once (hook: highest stack count on a HUD buff)
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
         new(1063, H, "ico_ach_blackpaw_passive", 1_000),   // Wound the Prey isn't one of the game's debuff types
-        new(1064, H, "ico_ach_blackpaw_secondary", 1_000),   // Pounce (double-tap Space) isn't in any counter the game reports
+        new(1064, H, "ico_ach_blackpaw_secondary", 1_000, Track.HeroLifetime, "Use_Weapon_Blackpaw_m1", "Blackpaw"),   // Pounce: his right click (38 uses in a test match)
         new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
