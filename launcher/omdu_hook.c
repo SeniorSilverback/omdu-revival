@@ -3008,6 +3008,16 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (!item) return;
     int p_item = fn_parm_off(place, L"curItemTrap"), p_loc = fn_parm_off(place, L"trapLocation"), p_ret = fn_parm_off(place, L"ReturnValue");
     if (p_item < 0 || p_loc < 0 || p_ret < 0) return;
+    /* not enough coin for this one: wait (a try now would burn its spots and widen the zone for nothing) */
+    {
+        void *ca = find_func(pawn, L"CanAffordTrap");
+        if (ca)
+        {
+            uint8_t q[32] = {0}; *(void **)q = item; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, ca, q, 0);
+            int o = fn_parm_off(ca, L"ReturnValue");
+            if (o >= 0 && !(*(uint32_t *)(q + o) & 1)) return;
+        }
+    }
     /* which surface: the trap template's PlaceFloor / PlaceWall / PlaceCeiling */
     int surface = 0;
     void *gt = find_func(rb, L"GetTrapTemplate");
@@ -3035,6 +3045,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     g_bot_has_goal[i] = 0;
     build_until[i] = tnow + 4000;
     memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]);   /* a new stop: every kind may try again */
+    g_ch_floor_next = 0;   /* and the zigzag's floor spots: ones still free take a trap now */
     for (int s2 = 1; s2 < 3; s2++) for (int g = 0; g < g_ngrids[s2] && g_ngrids[s2] > 0; g++) if (g_grids[s2][g].tries >= 8) g_grids[s2][g].tries = 4;
 build:
     if (g_has_kz && surface == 0)
