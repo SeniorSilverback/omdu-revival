@@ -200,7 +200,7 @@ public static class Achievements
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
         new(1132, H, "ico_ach_deadeye_use_dashA", 500),
         new(1133, H, "ico_ach_master_use_rift", 100),
-        new(1134, H, "ico_ach_master_chain_lightning", 2_500),
+        new(1134, H, "ico_ach_master_chain_lightning", 2_500, Track.HeroLifetime, "KillWith_Weapon_Cygnus_m1", "Cygnus"),   // Chain Lightning: his right click (kills by its jumps may show with no item and aren't counted)
         new(1135, H, "ico_ach_yilin_use_rc", 100),
         new(1136, H, "ico_ach_yilin_e_hits", 2_500),
         new(1137, H, "ico_ach_brass_rc_kills", 2_500, Track.HeroLifetime, "KillWith_Weapon_Brass_m1", "Brass"),   // Cannonball: her right click
