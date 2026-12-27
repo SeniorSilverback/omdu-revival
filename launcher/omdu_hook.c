@@ -1661,7 +1661,7 @@ static void bots_check(void)
     if (wave != g_bot_last_wave)
     {
         spawn_at = now + 15000;   /* then as soon as a warcamp is open */
-        round_coin = g_bot_last_wave < 0 ? 3000 : 1000 + 250 * wave;
+        round_coin = g_bot_last_wave < 0 ? 6000 : 2000 + 500 * wave;   /* bots hardly earn kill coin: enough to fill the kill zone */
         for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); memset(g_type_placed[i], 0, sizeof g_type_placed[i]); }
     }
     g_bot_last_wave = wave;
