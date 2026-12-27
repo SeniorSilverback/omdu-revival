@@ -92,10 +92,10 @@ public static class Achievements
         new(1026, H, "ico_ach_dobbin_coinbag", 1_000),
         new(1027, H, "ico_ach_midnight_prowl", 30),
         new(1028, H, "ico_ach_stinkeye_orbs", 250),
-        new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club)
+        new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
-        new(1032, K, "ico_ach_minion_hazards", 1_000, Track.Lifetime, "KillBy_RDamageVolume"),   // hazards: the game credits a hazard death to the last player who hit the minion
+        new(1032, K, "ico_ach_minion_hazards", 1_000, Track.Lifetime, "KillDmg_RDamageTypeDamageVolume"),   // any death by hazard damage, whatever pushed it in (a hero, a flip trap)
         new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "KillBy_RTrapEnvironment*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60),
@@ -127,7 +127,7 @@ public static class Achievements
         new(1062, H, "ico_ach_hogarth_damage_1m", 1_000_000, Track.BestInMatch, "DamageTaken", "Hogarth"),
         new(1063, H, "ico_ach_blackpaw_passive", 1_000),   // Wound the Prey isn't one of the game's debuff types
         new(1064, H, "ico_ach_blackpaw_secondary", 1_000),   // Pounce (double-tap Space) isn't in any counter the game reports
-        new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow)
+        new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
         new(1068, H, "ico_ach_smolder_e", 50_000),
@@ -163,7 +163,7 @@ public static class Achievements
         new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
         new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
         new(1101, I, "ico_ach_Rift_Points_Saved", 50),
-        new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Temper"),   // hazard kills as Temper (his knockback is Bull Rush)
+        new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Temper"),   // hazard kills as Temper (his knockback is Bull Rush); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1103, H, "ico_ach_Temper_Gain_Rage", 50, Track.HeroLifetime, "GenericResourceMaxed", "Temper"),   // max rage reached (hook: his rage bar, a generic resource, at its max)
         new(1125, I, "ico_ach_win_one_chaos_trial", 1, Track.ChaosWins),
         new(1126, I, "ico_ach_win_five_chaos_trialI", 5, Track.ChaosWins),
