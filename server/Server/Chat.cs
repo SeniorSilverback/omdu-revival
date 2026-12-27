@@ -94,6 +94,10 @@ public static class Chat
     {
         if (s.Account == null) return;
         Join(s, GlobalRoom, "Global");
+        // The release, in the Global chat for this player only, so anyone can see it at a glance.
+        BroadcastChatToRoom hello = Line(GlobalRoom, $"OMDU Revival {BuildInfo.Version} (type /version any time).");
+        hello.SenderName = "Server"; hello.GuildTag = ""; hello.GuildName = ""; hello.Level = 0;
+        _ = s.Connection.Send(Reply.Push(s, hello));
         ulong g = Guilds.IdOf(s.Account.Suid);
         if (g != 0) Join(s, GuildRoom(g), Guilds.NameOf(s.Account.Suid));
     }

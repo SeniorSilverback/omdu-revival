@@ -135,6 +135,10 @@ Sabotage (in testing):
   - Sabotage has had very little testing with real players yet.
 
 
+Which version you have: the game window's title ends in "OMDU Revival <version>", and the
+server says its version in the Global chat when you log in (or type /version in any chat).
+They should match; if the game's is older, run Install.bat again from the new release.
+
 4. WINDOWS DEFENDER
 -------------------
 
@@ -152,7 +156,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      D97E8417198B3D6C878D02C84FADE14ACC890C2EDB7C3B4A591E2AFBB3A4E3F1
+  x3daudio1_7.dll      D12380F7109689FFDA28F7A4B870BE2B588C180F151A339C8FD0BF2FF7C5EC39
   SpitfireOMDU64.exe   9DBEA591A1E6E12EA0B636DBCBE56C15CF67DA6871D97EA65382B9B51D9FB057
   SpitfireOMDU32.exe   8E1BDA745F9BEFF5A9B12CD2A2EC324FA7CC70B8A288DB9DCA9CD0ADABC3568F
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)

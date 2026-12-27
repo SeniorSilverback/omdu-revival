@@ -3740,11 +3740,20 @@ static void install_remote_rift_hud(void)
 
 /* The Sabotage test window (started with -omduclient) looks just like the host's game, so its
  * title says which one it is. */
+/* The game window's title shows the OMDU Revival version, so a player can check at a glance that the
+   game and the server (/version in chat) are on the same release. Raise with each release, with the
+   server's BuildInfo.Version. */
+#define OMDU_VERSION L"0.4.8"
+static int g_title_test;   /* the second game window of a Sabotage test */
 static BOOL CALLBACK title_one(HWND w, LPARAM lp)
 {
     DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER))
-    { SetWindowTextW(w, L"Orcs Must Die! Unchained - TEAM 2 (Sabotage test window)"); *(int *)lp = 1; }
+    {
+        SetWindowTextW(w, g_title_test ? L"Orcs Must Die! Unchained - TEAM 2 (Sabotage test window) - OMDU Revival " OMDU_VERSION
+                                       : L"Orcs Must Die! Unchained - OMDU Revival " OMDU_VERSION);
+        *(int *)lp = 1;
+    }
     return TRUE;
 }
 static DWORD WINAPI title_thread(LPVOID unused)
@@ -3831,10 +3840,10 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_par_file, sizeof g_par_file, "%s\\omdu_par.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
         if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
-        else if (wcsstr(GetCommandLineW(), L" -omduclient"))
+        else
         {
-            snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe);
-            CloseHandle(CreateThread(NULL, 0, title_thread, NULL, 0, NULL));
+            if (wcsstr(GetCommandLineW(), L" -omduclient")) { snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe); g_title_test = 1; }
+            CloseHandle(CreateThread(NULL, 0, title_thread, NULL, 0, NULL));   /* the version in the window title */
         }
         /* Keep logs from growing forever: past 2 MB the old one becomes <log>.old and a new one starts. */
         {

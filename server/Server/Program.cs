@@ -23,9 +23,9 @@ public static class Program
 
     public static async Task Main(string[] args)
     {
-        Console.Title = "OMDU Dashboard Server";
+        Console.Title = $"OMDU Dashboard Server {BuildInfo.Version}";
         Log.Init(Path.Combine(AppContext.BaseDirectory, "logs"));
-        Log.Info("OMDU Dashboard server emulator starting");
+        Log.Info($"OMDU Dashboard server emulator {BuildInfo.Version} starting");
         // Close any match servers still running when this server is closed.
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Dedicated.StopAll();
 

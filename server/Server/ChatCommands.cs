@@ -29,6 +29,7 @@ public static class ChatCommands
         "/unlockheroes <who> - unlock every hero for a player",
         "/bots <yours> [theirs] [difficulty 0-9] - test: bot players on your team and the other Sabotage team (0 = off)",
         "/banip <ip>; /unbanip <ip>; /bans - list bans   (<who> = account name or number)",
+        "/version - the server's OMDU Revival version (anyone can use this one)",
     };
 
     // Resets waiting for "/reset ... confirm": account -> (which reset, asked when).
@@ -37,6 +38,9 @@ public static class ChatCommands
     // Runs a command line for the current account (the session's). Returns the answer lines.
     public static List<string> Run(Session s, string line)
     {
+        // For everyone: which release the server runs (the game's own is in its window title).
+        if (line.Trim().Equals("/version", StringComparison.OrdinalIgnoreCase))
+            return new() { $"This server runs OMDU Revival {BuildInfo.Version}. Your game's version is in its window title." };
         var cfg = ServerConfig.Current.ChatCommands;
         if (!cfg.Enabled) return new() { "Chat commands are turned off on this server." };
         if (!IsAdmin(s.Account)) return new() { "Chat commands are for this server's admins only." };

@@ -107,3 +107,7 @@ copy of the game: `SpitfireGame.exe 127.0.0.1:7787?PlayerGUID=OMDU -seekfreeload
 - Hook: `OrcsMustDieUnchained\Binaries\Win64\omdu_hook.txt`.
 - Game: `Documents\My Games\Orcs Must Die Unchained\SpitfireGame\Logs\Launch.log`.
 - Dashboard: `...\Dashboard\Bin\SpitfireDashboard_Data\output_log.txt`.
+
+## Version number
+
+Each release has one version number, shown in the game window title (OMDU_VERSION in `launcher/omdu_hook.c`), the server window title, its log, the Global chat at login and the `/version` chat command (`server/Server/BuildInfo.cs`). Raise both before building a release.
