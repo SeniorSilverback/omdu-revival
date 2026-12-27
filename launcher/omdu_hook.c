@@ -2684,7 +2684,7 @@ static void find_forks(void)
         }
         if ((!found || t0 + 0.025f >= 0.97f) && run)
         {
-            if (g_nforks < MAX_FORKS)
+            if (g_nforks < MAX_FORKS && run_small >= 8)   /* a handful of strays isn't a second way */
             {
                 g_forks[g_nforks].lane = run_lane; g_forks[g_nforks].t = run_t + 0.0125f * run;
                 g_forks[g_nforks].lo = run_lo; g_forks[g_nforks].hi = run_hi;
@@ -2710,6 +2710,7 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
             float dx, dy; vec3 c0 = route_point(g_forks[f].lane, g_forks[f].t, &dx, &dy);
             float px = -dy, py = dx;   /* + side: left of the walking direction */
             int steps = (int)((g_forks[f].hi - g_forks[f].lo + 500.f) / 250.f) + 1; if (steps > 24) steps = 24;
+            for (int n = steps; n < 24; n++) g_fork_tried[f][r][n] = 1;   /* past the far wall: nothing to try */
             for (int n = 0; n < steps; n++)
             {
                 if (g_fork_tried[f][r][n]) continue;
