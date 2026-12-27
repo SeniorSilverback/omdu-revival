@@ -193,9 +193,6 @@ static const wchar_t *g_stats[] = {
     L"RPlayerReplicationInfo Owner", L"RPlayerReplicationInfo PlayerIndex",
     /* hero passives at the end (the peaks are written separately) */
     L"RPlayerReplicationInfo PassiveStacks", L"RPlayerReplicationInfo AncestorSoulCount", L"RPlayerReplicationInfo PassiveStackInfos",
-    /* the game's own achievement counters (the server lists feattasks.* in each character section;
-       RSingletonManager.TaskTracker keeps one RTaskActive per player and task) */
-    L"RTaskActive TaskProto", L"RTaskActive PlayerIndex", L"RTaskActive CurrentValue",
 };
 
 /* What the game's own FLUSHLOG does: GLog->FlushThreadedLogs(), GLog->Flush() (vtable +0x38 and
@@ -212,6 +209,7 @@ static void glog_flush(void)
 static volatile LONG g_stats_written;   /* set once the end-of-match stats are in the log */
 static void kills_write(void *glog);    /* the kill tally (below), written with the stats */
 static void peaks_write(void *glog);    /* highest passive stacks and souls (below) */
+static void tasks_write(void *glog);    /* the game's achievement counters (below) */
 
 static void hooked_flush_network_log(void *world_info)
 {
@@ -230,6 +228,7 @@ static void hooked_flush_network_log(void *world_info)
         }
         kills_write(glog);
         peaks_write(glog);
+        tasks_write(glog);
         logf(glog, L"OMDU-STATS-END");
         glog_flush();   /* on disk now, so the launcher can report the result before the game closes */
         InterlockedExchange(&g_stats_written, 1);
@@ -1460,64 +1459,6 @@ static int g_bot_trap_tick[8], g_trap_tries[8], g_trap_fails[8][16], g_type_plac
 static char g_bot_cards[128][64];
 static int g_bot_ncards, g_off_wavecount = -1, g_bot_last_wave = -1;
 
-/* Behaviours the game has but never gives a hero bot: only 15 of the 39 hero abilities name their
- * bot behaviour (RActivatableController.ResponsiveBehaviorClass). RBotController.
- * InitializeResponsiveBehavior takes a class, so each missing one is added by class (found by DK,
- * OMDU World docs/BOT_AI_AND_ROLES). One the bot already has (GetBotRB finds it) is left alone.
- * Only concrete classes may go here: making an abstract one (RBotRBRespondToEnemy, RBotRBPrimary
- * Attack) is a fatal error that takes the match server down. All of these are concrete (ClassFlags
- * bit 0 clear in SpitfireGame.upk). */
-static int fn_parm_off(void *fn, const wchar_t *name);
-static void bot_add_behaviours(const wchar_t *nm, void *bot, void *pawn)
-{
-    static const struct { const char *hero; const wchar_t *cls[4]; } per[] = {
-        { "Smolder",   { L"RBotRBSmolderQ", L"RBotRBSmolderE", L"RBotRBSmolderPassive" } },
-        { "Hogarth",   { L"RBotRBHogarthRC", L"RBotRBHogarthShieldHeroesQ" } },
-        { "Sorceress", { L"RBotRBSorceressQ", L"RBotRBSorceressE" } },
-        { "Bionka",    { L"RBotRBBionkaE", L"RBotRBBionkaShift", L"RBotRBBionkaRC", L"RBotRBBionkaQ" } },
-        { "Ivy",       { L"RBotRBIvyRC", L"RBotRBIvyQ", L"RBotRBIvyE" } },
-        { "Warmage",   { L"RBotRBWarmageDamageReflect", L"RBotRBWarmageShockBolt", L"RBotRBWarmageRC" } },
-        { "Blackpaw",  { L"RBotRBBlackPawQ", L"RBotRBBlackPawE", L"RBotRBBlackPawRC" } },
-        { "Bloodspike",{ L"RBotRBBloodspikeQ", L"RBotRBBloodspikeE", L"RBotRBBloodspikeRC" } },
-        { "Zoey",      { L"RBotRBApprenticeQ", L"RBotRBApprenticeE", L"RBotRBApprenticeRC", L"RBotRBApprenticeShift" } },
-        { "Oziel",     { L"RBotRBAncestorQ", L"RBotRBAncestorE", L"RBotRBAncestorRC", L"RBotRBAncestorShift" } },
-    };
-    void *add = find_func(bot, L"InitializeResponsiveBehavior"), *get = find_func(bot, L"GetBotRB");
-    if (!add) return;
-    char arch[96] = "";
-    int oa = find_prop(pawn, L"ObjectArchetype");
-    if (oa > 0) safe_obj_name(*(uint64_t *)((uint8_t *)pawn + oa), arch, sizeof arch);
-    const wchar_t *list[8]; int n = 0;
-    for (size_t h = 0; h < sizeof per / sizeof per[0]; h++)
-        if (strstr(arch, per[h].hero))
-            for (int k = 0; k < 4 && per[h].cls[k]; k++) list[n++] = per[h].cls[k];
-    char added[256] = ""; int nadd = 0, nhad = 0;
-    for (int k = 0; k < n; k++)
-    {
-        wchar_t full[96]; swprintf(full, 96, L"SpitfireGame.%ls", list[k]);
-        void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, full, 0);
-        if (!cls) { logf_("bots: %ls: no class %ls", nm, list[k]); continue; }
-        uint8_t q[64] = {0};
-        if (get)
-        {
-            *(void **)q = cls; *(int32_t *)(q + 8) = -1; *(int32_t *)(q + 12) = -1;
-            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0);
-            int o = fn_parm_off(get, L"ReturnValue");
-            if (o >= 0 && *(void **)(q + o)) { nhad++; continue; }
-        }
-        memset(q, 0, sizeof q); *(void **)q = cls;
-        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0);
-        int o = fn_parm_off(add, L"ReturnValue");
-        if (o >= 0 && *(void **)(q + o))
-        {
-            nadd++;
-            size_t len = strlen(added);
-            snprintf(added + len, sizeof added - len, "%s%ls", len ? ", " : "", list[k] + 6);
-        }
-    }
-    logf_("bots: %ls (%s): added %d behaviour(s) [%s], %d it already had", nm, arch[0] ? arch : "?", nadd, added, nhad);
-}
-
 static void bots_setup(void *gri)
 {
     uint8_t *info = *(uint8_t **)((uint8_t *)gri + OFF_ACTOR_WORLDINFO);
@@ -1818,7 +1759,6 @@ static void bots_check(void)
         memcpy(parms, &pawn, sizeof pawn);
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fn, parms, 0);
         logf_("bots: %ls got its hero behaviours", nm);
-        bot_add_behaviours(nm, bot, pawn);
         /* Which skill the game gave it ([SpitfireGame.RServerManager] BotDifficulty picks an
            RBotDifficultySettings): whatever difficulty fields the controller has, logged once. */
         {
@@ -3399,6 +3339,32 @@ static void peaks_check(void)
         if (so > g_peaks[k].souls) g_peaks[k].souls = so;
 
     }
+}
+
+/* The game's own achievement counters: the server lists feattasks.* in each player's character
+ * section, and RSingletonManager.TaskTracker keeps one RTaskActive per player and task (made in
+ * the transient package, numbered from 0). GETALL prints the TaskProto struct empty, so each is
+ * read here: "OMDU-TASK <PlayerIndex>|<task name> = <value>". RTaskInfo holds only TaskTemplate
+ * (the feattasks RTask), so the template is the struct's first 8 bytes. */
+static void tasks_write(void *glog)
+{
+    logf_t logf = (logf_t)(g_base + RVA_LOGF);
+    int o_proto = -1, o_idx = -1, o_val = -1, n = 0, miss = 0;
+    for (int k = 0; k < 2000 && miss < 50; k++)
+    {
+        wchar_t nm[32]; swprintf(nm, 32, L"RTaskActive_%d", k);
+        void *t = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!t) { miss++; continue; }
+        miss = 0;
+        if (o_proto < 0) { o_proto = find_prop(t, L"TaskProto"); o_idx = find_prop(t, L"PlayerIndex"); o_val = find_prop(t, L"CurrentValue"); }
+        if (o_proto < 0 || o_idx < 0 || o_val < 0) { logf_("tasks: RTaskActive fields not found"); return; }
+        float v = *(float *)((uint8_t *)t + o_val);
+        int pi = *(int32_t *)((uint8_t *)t + o_idx);
+        char tn[96] = "-";
+        safe_obj_name(*(uint64_t *)((uint8_t *)t + o_proto), tn, sizeof tn);
+        if (v > 0.f) { wchar_t line[160]; swprintf(line, 160, L"OMDU-TASK %d|%hs = %.2f", pi, tn, v); logf(glog, L"%s", line); n++; }
+    }
+    logf_("tasks: %d achievement counters above 0 written", n);
 }
 
 static void peaks_write(void *glog)

@@ -58,6 +58,7 @@ public sealed class MatchLog
     // The hook's other per-player counters: "OMDU-STAT <player>|<key> = n" (Pickup_<class>, PickupArch_<archetype>).
     static readonly Regex StatLine = new(@"OMDU-STAT (RPlayerReplicationInfo_\d+)\|([\w.]+) = (\d+)", RegexOptions.Compiled);
     static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*)(?:\|(-?\d+))?(?:\|([\w.-]*))? = (\d+)", RegexOptions.Compiled);
+    static readonly Regex TaskLine = new(@"OMDU-TASK (-?\d+)\|(\w+) = ([\d.]+)", RegexOptions.Compiled);
     static readonly Regex Getall = new(@"\d+\) \S+ (\S+) = (.*?)\r?$", RegexOptions.Compiled);
     static readonly Regex Hero = new(@":PersistentLevel\.(RPawnPlayer_\d+)\.(\w+) =(.*?)\r?$", RegexOptions.Compiled);
 
@@ -116,7 +117,6 @@ public sealed class MatchLog
         int stop = begin >= 0 ? Array.FindIndex(lines, begin, l => l.Contains("OMDU-STATS-END")) : -1;
         if (stop < 0) stop = lines.Length;
         var byObject = new Dictionary<string, Player>();
-        var tasks = new Dictionary<string, (string Name, int Index, double Value)>();
         for (int i = Math.Max(begin, 0); begin >= 0 && i < stop; i++)
         {
             Match m = Getall.Match(lines[i]);
@@ -135,24 +135,19 @@ public sealed class MatchLog
             }
             else if (obj.StartsWith("RGameReplicationInfo_", StringComparison.Ordinal) && Number(value) is double g)
                 r.Game.Values[prop] = g;
-            else if (obj.StartsWith("RTaskActive_", StringComparison.Ordinal))
-            {
-                if (!tasks.TryGetValue(obj, out var t)) t = (Name: "", Index: -1, Value: 0.0);
-                if (prop == "TaskProto" && Regex.Match(value, @"feattasks\.(\w+)") is { Success: true } tm) t.Name = tm.Groups[1].Value;
-                else if (prop == "PlayerIndex" && int.TryParse(value, out int ti)) t.Index = ti;
-                else if (prop == "CurrentValue" && Number(value) is double tv) t.Value = tv;
-                tasks[obj] = t;
-            }
         }
 
-        // ---- the game's achievement counters (FeatTasks): each RTaskActive belongs to the player
-        // with its PlayerIndex; kept as Task_<template name>.
-        foreach (var (name, index, value) in tasks.Values)
+        // ---- the game's achievement counters (FeatTasks): "OMDU-TASK <PlayerIndex>|<task> = value" from
+        // the hook; each belongs to the player with that PlayerIndex, kept as Task_<task>.
+        for (int i = Math.Max(begin, 0); begin >= 0 && i < stop; i++)
         {
-            if (name == "" || index < 0 || value <= 0) continue;
+            Match tm = TaskLine.Match(lines[i]);
+            if (!tm.Success) continue;
+            int index = int.Parse(tm.Groups[1].Value, CultureInfo.InvariantCulture);
+            double value = double.Parse(tm.Groups[3].Value, CultureInfo.InvariantCulture);
             Player tp = r.Players.FirstOrDefault(x => x.Stats.Values.TryGetValue("PlayerIndex", out double pi) && (int)pi == index);
-            if (tp == null) continue;
-            string key = "Task_" + name;
+            if (tp == null || value <= 0) continue;
+            string key = "Task_" + tm.Groups[2].Value;
             tp.Stats.Values[key] = tp.Stats.Values.GetValueOrDefault(key) + value;
         }
 
