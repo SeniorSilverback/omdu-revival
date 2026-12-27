@@ -152,7 +152,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      9DB3619D6615E3927AC2BDCD083D9FCD87B2FE86D363CB546CE99A720B0FB3F7
+  x3daudio1_7.dll      A7B7BE8FE4B6EF0096BDE2FD9418245134D3DC27C5A06630B93911ABA8F2595C
   SpitfireOMDU64.exe   9DBEA591A1E6E12EA0B636DBCBE56C15CF67DA6871D97EA65382B9B51D9FB057
   SpitfireOMDU32.exe   8E1BDA745F9BEFF5A9B12CD2A2EC324FA7CC70B8A288DB9DCA9CD0ADABC3568F
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -192,8 +192,9 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   unlockheroes <name or number>   unlock every hero for a player
   resetachievement <id> <name or number>   clear one achievement's progress for a player
   bots <yours> [theirs] [skill]   test: bot players in the next matches, on your team and the
-                                  other Sabotage team, at the game's bot difficulty 0-9
-                                  (default 1; bots 0 = off; experimental)
+                                  other Sabotage team, at difficulty 0-9: the bots' build coin
+                                  x(0.5 + 0.5 x difficulty), so 1 normal, 2 x1.5, 4 x2.5
+                                  (default 2, kept until changed; bots 0 = off; experimental)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account

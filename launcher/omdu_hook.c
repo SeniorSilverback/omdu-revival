@@ -1641,6 +1641,19 @@ static void bot_give_coin(void *bot, int amount)
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pri, fn, q, 0);
 }
 
+/* The bot difficulty the server asked for (omdu_botskill.txt, the "bots" command's last number, 0-9):
+   it sets the bots' build coin, x (0.5 + 0.5 x difficulty): 0 half, 1 normal, 2 x1.5, 3 double ... */
+static int bot_skill(void)
+{
+    static int skill = -2;
+    if (skill != -2) return skill;
+    char sf[MAX_PATH]; snprintf(sf, sizeof sf, "%s", g_sab_file); char *sl = strrchr(sf, '\\');
+    if (sl) snprintf(sl, sf + sizeof sf - sl, "\\omdu_botskill.txt");
+    FILE *f = fopen(sf, "r"); skill = 1;
+    if (f) { if (fscanf(f, "%d", &skill) != 1 || skill < 0 || skill > 9) skill = 1; fclose(f); }
+    logf_("bots: difficulty %d, build coin x%.1f", skill, 0.5f + 0.5f * skill);
+    return skill;
+}
 static void bot_place_trap(int i, void *bot, void *pawn);
 static void bot_place_guardian(int i, void *bot);
 static int bot_fight(int i, void *bot, void *pawn);
@@ -1661,7 +1674,7 @@ static void bots_check(void)
     if (wave != g_bot_last_wave)
     {
         spawn_at = now + 15000;   /* then as soon as a warcamp is open */
-        round_coin = g_bot_last_wave < 0 ? 6000 : 2000 + 500 * wave;   /* bots hardly earn kill coin: enough to fill the kill zone */
+        round_coin = (int)((g_bot_last_wave < 0 ? 6000 : 2000 + 500 * wave) * (0.5f + 0.5f * bot_skill()));   /* bots hardly earn kill coin: enough to fill the kill zone */
         for (int i = 0; i < 8; i++) { g_trap_tries[i] = 0; memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]); memset(g_type_placed[i], 0, sizeof g_type_placed[i]); }
     }
     g_bot_last_wave = wave;

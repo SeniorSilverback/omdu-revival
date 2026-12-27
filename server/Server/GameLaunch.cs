@@ -152,7 +152,7 @@ public static class GameLaunch
     public static int TestBots, TestBotsTheirs;
     // The game's bot skill ([SpitfireGame.RServerManager] BotDifficulty; the game picks its
     // RBotDifficultySettings by it). Unset in the game's own config, so 0; DK's OMDUWorld ran bots at 1.
-    public static int BotDifficulty = 1;
+    public static int BotDifficulty = 2;
     // Heroes with bot behaviours in the game (Oziel is "Ancestor", Zoey "Apprentice", Maximilian "Warmage").
     static readonly string[] BotHeroes = { "Oziel", "Zoey", "Bionka", "Blackpaw", "Hogarth", "Ivy", "Smolder", "Maximilian" };
     private static readonly List<string> BotIds = new();
