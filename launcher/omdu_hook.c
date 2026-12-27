@@ -380,6 +380,8 @@ static int g_ending_nvts;
 #define RVA_PAWN_PLAYER_VTABLE    0x1f99160  /* ARPawnPlayer's vtable: every hero has it */
 #define OFF_KEYSTONE_PROTO_MODS   0xa4       /* URKeystoneManager::ProtoModifiers (TArray) */
 #define KAT_PAWN_SPAWNED          1
+/* The game's broadcast events (ESN_*, in the order the exe lists them; ESN_PawnSpawned = 1 above). */
+#define ESN_PICKUP_PICKED_UP      45
 #define MAX_CHAOS_MODS            16
 typedef void *(*load_package_t)(void *outer, const wchar_t *name, uint32_t flags);
 typedef void *(*find_object_t)(void *cls, void *outer, const wchar_t *name, uint32_t exact);
@@ -397,8 +399,10 @@ static uint8_t *g_fire_tramp;
 static int is_hero(void *actor) { return *(uintptr_t *)actor == g_base + RVA_PAWN_PLAYER_VTABLE; }
 
 /* Remember the first hero spawn that happens before the modifiers are set; always pass it on. */
+static void on_pickup(void *pickup, void *data);
 static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
 {
+    if (id == ESN_PICKUP_PICKED_UP && actor) on_pickup(actor, data);
     if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
     {
         g_early_hero = actor;
@@ -898,6 +902,48 @@ static void arch_name(void *obj, char *out, size_t n)
     if (strncmp(nm, "Default__", 9)) snprintf(out, n, "%s", nm);
 }
 
+/* Other per-player counters for the server ("OMDU-STAT <player>|<key> = n", written with the stats):
+   Pickup_<class> and PickupArch_<archetype> for now. */
+#define MAX_STAT_KEYS 200
+static struct { char key[200]; int n; } g_statkv[MAX_STAT_KEYS];
+static int g_nstatkv;
+static void stat_count(const char *pri, const char *key, int n)
+{
+    char k[200]; snprintf(k, sizeof k, "%s|%s", pri, key);
+    for (int i = 0; i < g_nstatkv; i++) if (!strcmp(g_statkv[i].key, k)) { g_statkv[i].n += n; return; }
+    if (g_nstatkv >= MAX_STAT_KEYS) return;
+    snprintf(g_statkv[g_nstatkv].key, sizeof g_statkv[0].key, "%s", k);
+    g_statkv[g_nstatkv++].n = n;
+}
+
+static void safe_obj_name(uint64_t raw, char *out, size_t n);
+/* A pickup was picked up (ESN_PickupPickedUp: the pickup actor, and data, which should be who took it).
+   Counted for that player as Pickup_<class> and PickupArch_<archetype>; the first ones are logged in
+   full to see what each pickup and data are. */
+static void on_pickup(void *pickup, void *data)
+{
+    static int logged;
+    if (g_stats_written) return;
+    char pc[64], pa[64], dn[64] = "-", dc[64] = "-", pri[64] = "-";
+    class_name(pickup, pc, sizeof pc); arch_name(pickup, pa, sizeof pa);
+    safe_obj_name((uint64_t)(uintptr_t)data, dn, sizeof dn);
+    if (strcmp(dn, "-")) safe_obj_name(*(uint64_t *)((uint8_t *)data + 0x50), dc, sizeof dc);   /* its class, checked too */
+    /* who took it: data if it is a pawn (its player info), else the pickup's Instigator */
+    void *taker = strstr(dc, "Pawn") ? data : 0;
+    if (!taker) { int oi = find_prop(pickup, L"Instigator"); if (oi > 0) taker = *(void **)((uint8_t *)pickup + oi); }
+    if (taker)
+    {
+        int op = find_prop(taker, L"PlayerReplicationInfo");
+        void *r = op > 0 ? *(void **)((uint8_t *)taker + op) : 0;
+        if (r) obj_name(r, pri, sizeof pri);
+    }
+    if (logged++ < 12) logf_("pickup: %s (%s), data %s (%s), taken by %s", pc, pa, dn, dc, pri);
+    if (strncmp(pri, "RPlayerReplicationInfo_", 23)) return;
+    char k[120];
+    snprintf(k, sizeof k, "Pickup_%s", pc); stat_count(pri, k, 1);
+    if (strcmp(pa, "-")) { snprintf(k, sizeof k, "PickupArch_%s", pa); stat_count(pri, k, 1); }
+}
+
 static void kill_count(const char *key)
 {
     g_kill_total++;
@@ -1008,15 +1054,21 @@ static void save_walk_file(void);
 static void kills_write(void *glog)
 {
     save_walk_file();
-    if (!g_oke_orig) return;
     logf_t logf = (logf_t)(g_base + RVA_LOGF);
-    for (int i = 0; i < g_nkills; i++)
+    for (int i = 0; g_oke_orig && i < g_nkills; i++)
     {
         wchar_t line[340];
         swprintf(line, 340, L"OMDU-KILL %hs = %d", g_kills[i].key, g_kills[i].n);
         logf(glog, L"%s", line);
     }
     logf_("kills: %d counted in %d groups%s", g_kill_total, g_nkills, g_kill_dropped ? " (some groups dropped)" : "");
+    for (int i = 0; i < g_nstatkv; i++)
+    {
+        wchar_t line[260];
+        swprintf(line, 260, L"OMDU-STAT %hs = %d", g_statkv[i].key, g_statkv[i].n);
+        logf(glog, L"%s", line);
+    }
+    if (g_nstatkv) logf_("stats: %d other counters written", g_nstatkv);
 }
 
 /* ---- Test bots (the server's "bots" command writes DebugBotPlayerIDs, and the game spawns them).

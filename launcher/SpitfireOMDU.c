@@ -202,6 +202,22 @@ static void kill_add(int pri, const char *prefix, const char *v, size_t vlen, lo
     g_killkv[g_nkillkv].pri = pri; snprintf(g_killkv[g_nkillkv].key, sizeof g_killkv[0].key, "%s", key); g_killkv[g_nkillkv++].n = n;
 }
 
+/* The hook's other counters: "OMDU-STAT <player>|<key> = n" (Pickup_<class>, ...), added as they are. */
+static void read_stat_line(const char *l, const char *nl)
+{
+    const char *k = strstr(l, "OMDU-STAT ");
+    if (!k || (nl && k > nl)) return;
+    k += 10;
+    const char *bar = strchr(k, '|'), *eq = strstr(k, " = ");
+    if (!bar || !eq || bar > eq || (nl && eq > nl)) return;
+    char obj[48]; snprintf(obj, sizeof obj, "%.*s", (int)(bar - k), k);
+    long n = strtol(eq + 3, NULL, 10);
+    if (strncmp(obj, "RPlayerReplicationInfo_", 23) || n <= 0) return;
+    int pri = pri_index(obj);
+    if (pri < 0) return;
+    kill_add(pri, "", bar + 1, (size_t)(eq - bar - 1), n);
+}
+
 static void read_kill_line(const char *l, const char *nl)
 {
     const char *k = strstr(l, "OMDU-KILL ");
@@ -255,6 +271,7 @@ static void read_stats_block(const char *buf)
         const char *nl = strchr(l, '\n');
         char objname[64], propname[64], value[160];
         read_kill_line(l, nl);
+        read_stat_line(l, nl);
         if (!split_line(l, nl, objname, propname, value, sizeof value)) continue;
         int isPri = strncmp(objname, "RPlayerReplicationInfo_", 23) == 0, isGri = strncmp(objname, "RGameReplicationInfo_", 21) == 0;
         if (!isPri && !isGri) continue;

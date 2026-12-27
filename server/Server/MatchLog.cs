@@ -55,6 +55,8 @@ public sealed class MatchLog
     }
 
     static readonly string[] DebuffNames = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
+    // The hook's other per-player counters: "OMDU-STAT <player>|<key> = n" (Pickup_<class>, PickupArch_<archetype>).
+    static readonly Regex StatLine = new(@"OMDU-STAT (RPlayerReplicationInfo_\d+)\|([\w.]+) = (\d+)", RegexOptions.Compiled);
     static readonly Regex KillLine = new(@"OMDU-KILL (RPlayerReplicationInfo_\d+)\|([\w.]*)\|([\w.-]*)\|([\w.]*)\|([\w.]*)\|([\w.-]*)(?:\|(-?\d+))?(?:\|([\w.-]*))? = (\d+)", RegexOptions.Compiled);
     static readonly Regex Getall = new(@"\d+\) \S+ (\S+) = (.*?)\r?$", RegexOptions.Compiled);
     static readonly Regex Hero = new(@":PersistentLevel\.(RPawnPlayer_\d+)\.(\w+) =(.*?)\r?$", RegexOptions.Compiled);
@@ -139,6 +141,14 @@ public sealed class MatchLog
         // KillBy_<source class>, KillByArch_<source archetype> and KillSt_<debuff> (achievements match on these).
         for (int i = Math.Max(begin, 0); begin >= 0 && i < stop; i++)
         {
+            Match st = StatLine.Match(lines[i]);
+            if (st.Success)
+            {
+                if (!byObject.TryGetValue(st.Groups[1].Value, out Player sp)) { byObject[st.Groups[1].Value] = sp = new Player { Object = st.Groups[1].Value }; r.Players.Add(sp); }
+                string sk = st.Groups[2].Value;
+                sp.Stats.Values[sk] = sp.Stats.Values.GetValueOrDefault(sk) + double.Parse(st.Groups[3].Value, CultureInfo.InvariantCulture);
+                continue;
+            }
             Match k = KillLine.Match(lines[i]);
             if (!k.Success) continue;
             string obj = k.Groups[1].Value;
