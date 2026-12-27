@@ -2874,7 +2874,16 @@ static void channel_setup(void)
    the floor traps between the rows. Only built where both walls are known (a wrong wall could
    close the way, and then they break barricades instead). */
 #define ZZ_ROWS 3
-static unsigned char g_row_ok[ZZ_ROWS] = { 1, 1, 1 }; static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
+static unsigned char g_row_ok[ZZ_ROWS] = { 1, 1, 1 }, g_row_flip[ZZ_ROWS]; static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
+/* whether row r's gap is at its + (left) wall: rows alternate, unless flipped to where minions walk */
+static int row_gap_left(int r) { return ((r & 1) != 0) ^ g_row_flip[r]; }
+/* walked spots near a point (where minions have actually gone) */
+static int walked_near(vec3 c, float rad)
+{
+    int n = 0;
+    for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - c.x, dy = g_spots[k].y - c.y; if (dx * dx + dy * dy < rad * rad && fabsf(g_spots[k].z - c.z) < 300.f) n++; }
+    return n;
+}
 /* One row's own walls: the wall grids level with it (within 400 along). A row out in a room
    beyond the narrow part has its walls far apart (or none found): a row there only partly closes
    the room, with ways round both ends, so it is left out. */
@@ -2902,7 +2911,19 @@ static int spot_free(vec3 c)
 }
 /* A row's real opening, from the game itself: barricade middles every 250 across the row; the
    free run around the minions' line is the floor between the walls. 1 with its two end middles. */
+static int row_opening1(float along, float *lo, float *hi);
+/* The opening a whole row has to fill: a barricade is 500 deep, so the floor must be free at the
+   row's front, middle and back; the opening is where all three are free. A row across a doorway
+   would otherwise see the room's floor past the door frame and put its gap behind the frame, out
+   of the minions' way (the way then closed). */
 static int row_opening(float along, float *lo, float *hi)
+{
+    float l0, h0, l1, h1, l2, h2;
+    if (!row_opening1(along - 250.f, &l0, &h0) || !row_opening1(along, &l1, &h1) || !row_opening1(along + 250.f, &l2, &h2)) return 0;
+    *lo = fmaxf(l0, fmaxf(l1, l2)); *hi = fminf(h0, fminf(h1, h2));
+    return *hi > *lo;
+}
+static int row_opening1(float along, float *lo, float *hi)
 {
     float px = -g_kz_dy, py = g_kz_dx;
     int free_[25]; int any = 0;
@@ -2971,6 +2992,22 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             }
             else row_ok[r] = 0;
         }
+        /* each row's gap goes where minions have walked: a gap no minion reaches (behind a door
+           frame, in a dead corner) closes the way. With no walked spot at either end, no row. */
+        for (int r = 0; r < ZZ_ROWS; r++)
+        {
+            if (!row_ok[r]) continue;
+            float along = -1000.f + 1000.f * r;
+            vec3 cl = g_kz, cr = g_kz;
+            cl.x += g_kz_dx * along + px * (row_l[r] - 250.f); cl.y += g_kz_dy * along + py * (row_l[r] - 250.f);
+            cr.x += g_kz_dx * along + px * (row_r[r] + 250.f); cr.y += g_kz_dy * along + py * (row_r[r] + 250.f);
+            int nl = walked_near(cl, 450.f), nr = walked_near(cr, 450.f);
+            int want_left = (r & 1) != 0;
+            if (want_left && !nl && nr) g_row_flip[r] = 1;
+            else if (!want_left && !nr && nl) g_row_flip[r] = 1;
+            else if (!nl && !nr && g_nspots > 50) { row_ok[r] = 0; if (row_exact[r]) exact_ok--; }
+            logf_("bots: zigzag row %d: %d / %d walked spots at its ends%s", r, nl, nr, !row_ok[r] ? ": no way through seen, left out" : g_row_flip[r] ? ": gap moved to the other end" : "");
+        }
         if (exact_ok && !g_ch_ok)
         {
             /* the corridor's walls for the floor traps between the rows: the narrowest row's */
@@ -3001,7 +3038,7 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             }
         }
         if (!row_ok[r]) continue;
-        float from = r & 1 ? row_r[r] : row_l[r], to = r & 1 ? row_l[r] : row_r[r], step = from > to ? -500.f : 500.f;
+        float from = row_gap_left(r) ? row_r[r] : row_l[r], to = row_gap_left(r) ? row_l[r] : row_r[r], step = from > to ? -500.f : 500.f;
         /* the wall spots only tell roughly where the wall is: a row's starting end may have floor past
            it (a gap there makes two ways through). Try barricades further out on that side, until
            one doesn't fit: that is the wall. */
@@ -3053,7 +3090,7 @@ static int channel_floor_spot(vec3 *v)
         if (q < ZZ_ROWS)
         {
             if (!g_row_ok[q] || !g_row_l[q]) { if (g_row_ok[q]) { along = -1000.f + 1000.f * q; float to = q & 1 ? g_ch_wl : g_ch_wr; side = to + (to > 0 ? -250.f : 250.f); } else return channel_floor_spot(v); }
-            else { along = -1000.f + 1000.f * q; float to = q & 1 ? g_row_l[q] : g_row_r[q]; side = to + (to > 0 ? -250.f : 250.f); }
+            else { along = -1000.f + 1000.f * q; int gl = row_gap_left(q); float to = gl ? g_row_l[q] : g_row_r[q]; side = to + (gl ? -250.f : 250.f); }
         }
         else
         {
@@ -3093,7 +3130,7 @@ static int wall_blocked(vec3 g, int t)
     for (int r = 0; r < ZZ_ROWS; r++)
     {
         if (!g_row_ok[r] || fabsf(along - (-1000.f + 1000.f * r)) > 450.f) continue;
-        int from_left = !(r & 1);   /* even rows start at the + (left) wall */
+        int from_left = !row_gap_left(r);   /* the barricades start at the wall opposite the gap */
         if ((side > 0) == from_left) return 1;
     }
     return 0;
