@@ -2878,6 +2878,52 @@ static unsigned char g_row_ok[ZZ_ROWS] = { 1, 1, 1 }; static float g_row_l[ZZ_RO
 /* One row's own walls: the wall grids level with it (within 400 along). A row out in a room
    beyond the narrow part has its walls far apart (or none found): a row there only partly closes
    the room, with ways round both ends, so it is left out. */
+static void *g_last_tmpl;   /* the trap template of the kind being placed (GetTrapTemplate) */
+/* Whether the game would take this trap here, without placing it: RTrapGridManager.GetTrapPlacement
+   (placing False) answers TPP_None (0) for a free spot, else the problem (a wall, no floor, ...). */
+static int spot_free(vec3 c)
+{
+    static void *mgr, *fn; static int o_t = -2, o_pl, o_pos, o_team, o_ret;
+    if (o_t == -2)
+    {
+        mgr = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RTrapGridManager_0", 0);
+        fn = mgr ? find_func(mgr, L"GetTrapPlacement") : 0;
+        o_t = fn ? fn_parm_off(fn, L"trapTemplateInfo") : -1;
+        o_pl = fn ? fn_parm_off(fn, L"placing") : -1; o_pos = fn ? fn_parm_off(fn, L"trapPos") : -1;
+        o_team = fn ? fn_parm_off(fn, L"trapGridTeam") : -1; o_ret = fn ? fn_parm_off(fn, L"ReturnValue") : -1;
+        logf_("bots: placement check %s (template@%d placing@%d pos@%d team@%d ret@%d)", o_t >= 0 && o_pos >= 0 && o_ret >= 0 ? "found" : "not found", o_t, o_pl, o_pos, o_team, o_ret);
+    }
+    if (o_t < 0 || o_pos < 0 || o_ret < 0 || !g_last_tmpl) return -1;
+    uint8_t q[256] = {0};
+    *(void **)(q + o_t) = g_last_tmpl; *(vec3 *)(q + o_pos) = c;
+    if (o_team >= 0) *(int32_t *)(q + o_team) = g_kz_team;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mgr, fn, q, 0);
+    return q[o_ret] == 0;
+}
+/* A row's real opening, from the game itself: barricade middles every 250 across the row; the
+   free run around the minions' line is the floor between the walls. 1 with its two end middles. */
+static int row_opening(float along, float *lo, float *hi)
+{
+    float px = -g_kz_dy, py = g_kz_dx;
+    int free_[25]; int any = 0;
+    for (int k = 0; k < 25; k++)
+    {
+        float side = -3000.f + 250.f * k;
+        vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
+        free_[k] = spot_free(c);
+        if (free_[k] < 0) return 0;
+        any |= free_[k];
+    }
+    if (!any) return 0;
+    int mid = 12;   /* side 0: the minions' line */
+    if (!free_[mid]) { int b = -1; for (int d = 1; d < 13 && b < 0; d++) { if (mid - d >= 0 && free_[mid - d]) b = mid - d; else if (mid + d < 25 && free_[mid + d]) b = mid + d; } if (b < 0) return 0; mid = b; }
+    int a = mid, z = mid;
+    while (a > 0 && free_[a - 1]) a--;
+    while (z < 24 && free_[z + 1]) z++;
+    if (a == 0 || z == 24) return 0;   /* no wall found on a side: open floor */
+    *lo = -3000.f + 250.f * a; *hi = -3000.f + 250.f * z;
+    return 1;
+}
 static int row_walls(float along, float *wl, float *wr)
 {
     float px = -g_kz_dy, py = g_kz_dx, l = 1e9f, r = -1e9f; int nl = 0, nr = 0;
@@ -2897,7 +2943,7 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
     if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: the kill zone's walls aren't both known"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
-    static unsigned char out_done[ZZ_ROWS], row_known[ZZ_ROWS];
+    static unsigned char out_done[ZZ_ROWS], row_known[ZZ_ROWS], row_exact[ZZ_ROWS];
     unsigned char *row_ok = g_row_ok; float *row_l = g_row_l, *row_r = g_row_r;
     for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
     {
@@ -2905,15 +2951,27 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
         if (!row_known[r])
         {
             row_known[r] = 1;
-            row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
-            if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
-            logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
+            float lo, hi;
+            if (row_opening(along, &lo, &hi))
+            {
+                /* from the game: the end middles sit a half barricade off the walls */
+                row_l[r] = hi + 250.f; row_r[r] = lo - 250.f; row_exact[r] = 1;
+                row_ok[r] = row_l[r] - row_r[r] >= 1000.f && row_l[r] - row_r[r] <= 2600.f;
+                logf_("bots: zigzag row %d: the game's opening %.0f to %.0f%s", r, row_r[r], row_l[r], row_ok[r] ? "" : " (too wide or narrow: left out)");
+            }
+            else
+            {
+                row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
+                if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
+                logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
+            }
         }
         if (!row_ok[r]) continue;
         float from = r & 1 ? row_r[r] : row_l[r], to = r & 1 ? row_l[r] : row_r[r], step = from > to ? -500.f : 500.f;
         /* the wall spots only tell roughly where the wall is: a row's starting end may have floor past
            it (a gap there makes two ways through). Try barricades further out on that side, until
            one doesn't fit: that is the wall. */
+        if (row_exact[r]) out_done[r] = 3;   /* the game told us where the walls are */
         while (out_done[r] < 3)
         {
             int o = out_done[r]++;
@@ -3131,7 +3189,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         uint8_t tq[32] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rb, gt, tq, 0);
         int o = fn_parm_off(gt, L"ReturnValue"); void *tmpl = o >= 0 ? *(void **)(tq + o) : 0;
         if (tmpl) { int fl = read_bool(tmpl, L"PlaceFloor"), wl = read_bool(tmpl, L"PlaceWall"), cl = read_bool(tmpl, L"PlaceCeiling");
-            surface = fl == 1 ? 0 : wl == 1 ? 1 : cl == 1 ? 2 : 0; }
+            surface = fl == 1 ? 0 : wl == 1 ? 1 : cl == 1 ? 2 : 0; g_last_tmpl = tmpl; }
     }
     /* walk to the next spot first; build there once within ~500 units (or after 15 s, so the bots
        keep building if a spot can't be reached) */
