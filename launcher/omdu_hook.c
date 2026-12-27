@@ -2712,9 +2712,11 @@ static void pick_kill_zone(void)
     load_lanes();
     find_forks();
     if (g_nlanes <= 0 || g_kz_rift < 0) return;
-    static vec3 cand[1600]; int nc = 0;
-    for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k];
-    for (int l = 0; l < g_nlanes; l++) for (float t = 0; t <= 1.f && nc < 1600; t += 0.005f) { float dx, dy; cand[nc++] = route_point(l, t, &dx, &dy); }
+    /* candidates: where minions walked (on the floor they walk on); the lane's own points (which can
+       sit up on ledges and ramps) only if too few were walked in the forward stretch */
+    static vec3 cand[1600]; int nc = 0, nfwd = 0;
+    for (int k = 0; k < g_nspots && nc < 1600; k++) { cand[nc++] = g_spots[k]; float pr = entry_progress(g_spots[k]); if (pr >= 0.2f && pr <= 0.65f) nfwd++; }
+    if (nfwd < 20) for (int l = 0; l < g_nlanes; l++) for (float t = 0; t <= 1.f && nc < 1600; t += 0.005f) { float dx, dy; cand[nc++] = route_point(l, t, &dx, &dy); }
     /* our team's guardian zones in front of the rift */
     static vec3 zones[32]; int nzones = 0;
     {

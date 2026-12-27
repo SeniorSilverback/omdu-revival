@@ -159,12 +159,15 @@ public static class GameLaunch
     public static string BotPlayerName(string hero)
     {
         int k = Array.FindIndex(BotNameKeys, n => n.Length > 0 && string.Equals(n, hero, StringComparison.OrdinalIgnoreCase));
-        return k > 0 ? $"BotNames.BOT_{k}_Name" : $"Bot {hero}";
+        // For now a short name, so the nameplate shows the whole of the game's failed text lookup
+        // ("?INT?SpitfireGame.<name>.<key>?"): which key the game asks for.
+        return k > 0 ? $"B{k}" : $"Bot {hero}";
     }
     // The hero of a bot's player name (either form), or null if it isn't a bot.
     public static string BotHeroOf(string name)
     {
-        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^BotNames\.BOT_(\d+)_Name$");
+        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^(?:BotNames\.BOT_(\d+)_Name|B(\d+))$");
+        if (m.Success && m.Groups[2].Success) m = System.Text.RegularExpressions.Regex.Match(m.Groups[2].Value, @"^(\d+)$");
         if (m.Success && int.TryParse(m.Groups[1].Value, out int k) && k > 0 && k < BotNameKeys.Length) return BotNameKeys[k];
         return name != null && name.StartsWith("Bot ", StringComparison.Ordinal) ? name.Substring(4) : null;
     }
