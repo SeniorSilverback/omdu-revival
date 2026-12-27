@@ -2794,8 +2794,8 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
 static int g_ch_floor_next;
 static int channel_floor_spot(vec3 *v)
 {
-    if (!g_ch_ready || g_ch_floor_next >= CH_ROWS + 2) return 0;
-    float px = -g_kz_dy, py = g_kz_dx, along = -1250.f + 500.f * g_ch_floor_next++;
+    if (!g_ch_ready || g_ch_floor_next >= 12) return 0;   /* the lane and its run-up before and after the zone */
+    float px = -g_kz_dy, py = g_kz_dx, along = -2750.f + 500.f * g_ch_floor_next++;
     *v = g_kz; v->x += g_kz_dx * along + px * g_ch_lane; v->y += g_kz_dy * along + py * g_ch_lane; v->z -= 40.f;
     return 1;
 }
@@ -2878,7 +2878,25 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (!nrb) return;
     int ri = -1;
     /* a mix: at most 3 of a kind a round, and a kind that keeps failing is skipped until the next stop */
-    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
+    /* which trap kinds are barricades: once per bot, from each kind's item */
+    static int barr_known[8];
+    if (!barr_known[i])
+    {
+        void *gi = find_func(rbs[0], L"GetItem");
+        int o_r = gi ? fn_parm_off(gi, L"ReturnValue") : -1;
+        for (int c = 0; c < nrb && gi && o_r >= 0; c++)
+        {
+            uint8_t q[64] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rbs[c], gi, q, 0);
+            void *it = *(void **)(q + o_r); char nmb[64] = "-";
+            if (it) { arch_name(it, nmb, sizeof nmb); if (!strcmp(nmb, "-")) class_name(it, nmb, sizeof nmb); }
+            g_rb_barr[i][c] = strstr(nmb, "Barricade") != 0;
+        }
+        barr_known[i] = 1;
+    }
+    /* the channel's barricades come first: other traps would take their spots */
+    if (g_has_kz && !g_maze_full)
+        for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 14) { ri = c; break; }
+    for (int t = 0; t < nrb && ri < 0; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
@@ -2980,6 +2998,11 @@ build:
                 float side = 250.f * ((q % 3) - 1); v.x += -dy * side; v.y += dx * side; v.z -= 40.f;
             }
             else { fnext[i] = k + 1; v = g_spots[k]; v.z -= 40.f; }
+            if (g_ch_ready)
+            {
+                float ex = v.x - g_kz.x, ey = v.y - g_kz.y, along = ex * g_kz_dx + ey * g_kz_dy, side = ex * -g_kz_dy + ey * g_kz_dx;
+                if (fabsf(along) <= 1100.f && fabsf(side - g_ch_lane) > 300.f) continue;   /* the channel's barricades go there */
+            }
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
