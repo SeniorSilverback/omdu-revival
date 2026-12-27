@@ -201,7 +201,7 @@ public static class Achievements
         new(1132, H, "ico_ach_deadeye_use_dashA", 500, Track.HeroLifetime, "Use_DodgeRoll_Deadeye", "Deadeye"),   // Outta the Way uses; untested
         new(1133, H, "ico_ach_master_use_rift", 100, Track.HeroLifetime, "Use_Rift_Cygnus", "Cygnus"),   // Rift Shard uses; untested
         new(1134, H, "ico_ach_master_chain_lightning", 2_500, Track.HeroLifetime, "KillWith_Weapon_Cygnus_m1", "Cygnus"),   // Chain Lightning: his right click (kills by its jumps may show with no item and aren't counted)
-        new(1135, H, "ico_ach_yilin_use_rc", 100),
+        new(1135, H, "ico_ach_yilin_use_rc", 100, Track.HeroLifetime, "Use_Weapon_HookSword_m1", "Yi-Lin"),   // Imperial Reach: her right click (57 uses in a test match)
         new(1136, H, "ico_ach_yilin_e_hits", 2_500),
         new(1137, H, "ico_ach_brass_rc_kills", 2_500, Track.HeroLifetime, "KillWith_Weapon_Brass_m1", "Brass"),   // Cannonball: her right click
         new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: RPickupScrap (37 in a Brass test match)
