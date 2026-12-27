@@ -2482,18 +2482,35 @@ static void load_grids(void)
     }
     logf_("grids: %d floor, %d wall, %d ceiling", g_ngrids[0], g_ngrids[1], g_ngrids[2]);
 }
+/* How far along the minions' route a point is: 0 at a warcamp, 1 at our rift (straight-line distances). */
+static int g_kz_rift = -1;
+static float route_progress(vec3 v)
+{
+    float dr = 1e9f, dw = 1e9f;
+    for (int r = 0; r < g_nrifts; r++)
+    {
+        float dx = v.x - g_rift_loc[r][0], dy = v.y - g_rift_loc[r][1], d = sqrtf(dx * dx + dy * dy);
+        if (g_rift_wc[r]) { if (d < dw) dw = d; } else if (r == g_kz_rift) dr = d;
+    }
+    if (dr > 1e8f || dw > 1e8f) return -1;
+    return dw / (dw + dr);
+}
+/* The kill zone: a route spot well forward, 35-70% of the way from the warcamps to the rift (so the
+   minions meet the traps early and the bots still have room behind it), with the most trap grids around
+   it (walls and ceilings double: a corridor). g_kz_dir is the way the minions walk there. */
+static float g_kz_dx, g_kz_dy;
 static void pick_kill_zone(void)
 {
     if (g_has_kz || g_nspots <= 0) return;
     load_grids();
     if (g_ngrids[0] + g_ngrids[1] + g_ngrids[2] <= 0) return;
-    int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
-    if (ri < 0) return;
-    float best = -1; vec3 at = g_spots[0];
+    for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { g_kz_rift = r; break; }
+    if (g_kz_rift < 0) return;
+    float best = -1e9f; int bk = -1;
     for (int k = 0; k < g_nspots; k++)
     {
-        float rx = g_spots[k].x - g_rift_loc[ri][0], ry = g_spots[k].y - g_rift_loc[ri][1], rd = sqrtf(rx * rx + ry * ry);
-        if (rd < 1500.f || rd > 4500.f) continue;
+        float t = route_progress(g_spots[k]);
+        if (t < 0.35f || t > 0.70f) continue;
         float score = 0;
         for (int s = 0; s < 3; s++)
             for (int g = 0; g < g_ngrids[s]; g++)
@@ -2501,12 +2518,64 @@ static void pick_kill_zone(void)
                 float dx = g_grids[s][g].loc.x - g_spots[k].x, dy = g_grids[s][g].loc.y - g_spots[k].y, dz = g_grids[s][g].loc.z - g_spots[k].z;
                 if (dx * dx + dy * dy < 900.f * 900.f && fabsf(dz) < 800.f) score += s ? 2.f : 1.f;
             }
-        score -= fabsf(rd - 3000.f) / 1500.f;   /* a little preference for ~3000 out */
-        if (score > best) { best = score; at = g_spots[k]; }
+        score -= fabsf(t - 0.5f) * 6.f;   /* a preference for halfway */
+        if (score > best) { best = score; bk = k; }
     }
-    if (best <= 0) return;
+    if (bk < 0) return;
+    vec3 at = g_spots[bk];
+    /* the walking direction: from the route spots around it that are further back (upstream) to the ones further on */
+    float t0 = route_progress(at), ux = 0, uy = 0, upx = 0, upy = 0; int nd = 0, nu = 0;
+    for (int k = 0; k < g_nspots; k++)
+    {
+        float dx = g_spots[k].x - at.x, dy = g_spots[k].y - at.y;
+        if (dx * dx + dy * dy > 1600.f * 1600.f || fabsf(g_spots[k].z - at.z) > 500.f) continue;
+        float t = route_progress(g_spots[k]);
+        if (t > t0 + 0.02f) { ux += g_spots[k].x; uy += g_spots[k].y; nd++; }
+        else if (t < t0 - 0.02f) { upx += g_spots[k].x; upy += g_spots[k].y; nu++; }
+    }
+    float fx = nd ? ux / nd : g_rift_loc[g_kz_rift][0], fy = nd ? uy / nd : g_rift_loc[g_kz_rift][1];
+    float bx = nu ? upx / nu : at.x, by = nu ? upy / nu : at.y;
+    float dx = fx - bx, dy = fy - by, l = sqrtf(dx * dx + dy * dy);
+    if (l < 1.f) { dx = g_rift_loc[g_kz_rift][0] - at.x; dy = g_rift_loc[g_kz_rift][1] - at.y; l = sqrtf(dx * dx + dy * dy); }
+    g_kz_dx = l > 1.f ? dx / l : 1.f; g_kz_dy = l > 1.f ? dy / l : 0.f;
     g_kz = at; g_has_kz = 1;
-    logf_("grids: kill zone at %.0f %.0f %.0f (score %.1f)", at.x, at.y, at.z, best);
+    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way to the rift, minions walking %.2f %.2f (score %.1f)", at.x, at.y, at.z, t0 * 100.f, g_kz_dx, g_kz_dy, best);
+}
+
+/* A maze of barricades across the path in the kill zone: rows 700 apart along the walking direction,
+   each filled from one side across to the other in 250 steps. The game refuses a barricade that would
+   close the path, so each row ends with a gap on the side filled last, which alternates row by row:
+   the minions zigzag through the zone, over the floor traps, past the walls. */
+#define MAZE_ROWS 4
+#define MAZE_STEPS 9
+static unsigned char g_maze_tried[MAZE_ROWS][2 * MAZE_STEPS + 1];
+static int g_maze_placed, g_maze_full;
+static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
+{
+    int attempts = 0;
+    for (int r = 0; r < MAZE_ROWS; r++)
+    {
+        /* even rows: the +side first then the -side (gap ends up on -); odd rows the other way round */
+        for (int n = 0; n < 2 * MAZE_STEPS + 1; n++)
+        {
+            if (g_maze_tried[r][n]) continue;
+            int off = n == 0 ? 0 : n <= MAZE_STEPS ? n : -(n - MAZE_STEPS);
+            if (r & 1) off = -off;
+            g_maze_tried[r][n] = 1;
+            float along = -700.f + 700.f * r, px = -g_kz_dy, py = g_kz_dx;
+            vec3 c = g_kz; c.x += g_kz_dx * along + px * 250.f * off; c.y += g_kz_dy * along + py * 250.f * off; c.z -= 40.f;
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            if (*(void **)(pp + p_ret)) { g_maze_placed++; *where = c; return *(void **)(pp + p_ret); }
+            /* a miss out at the side: the wall is reached, skip the rest of that side */
+            if (n > 1 && n <= MAZE_STEPS) for (int q = n; q <= MAZE_STEPS; q++) g_maze_tried[r][q] = 1;
+            else if (n > MAZE_STEPS + 1) for (int q = n; q < 2 * MAZE_STEPS + 1; q++) g_maze_tried[r][q] = 1;
+            if (++attempts >= 6) return 0;   /* a few tries per call: the next call goes on */
+        }
+    }
+    if (!g_maze_full++) logf_("bots: the maze is done (%d barricades)", g_maze_placed);
+    return 0;
 }
 /* Place on the nearest grid of this surface to the kill zone: each grid tried at its centre and
    then at offsets (8 tries a grid, cycled), within 1600 of the kill zone. Returns the trap or 0. */
@@ -2536,6 +2605,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
     return 0;
 }
 
+static char g_rb_barr[8][16];   /* which of a bot's trap kinds is a barricade */
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -2573,7 +2643,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (!nrb) return;
     int ri = -1;
     /* a mix: at most 3 of a kind a round, and a kind that keeps failing is skipped until the next stop */
-    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < 3) { ri = c; break; } }
+    for (int t = 0; t < nrb; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
@@ -2616,6 +2686,16 @@ static void bot_place_trap(int i, void *bot, void *pawn)
 build:
     if (g_has_kz && surface == 0)
     {
+        char bn[64]; arch_name(item, bn, sizeof bn); if (!strcmp(bn, "-")) class_name(item, bn, sizeof bn);
+        g_rb_barr[i][ri] = strstr(bn, "Barricade") != 0;
+        if (strstr(bn, "Barricade") && !g_maze_full)
+        {
+            vec3 at; void *bar = place_barricade(pawn, place, p_item, p_loc, p_ret, item, &at);
+            g_trap_tries[i]++;
+            if (bar) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
+                       logf_("bots: bot %d placed %s (maze, %d in the maze) at %.0f %.0f %.0f (%d placed)", i, bn, g_maze_placed, at.x, at.y, at.z, g_traps_placed[i]); }
+            return;   /* a miss is a wall reached, not a failure */
+        }
         /* the floor is one big grid per area: use the route points within 1200 of the kill zone */
         static int fnext[8];
         for (int t = 0; t < 6; t++)
