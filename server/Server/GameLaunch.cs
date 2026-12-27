@@ -153,23 +153,29 @@ public static class GameLaunch
     // The game's bot skill ([SpitfireGame.RServerManager] BotDifficulty; the game picks its
     // RBotDifficultySettings by it). Unset in the game's own config, so 0; DK's OMDUWorld ran bots at 1.
     public static int BotDifficulty = 1;
-    // The game shows a bot's name through its text file: the name is read as a [BotNames] key of
-    // SpitfireGame.int (BotNames.BOT_7_Name = "Bot Hogarth"); a plain name shows as "?INT?SpitfireGame.Bot Hogarth".
-    public static readonly string[] BotNameKeys = { "", "Gabriella", "Ivy", "Maximilian", "Smolder", "Bloodspike", "Winston", "Hogarth", "Oziel", "Zoey", "Blackpaw", "Bionka" };
-    public static string BotPlayerName(string hero)
+    // The game shows a bot's name through its text file: the bot's player name is read as a section
+    // of SpitfireGame.int and its MenuName shown (a plain name shows as "?INT?SpitfireGame.<name>.MenuName?").
+    // The hero's own pawn section has it: [PawnWeapon_Hogarth.Pawn_Hogarth] MenuName=Hogarth.
+    public static readonly Dictionary<string, string> BotNameSections = new(StringComparer.OrdinalIgnoreCase)
     {
-        int k = Array.FindIndex(BotNameKeys, n => n.Length > 0 && string.Equals(n, hero, StringComparison.OrdinalIgnoreCase));
-        // For now a short name, so the nameplate shows the whole of the game's failed text lookup
-        // ("?INT?SpitfireGame.<name>.<key>?"): which key the game asks for.
-        return k > 0 ? $"B{k}" : $"Bot {hero}";
-    }
-    // The hero of a bot's player name (either form), or null if it isn't a bot.
+        ["Bionka"] = "PawnWeapon_Bionka.Pawn_Bionka", ["Blackpaw"] = "PawnWeapon_Blackpaw.Pawn_blackpaw",
+        ["Bloodspike"] = "PawnWeapon_Bloodspike.Pawn_Bloodspike", ["Brass"] = "PawnWeapon_Brass.Pawn_Brass",
+        ["Cygnus"] = "PawnWeapon_Cygnus.Pawn_Cygnus", ["Deadeye"] = "PawnWeapon_Deadeye.Pawn_Deadeye",
+        ["Dobbin"] = "PawnWeapon_Dobbin.Pawn_Dobbin", ["Hogarth"] = "PawnWeapon_Hogarth.Pawn_Hogarth",
+        ["Yi-Lin"] = "PawnWeapon_HookSword.Pawn_Hooksword", ["Ivy"] = "PawnWeapon_Ivy.Pawn_Ivy",
+        ["Midnight"] = "PawnWeapon_Midnight.Pawn_midnight", ["Oziel"] = "PawnWeapon_Oziel.Pawn_Oziel",
+        ["Smolder"] = "PawnWeapon_Smolder.Pawn_Smolder", ["Gabriella"] = "PawnWeapon_Sorceress.Pawn_Sorceress",
+        ["Stinkeye"] = "PawnWeapon_Stinkeye.Pawn_Stinkeye", ["Temper"] = "PawnWeapon_Temper.Pawn_Temper",
+        ["Tundra"] = "PawnWeapon_Tundra.Pawn_Tundra", ["Maximilian"] = "PawnWeapon_Warmage.Pawn_Warmage",
+        ["Zoey"] = "PawnWeapon_Zoey.Pawn_Zoey",
+    };
+    public static string BotPlayerName(string hero) => BotNameSections.TryGetValue(hero, out string sec) ? sec : $"Bot {hero}";
+    // The hero of a bot's player name, or null if it isn't a bot.
     public static string BotHeroOf(string name)
     {
-        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^(?:BotNames\.BOT_(\d+)_Name|B(\d+))$");
-        if (m.Success && m.Groups[2].Success) m = System.Text.RegularExpressions.Regex.Match(m.Groups[2].Value, @"^(\d+)$");
-        if (m.Success && int.TryParse(m.Groups[1].Value, out int k) && k > 0 && k < BotNameKeys.Length) return BotNameKeys[k];
-        return name != null && name.StartsWith("Bot ", StringComparison.Ordinal) ? name.Substring(4) : null;
+        if (string.IsNullOrEmpty(name)) return null;
+        foreach (var (hero, sec) in BotNameSections) if (string.Equals(sec, name, StringComparison.OrdinalIgnoreCase)) return hero;
+        return name.StartsWith("Bot ", StringComparison.Ordinal) ? name.Substring(4) : null;
     }
     // Heroes with bot behaviours in the game (Oziel is "Ancestor", Zoey "Apprentice", Maximilian "Warmage").
     static readonly string[] BotHeroes = { "Oziel", "Zoey", "Bionka", "Blackpaw", "Hogarth", "Ivy", "Smolder", "Maximilian" };

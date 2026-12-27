@@ -2740,6 +2740,15 @@ static void pick_kill_zone(void)
     {
         float pr = entry_progress(cand[k]);
         if (pr < 0.2f || pr > 0.65f) continue;
+        /* only floor the minions really walk on: 4+ walked spots close by at the same height (a few
+           sampled high up are fliers or jumps, and a lane point can sit on a ledge) */
+        int dense = 0;
+        for (int q = 0; q < g_nspots && dense < 4; q++)
+        {
+            float qx = g_spots[q].x - cand[k].x, qy = g_spots[q].y - cand[k].y;
+            if (qx * qx + qy * qy < 450.f * 450.f && fabsf(g_spots[q].z - cand[k].z) < 150.f) dense++;
+        }
+        if (dense < 4) continue;
         float score = 0;
         for (int s = 0; s < 3; s++)
             for (int g = 0; g < g_ngrids[s]; g++)
