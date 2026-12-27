@@ -32,6 +32,11 @@ public static class Progression
         public uint SourceMask;
     }
 
+    // Part GUID -> how many copies are useful (the traps with a slot it fits).
+    private static readonly Dictionary<ulong, uint> PartCaps = new();
+    public static uint PartCap(ulong part) =>
+        PartCaps.TryGetValue(part, out uint n) ? Math.Max(n, ServerConfig.Current.Progression.PartCopies) : ServerConfig.Current.Progression.PartCopies;
+
     // Item GUID -> what it is, for every item that progression controls.
     public static Dictionary<ulong, Droppable> Gated { get; private set; } = new();
     // (trap gear GUID, upgrade tier 2-7) -> (skulls, cards)
@@ -114,6 +119,18 @@ public static class Progression
         Add("Guardians", "RDBGuardian", eInventoryProtoType.Guardian);
         Add("Traits", "RDBTrait", eInventoryProtoType.Trait);
         Add("Parts", "RDBPart", eInventoryProtoType.Part);
+        // How many copies of a part are worth keeping: one per trap with a slot of its type (wiki: Gibs
+        // come from "Trap Parts exceeding the amount of slots they can be used in").
+        var slotTraps = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (XElement t in root.Descendants("RDBTrap"))
+            foreach (string slot in (t.Element("Parts")?.Elements("TriggerSlot") ?? Enumerable.Empty<XElement>()).Select(x => (string)x).Where(x => x != "TS_None").Distinct())
+                slotTraps[slot] = slotTraps.GetValueOrDefault(slot) + 1;
+        PartCaps.Clear();
+        foreach (XElement e in root.Descendants("RDBPart"))
+        {
+            string type = (string)e.Element("PartType") ?? "";
+            if (slotTraps.TryGetValue(type, out int n) && n > 0) PartCaps[(ulong)e.Element("GUID")] = (uint)n;
+        }
         // Titles that are achievement rewards: locked until the achievement is done.
         foreach (ulong t in Achievements.RewardTitles)
             gated[t] = new Droppable { Guid = t, Name = $"Title {t}", Type = eInventoryProtoType.Vanity, SourceMask = 0 };
@@ -470,7 +487,12 @@ public static class Progression
         uint gibs = 0;
         for (int i = 0; i < draws && pool.Count > 0; i++)
         {
-            Droppable d = Pick(pool, cfg);
+            // Traits, trinkets, guardians and other one-of items you own don't come again, nor parts you
+            // have as many of as can be used; traps always can (spare cards turn into gibs, as the original).
+            var owned = PlayerState.Current.Owned;
+            var open = pool.Where(x => x.IsTrap
+                || (x.Type == eInventoryProtoType.Part ? !owned.TryGetValue(x.Guid, out var po) || po.Count < PartCap(x.Guid) : !owned.ContainsKey(x.Guid))).ToList();
+            Droppable d = Pick(open.Count > 0 ? open : pool, cfg);
             uint qty = d.IsTrap ? CardsPerDraw(d.Rarity, bucket, cfg) : 1;
             uint surplus = 0, surplusQty = 0;
             uint strength = 0;
@@ -492,7 +514,7 @@ public static class Progression
                 else if (!isNew)
                 {
                     // Parts can be used once per trap that has the slot; up to PartCopies are kept.
-                    if (d.Type == eInventoryProtoType.Part && o.Count < cfg.PartCopies) o.Count++;
+                    if (d.Type == eInventoryProtoType.Part && o.Count < PartCap(d.Guid)) o.Count++;
                     else { surplus = cfg.GibsPerDuplicate; surplusQty = 1; }
                 }
                 else o.Count = 1;

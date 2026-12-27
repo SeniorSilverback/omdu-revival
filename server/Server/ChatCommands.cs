@@ -165,7 +165,7 @@ public static class ChatCommands
                 }
                 else if (isSkin ? (all || part == "skins") : (all || part == "items"))
                 {
-                    ulong count = d.Type == eInventoryProtoType.Part ? cfg.PartCopies : 1UL;
+                    ulong count = d.Type == eInventoryProtoType.Part ? Progression.PartCap(d.Guid) : 1UL;
                     if (!p.Owned.TryGetValue(d.Guid, out var o)) { p.Owned[d.Guid] = new PlayerState.OwnedItem { Count = count, New = true }; if (isSkin) skins++; else items++; }
                     else if (o.Count < count) o.Count = count;
                 }
