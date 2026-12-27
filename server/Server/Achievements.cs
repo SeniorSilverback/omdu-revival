@@ -84,7 +84,7 @@ public static class Achievements
         new(1018, I, "ico_ach_rift_buster", 100),
         new(1019, U, "ico_ach_unchained_drops", 100, Track.Lifetime, "Pickup_RSpazPickup"),   // Unchained drops: RSpazPickup (the game calls the Unchained meter "spaz juice")
         new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
-        new(1021, H, "ico_ach_maximilian_e", 20_000),
+        new(1021, H, "ico_ach_maximilian_e", 20_000, Track.HeroLifetime, "Dmg_LightningShield_Warmage_m*", "Maximilian"),   // Can't Touch This damage to minions; untested
         new(1022, H, "ico_ach_ring_of_fireE", 75),
         new(1023, H, "ico_ach_bloodspike_meals", 500, Track.HeroLifetime, "Pickup_RPowerupBloodspikePassiveHeal", "Bloodspike"),   // Delicious Meals (47 in a test match)
         new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
@@ -130,7 +130,7 @@ public static class Achievements
         new(1065, H, "ico_ach_ivy_damage_minions_with_penetrating_shot", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Ivy"),   // hazard kills as Ivy (her knockback is Penetrating Arrow); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1066, H, "ico_ach_ivy_e", 1_000_000, Track.HeroLifetime, "HealingDone", "Ivy"),
         new(1067, H, "ico_ach_bloodspike_shiftE", 30, Track.BestInMatch, "TertiaryAbilityUseCount", "Bloodspike"),   // Homicidal Frenzy (Shift), in 1 game
-        new(1068, H, "ico_ach_smolder_e", 50_000),
+        new(1068, H, "ico_ach_smolder_e", 50_000, Track.HeroLifetime, "Dmg_Incinerate_Smolder_m*", "Smolder"),   // Incinerate damage (ESN_MobDamaged's Damage); untested
         new(1069, H, "ico_ach_smolder_naptha", 1_000, Track.HeroLifetime, "KillSt_Armor", "Smolder"),   // naphtha: an armor debuff (+fire damage taken)
         new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
         new(1071, H, "ico_ach_mesmerize_minions_single_use", 50, Track.BestInMatch, "PeakDisablesAfterUse_Mesmerize_Sorceress", "Gabriella"),   // most disables within 1s of Devious Allure; untested
@@ -151,7 +151,7 @@ public static class Achievements
         new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
         new(1087, H, "ico_ach_gabriella_secondary", 5_000),
         new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
-        new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged, the minion's last hit); untested
+        new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged; 106 in a test match)
         new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
         new(1091, H, "ico_ach_Zoey_Pet_Kills", 500, Track.HeroLifetime, "KillBy_RApprenticeFamiliar*", "Zoey"),   // Feebee's shots (RApprenticeFamiliarSeekingProjectile<School>)
         new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)

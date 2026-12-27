@@ -1219,15 +1219,16 @@ static void on_game_event(uint8_t id, void *actor, void *data)
 static void on_mob_hit(uint8_t id, void *actor, void *data)
 {
     static struct { void *item; char pri[48]; int mine; } cache[32];
-    static int nc, listed35, listed36, logged;
-    if (g_stats_written) return;
-    if (data && g_off_children >= 0 && ((id == ESN_MOB_DAMAGED && !listed35++) || (id == ESN_MOB_TAKE_DAMAGE && !listed36++))
-        && looks_like_object((uint64_t)(uintptr_t)data))
-        list_fields(data, id == ESN_MOB_DAMAGED ? "mob damaged" : "mob take damage");
-    if (g_off_lastsrc < 0) g_off_lastsrc = find_prop(actor, L"LastDamageSource");
-    if (g_off_lastsrc <= 0) return;
-    void *item = *(void **)((uint8_t *)actor + g_off_lastsrc);
-    int fm = ((uint8_t *)actor + g_off_lastsrc)[0x10];
+    static int nc, logged;
+    if (g_stats_written || id != ESN_MOB_DAMAGED) return;   /* 36 (MobTakeDamage) comes with every 35 */
+    /* REventDataMobDamaged: Damage@0x68, DamageInstigator@0x6c, dmgType@0x74, DamageCauser@0x7c,
+       DamageCauserWeapon@0x84 (interface: object, then its interface table), DamageCauserFireMode@0x94 */
+    if (!data || !looks_like_object((uint64_t)(uintptr_t)data)) return;
+    uint8_t *d = (uint8_t *)data;
+    void *item = *(void **)(d + 0x84);
+    int fm = d[0x94];
+    int32_t di = *(int32_t *)(d + 0x68); float df = *(float *)(d + 0x68);
+    double dmg = (di >= 0 && di < 1000000) ? di : (df >= 0 && df < 1e7f ? df : 0);
     if (!item || !looks_like_object((uint64_t)(uintptr_t)item)) return;
     int c = -1;
     for (int i = 0; i < nc; i++) if (cache[i].item == item) { c = i; break; }
@@ -1236,12 +1237,17 @@ static void on_mob_hit(uint8_t id, void *actor, void *data)
         c = nc < 32 ? nc++ : (int)(((uintptr_t)item >> 4) % 32);
         cache[c].item = item;
         cache[c].mine = owner_pri(item, cache[c].pri, sizeof cache[c].pri);
+        if (!cache[c].mine)
+        {
+            void *inst = *(void **)(d + 0x6c);
+            if (inst && looks_like_object((uint64_t)(uintptr_t)inst)) cache[c].mine = owner_pri(inst, cache[c].pri, sizeof cache[c].pri);
+        }
     }
     char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
-    if (logged++ < 6) { char ac[64]; class_name(actor, ac, sizeof ac); logf_("event %d: %s hit by %s_m%d, player %s", id, ac, in, fm, cache[c].pri); }
+    if (logged++ < 8) { char ac[64]; class_name(actor, ac, sizeof ac); logf_("hit: %s by %s_m%d, damage %d / %.2f, player %s", ac, in, fm, di, df, cache[c].pri); }
     if (!cache[c].mine) return;
-    char k[120]; snprintf(k, sizeof k, "%s_%s_m%d", id == ESN_MOB_DAMAGED ? "Hit" : "Hurt", in, fm);
-    stat_count(cache[c].pri, k, 1);
+    char k[120]; snprintf(k, sizeof k, "Hit_%s_m%d", in, fm); stat_count(cache[c].pri, k, 1);
+    if (dmg > 0) { snprintf(k, sizeof k, "Dmg_%s_m%d", in, fm); stat_count(cache[c].pri, k, (int)(dmg + 0.5)); }
 }
 
 static void kill_count(const char *key)
