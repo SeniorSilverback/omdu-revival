@@ -2739,7 +2739,7 @@ static void pick_kill_zone(void)
     for (int k = 0; k < nc; k++)
     {
         float pr = entry_progress(cand[k]);
-        if (pr < 0.2f || pr > 0.65f) continue;
+        if (pr < 0.35f || pr > 0.65f) continue;
         /* only floor the minions really walk on: 4+ walked spots close by at the same height (a few
            sampled high up are fliers or jumps, and a lane point can sit on a ledge) */
         int dense = 0;
@@ -2749,6 +2749,17 @@ static void pick_kill_zone(void)
             if (qx * qx + qy * qy < 450.f * 450.f && fabsf(g_spots[q].z - cand[k].z) < 150.f) dense++;
         }
         if (dense < 4) continue;
+        /* and on the main floor there, not a smaller layer above it (a ledge or balcony a few walk
+           over, fliers): within 200 of the middle height of everything walked around it */
+        {
+            float zs[256]; int nz = 0;
+            for (int q = 0; q < g_nspots && nz < 256; q++)
+            {
+                float qx = g_spots[q].x - cand[k].x, qy = g_spots[q].y - cand[k].y;
+                if (qx * qx + qy * qy < 900.f * 900.f) zs[nz++] = g_spots[q].z;
+            }
+            if (nz >= 5) { qsort(zs, nz, sizeof zs[0], cmp_float); if (fabsf(cand[k].z - zs[nz / 2]) > 200.f) continue; }
+        }
         float score = 0;
         for (int s = 0; s < 3; s++)
             for (int g = 0; g < g_ngrids[s]; g++)
@@ -2756,9 +2767,9 @@ static void pick_kill_zone(void)
                 float ex = g_grids[s][g].loc.x - cand[k].x, ey = g_grids[s][g].loc.y - cand[k].y, ez = g_grids[s][g].loc.z - cand[k].z;
                 if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
             }
-        score -= fabsf(pr - 0.45f) * 6.f;
+        score -= fabsf(pr - 0.5f) * 6.f;
         /* next to one of our guardian zones in front of the rift: the guardian becomes part of the maze */
-        if (nzones) { float zb = 0; for (int z = 0; z < nzones; z++) { float zx = zones[z].x - cand[k].x, zy = zones[z].y - cand[k].y, zd = zx * zx + zy * zy;
+        if (0 && nzones) { float zb = 0;   /* (pulling it to a guardian zone put it up on the entry ledge on The Baths: off for now) */ for (int z = 0; z < nzones; z++) { float zx = zones[z].x - cand[k].x, zy = zones[z].y - cand[k].y, zd = zx * zx + zy * zy;
                         if (zd < 1500.f * 1500.f && fabsf(zones[z].z - cand[k].z) < 600.f) { float b = 6.f * (1.f - sqrtf(zd) / 1500.f); if (b > zb) zb = b; } } score += zb; }
         if (score > best) { best = score; at = cand[k]; bp = pr; found = 1; }
     }
