@@ -382,6 +382,12 @@ static int g_ending_nvts;
 #define KAT_PAWN_SPAWNED          1
 /* The game's broadcast events (ESN_*, in the order the exe lists them; ESN_PawnSpawned = 1 above). */
 #define ESN_PICKUP_PICKED_UP      45
+#define ESN_TOTEM_SPAWNED         27
+#define ESN_MOB_DISABLED          38
+#define ESN_UNCHAINED_START       52
+#define ESN_UNCHAINED_END         53
+#define ESN_USEABLE_FIRED         60
+#define ESN_RIFT_POINT_SAVED      66
 #define MAX_CHAOS_MODS            16
 typedef void *(*load_package_t)(void *outer, const wchar_t *name, uint32_t flags);
 typedef void *(*find_object_t)(void *cls, void *outer, const wchar_t *name, uint32_t exact);
@@ -400,9 +406,12 @@ static int is_hero(void *actor) { return *(uintptr_t *)actor == g_base + RVA_PAW
 
 /* Remember the first hero spawn that happens before the modifiers are set; always pass it on. */
 static void on_pickup(void *pickup, void *data);
+static void on_game_event(uint8_t id, void *actor, void *data);
 static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
 {
     if (id == ESN_PICKUP_PICKED_UP && actor) on_pickup(actor, data);
+    else if (actor && (id == ESN_USEABLE_FIRED || id == ESN_TOTEM_SPAWNED || id == ESN_MOB_DISABLED || id == ESN_UNCHAINED_START
+                       || id == ESN_UNCHAINED_END || id == ESN_RIFT_POINT_SAVED)) on_game_event(id, actor, data);
     if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
     {
         g_early_hero = actor;
@@ -942,6 +951,73 @@ static void on_pickup(void *pickup, void *data)
     char k[120];
     snprintf(k, sizeof k, "Pickup_%s", pc); stat_count(pri, k, 1);
     if (strcmp(pa, "-")) { snprintf(k, sizeof k, "PickupArch_%s", pa); stat_count(pri, k, 1); }
+}
+
+/* Whose it is: a player info's name, from the object itself, its PlayerReplicationInfo (a pawn or
+   controller), or its Instigator or Owner (an item, a totem, a projectile), two steps at most. */
+static int owner_pri(void *obj, char *out, size_t n)
+{
+    snprintf(out, n, "-");
+    for (int step = 0; obj && step < 3; step++)
+    {
+        char nm[64]; obj_name(obj, nm, sizeof nm);
+        if (!strncmp(nm, "RPlayerReplicationInfo_", 23)) { snprintf(out, n, "%s", nm); return 1; }
+        int op = find_prop(obj, L"PlayerReplicationInfo");
+        void *r = op > 0 ? *(void **)((uint8_t *)obj + op) : 0;
+        if (r) { obj_name(r, out, n); return !strncmp(out, "RPlayerReplicationInfo_", 23); }
+        int oi = find_prop(obj, L"Instigator"), oo = find_prop(obj, L"Owner");
+        void *next = oi > 0 ? *(void **)((uint8_t *)obj + oi) : 0;
+        if (!next && oo > 0) next = *(void **)((uint8_t *)obj + oo);
+        if (next == obj) break;
+        obj = next;
+    }
+    return 0;
+}
+
+/* Other game events, counted per player for the server's achievements:
+   UseableFired -> Use_<item>, TotemSpawned -> Spawn_<totem>, MobDisabled -> Disable_<by>,
+   Unchained start/end -> UnchainedSeconds, RiftPointSaved -> RiftPointsSaved.
+   The first few of each are logged in full (actor, data, owner). */
+static void on_game_event(uint8_t id, void *actor, void *data)
+{
+    static int logged[256];
+    static struct { char pri[48]; ULONGLONG since; } unch[8];
+    if (g_stats_written) return;
+    char ac[64], aa[64], dn[64] = "-", dc[64] = "-", pri[64];
+    class_name(actor, ac, sizeof ac); arch_name(actor, aa, sizeof aa);
+    safe_obj_name((uint64_t)(uintptr_t)data, dn, sizeof dn);
+    if (strcmp(dn, "-")) safe_obj_name(*(uint64_t *)((uint8_t *)data + 0x50), dc, sizeof dc);
+    int mine = owner_pri(actor, pri, sizeof pri);
+    /* data only when it is plainly a pawn, controller or player info (it can also be a plain struct) */
+    if (!mine && (strstr(dc, "Pawn") || strstr(dc, "Controller") || strstr(dc, "ReplicationInfo"))) mine = owner_pri(data, pri, sizeof pri);
+    if (logged[id]++ < 8) logf_("event %d: %s (%s), data %s (%s), player %s", id, ac, aa, dn, dc, pri);
+    if (!mine) return;
+    const char *what = strcmp(aa, "-") ? aa : ac;
+    char k[120];
+    switch (id)
+    {
+    case ESN_USEABLE_FIRED: snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1); break;
+    case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
+    case ESN_MOB_DISABLED:  snprintf(k, sizeof k, "Disable_%s", what); stat_count(pri, k, 1); break;
+    case ESN_RIFT_POINT_SAVED: stat_count(pri, "RiftPointsSaved", 1); break;
+    case ESN_UNCHAINED_START:
+    case ESN_UNCHAINED_END:
+    {
+        int slot = -1, free_ = -1;
+        for (int i = 0; i < 8; i++) { if (!strcmp(unch[i].pri, pri)) slot = i; else if (!unch[i].pri[0] && free_ < 0) free_ = i; }
+        if (id == ESN_UNCHAINED_START)
+        {
+            if (slot < 0) slot = free_;
+            if (slot >= 0) { snprintf(unch[slot].pri, sizeof unch[0].pri, "%s", pri); unch[slot].since = GetTickCount64(); }
+        }
+        else if (slot >= 0 && unch[slot].since)
+        {
+            stat_count(pri, "UnchainedSeconds", (int)((GetTickCount64() - unch[slot].since) / 1000));
+            unch[slot].since = 0;
+        }
+        break;
+    }
+    }
 }
 
 static void kill_count(const char *key)
