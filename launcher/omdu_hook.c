@@ -991,6 +991,52 @@ static int owner_pri(void *obj, char *out, size_t n)
     return 0;
 }
 
+/* Every field of a class, as the game links them: UStruct.Children -> UField.Next. The two offsets
+   aren't known, so they are found from REventDataUseableFired, whose fields Useable and FireMode
+   are known: the one that points to the other gives Next, the class pointing to the first gives
+   Children. Then a class (and its parents) can be listed with names and offsets. */
+static int g_off_next = -1, g_off_children = -1;
+static void find_field_links(void *cls)
+{
+    if (g_off_next >= 0 || !cls) return;
+    void *pu = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"Useable", 0);
+    void *pf = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, L"FireMode", 0);
+    if (!pu || !pf) return;
+    void *head = 0;
+    for (int o = 0x30; o <= 0xa0 && g_off_next < 0; o += 8)
+    {
+        if (*(void **)((uint8_t *)pu + o) == pf) { g_off_next = o; head = pu; }
+        else if (*(void **)((uint8_t *)pf + o) == pu) { g_off_next = o; head = pf; }
+    }
+    for (int o = 0x40; head && o <= 0x160 && g_off_children < 0; o += 8)
+        if (*(void **)((uint8_t *)cls + o) == head) g_off_children = o;
+    logf_("fields: Next at %#x, Children at %#x", g_off_next, g_off_children);
+}
+static void list_fields(void *obj, const char *why)
+{
+    if (g_off_next < 0 || g_off_children < 0 || !obj) return;
+    void *cls = *(void **)((uint8_t *)obj + 0x50);
+    for (int depth = 0; cls && depth < 6; depth++)
+    {
+        char cn[64]; obj_name(cls, cn, sizeof cn);
+        char line[1200]; int len = snprintf(line, sizeof line, "fields of %s (%s):", cn, why);
+        void *f = *(void **)((uint8_t *)cls + g_off_children);
+        for (int i = 0; f && i < 300 && looks_like_object((uint64_t)(uintptr_t)f); i++)
+        {
+            char fn[64], fc[64]; obj_name(f, fn, sizeof fn); class_name(f, fc, sizeof fc);
+            if (strstr(fc, "Property"))
+            {
+                if (len > (int)sizeof line - 100) { logf_("%s", line); len = snprintf(line, sizeof line, "  ... %s:", cn); }
+                len += snprintf(line + len, sizeof line - len, " %s@%#x", fn, *(int32_t *)((uint8_t *)f + 0x8c));
+            }
+            f = *(void **)((uint8_t *)f + g_off_next);
+        }
+        logf_("%s", line);
+        if (!strncmp(cn, "Object", 6) || !strncmp(cn, "Actor", 5)) break;
+        cls = *(void **)((uint8_t *)cls + 0x78);
+    }
+}
+
 /* Other game events, counted per player for the server's achievements:
    UseableFired -> Use_<item>, TotemSpawned -> Spawn_<totem>, MobDisabled -> Disable_<by>,
    Unchained start/end -> UnchainedSeconds, RiftPointSaved -> RiftPointsSaved.
@@ -1020,6 +1066,21 @@ static void on_game_event(uint8_t id, void *actor, void *data)
             if (o <= 0) continue;
             uint64_t raw = *(uint64_t *)((uint8_t *)data + o); char on[64]; safe_obj_name(raw, on, sizeof on);
             logf_("event %d data: %ls at %#x = %#llx %s", id, cand[c], o, (unsigned long long)raw, on);
+        }
+    }
+    if (id == ESN_USEABLE_FIRED && is_data) find_field_links(*(void **)((uint8_t *)data + 0x50));
+    {
+        static char listed[8][64]; static int nlisted;
+        const char *kinds[2] = { dc, ac };
+        void *objs[2] = { is_data ? data : 0, actor };
+        for (int k = 0; k < 2; k++)
+        {
+            if (!objs[k] || g_off_children < 0 || nlisted >= 8) continue;
+            if (k == 1 && strcmp(ac, "RAbility")) continue;   /* of the actors, only abilities */
+            int seen = 0; for (int i = 0; i < nlisted; i++) if (!strcmp(listed[i], kinds[k])) seen = 1;
+            if (seen) continue;
+            snprintf(listed[nlisted++], 64, "%s", kinds[k]);
+            list_fields(objs[k], k ? "the ability" : "the event data");
         }
     }
     /* whose: a disable is about the minion (the actor), so the event data says who did it */
