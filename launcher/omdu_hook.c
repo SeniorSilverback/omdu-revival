@@ -2940,11 +2940,45 @@ static int row_walls(float along, float *wl, float *wr)
 static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     channel_setup();
-    if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: the kill zone's walls aren't both known"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
     static unsigned char out_done[ZZ_ROWS], row_known[ZZ_ROWS], row_exact[ZZ_ROWS];
     unsigned char *row_ok = g_row_ok; float *row_l = g_row_l, *row_r = g_row_r;
+    /* every row's opening first: with the game's own answer, a row works wherever it finds walls on
+       both sides, even a corridor two barricades wide (one barricade a row, alternating sides) */
+    static int rows_done;
+    if (!rows_done)
+    {
+        rows_done = 1;
+        int exact_ok = 0;
+        for (int r = 0; r < ZZ_ROWS; r++)
+        {
+            float along = -1000.f + 1000.f * r, lo, hi;
+            row_known[r] = 1;
+            if (row_opening(along, &lo, &hi))
+            {
+                /* from the game: the end middles sit a half barricade off the walls */
+                row_l[r] = hi + 250.f; row_r[r] = lo - 250.f; row_exact[r] = 1;
+                row_ok[r] = row_l[r] - row_r[r] >= 1000.f && row_l[r] - row_r[r] <= 2600.f;
+                exact_ok += row_ok[r];
+                logf_("bots: zigzag row %d: the game's opening %.0f to %.0f%s", r, row_r[r], row_l[r], row_ok[r] ? "" : " (too wide or narrow: left out)");
+            }
+            else if (g_ch_ok)
+            {
+                row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
+                if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
+                logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
+            }
+            else row_ok[r] = 0;
+        }
+        if (exact_ok && !g_ch_ok)
+        {
+            /* the corridor's walls for the floor traps between the rows: the narrowest row's */
+            int b = -1; for (int r = 0; r < ZZ_ROWS; r++) if (row_ok[r] && (b < 0 || row_l[r] - row_r[r] < row_l[b] - row_r[b])) b = r;
+            g_ch_wl = row_l[b]; g_ch_wr = row_r[b]; g_ch_ok = 1;
+        }
+    }
+    if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: no row with walls on both sides"); return 0; }
     for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
     {
         float along = -1000.f + 1000.f * r;
