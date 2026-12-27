@@ -2014,6 +2014,7 @@ static int call_int(void *obj, const wchar_t *fname, int arg, int has_arg)
 }
 
 static float route_where(vec3 v, float *side, float *dirx, float *diry, int *lane_out);
+static float entry_progress(vec3 v);
 static vec3 g_kz; static int g_has_kz;
 static void pick_kill_zone(void);
 static void bot_place_guardian(int i, void *bot)
@@ -2066,7 +2067,7 @@ static void bot_place_guardian(int i, void *bot)
         /* One guardian where it counts beats several where nothing comes: the zone nearest the kill
            zone (else the rift), never one behind the rift; coin only for the team's first guardian. */
         void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1, team_has = 0;
-        float rift_t = ri >= 0 ? route_where(*(vec3 *)g_rift_loc[ri], 0, 0, 0, 0) : -1;
+        float rift_t = ri >= 0 ? entry_progress(*(vec3 *)g_rift_loc[ri]) : -1;
         for (int z = 0; z < 48; z++)
         {
             wchar_t nm[32]; swprintf(nm, 32, L"RGuardianZone_%d", z);
@@ -2079,8 +2080,8 @@ static void bot_place_guardian(int i, void *bot)
             if (read_bool(zone, L"IsInteractable") != 1) continue;
             float *p = (float *)((uint8_t *)zone + off_loc);
             vec3 zp = { p[0], p[1], p[2] };
-            float zt = route_where(zp, 0, 0, 0, 0);
-            if (rift_t >= 0 && zt >= 0 && zt > rift_t - 0.01f) continue;   /* behind (or beside) the rift: nothing walks there */
+            float zt = entry_progress(zp);
+            if (rift_t >= 0 && zt >= 0 && zt > rift_t - 0.02f) continue;   /* behind (or beside) the rift: nothing walks there */
             vec3 to = g_has_kz ? g_kz : (ri >= 0 ? *(vec3 *)g_rift_loc[ri] : zp);
             float d = (p[0] - to.x) * (p[0] - to.x) + (p[1] - to.y) * (p[1] - to.y);
             if (d < bd) { bd = d; best = zone; }
@@ -2586,6 +2587,19 @@ static vec3 route_point(int l, float t, float *dirx, float *diry)
     return g_lanes[l].p[0];
 }
 
+/* Progress by straight lines from where the minions come into the map (the lane's far end) to our
+   rift: 0 there, 1 at the rift, past 1 behind it. The lane's own path can double back, so this is
+   steadier for "how far forward" and "behind the rift". */
+static float entry_progress(vec3 v)
+{
+    load_lanes();
+    if (g_nlanes <= 0 || g_kz_rift < 0) return -1;
+    vec3 e = g_lanes[0].p[0]; float *r = g_rift_loc[g_kz_rift];
+    float ex = r[0] - e.x, ey = r[1] - e.y, len2 = ex * ex + ey * ey;
+    if (len2 < 1.f) return -1;
+    return ((v.x - e.x) * ex + (v.y - e.y) * ey) / len2;   /* along the entry-to-rift line */
+}
+
 /* Forks: where minions have walked two ways round something (the two sides of a room, round a
    pillar), the less-walked way is closed with barricades, so every minion takes the other way.
    From the walked spots: in steps of 2.5% along the route, the spots' side offsets split into two
@@ -2669,9 +2683,10 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
     return 0;
 }
 
-/* The kill zone: a point on the route 35-70% of the way from the warcamp to the rift (the minions
-   meet it early, with room behind it), the one with the most trap grids around (walls and ceilings
-   double: a corridor), past any fork so every minion comes through. */
+/* The kill zone: a point 35-65% of the way from where the minions come in to the rift (on the lane
+   or where minions walked), the one with the most trap grids around (walls and ceilings double: a
+   corridor), away from any fork. Its axis is the way the minions walk there: the main direction of
+   the walked spots around it, else the entry-to-rift line. */
 static float g_kz_dx, g_kz_dy;
 static void pick_kill_zone(void)
 {
@@ -2680,69 +2695,127 @@ static void pick_kill_zone(void)
     if (g_ngrids[0] + g_ngrids[1] + g_ngrids[2] <= 0) return;
     load_lanes();
     find_forks();
-    float best = -1e9f, bt = 0, bdx = 1, bdy = 0; vec3 at = g_spots[0]; int found = 0;
-    for (int l = 0; l < g_nlanes; l++)
-        for (float t = 0.35f; t <= 0.70f; t += 0.01f)
-        {
-            int near_fork = 0;
-            for (int f = 0; f < g_nforks; f++) if (fabsf(g_forks[f].t - t) < 0.04f) near_fork = 1;
-            if (near_fork) continue;
-            float dx, dy; vec3 c = route_point(l, t, &dx, &dy);
-            float score = 0;
-            for (int s = 0; s < 3; s++)
-                for (int g = 0; g < g_ngrids[s]; g++)
-                {
-                    float ex = g_grids[s][g].loc.x - c.x, ey = g_grids[s][g].loc.y - c.y, ez = g_grids[s][g].loc.z - c.z;
-                    if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
-                }
-            score -= fabsf(t - 0.5f) * 6.f;
-            if (score > best) { best = score; at = c; bt = t; bdx = dx; bdy = dy; found = 1; }
-        }
+    if (g_nlanes <= 0 || g_kz_rift < 0) return;
+    static vec3 cand[1600]; int nc = 0;
+    for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k];
+    for (int l = 0; l < g_nlanes; l++) for (float t = 0; t <= 1.f && nc < 1600; t += 0.005f) { float dx, dy; cand[nc++] = route_point(l, t, &dx, &dy); }
+    float best = -1e9f, bp = 0; vec3 at = cand[0]; int found = 0;
+    for (int k = 0; k < nc; k++)
+    {
+        float pr = entry_progress(cand[k]);
+        if (pr < 0.35f || pr > 0.65f) continue;
+        float score = 0;
+        for (int s = 0; s < 3; s++)
+            for (int g = 0; g < g_ngrids[s]; g++)
+            {
+                float ex = g_grids[s][g].loc.x - cand[k].x, ey = g_grids[s][g].loc.y - cand[k].y, ez = g_grids[s][g].loc.z - cand[k].z;
+                if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
+            }
+        score -= fabsf(pr - 0.5f) * 6.f;
+        if (score > best) { best = score; at = cand[k]; bp = pr; found = 1; }
+    }
     if (!found) return;
-    g_kz_dx = bdx; g_kz_dy = bdy;
+    /* the walking axis */
+    vec3 e = g_lanes[0].p[0]; float *r = g_rift_loc[g_kz_rift];
+    float ax = r[0] - e.x, ay = r[1] - e.y, al = sqrtf(ax * ax + ay * ay); ax /= al; ay /= al;
+    float sxx = 0, sxy = 0, syy = 0; int nw = 0;
+    for (int k = 0; k < g_nspots; k++)
+    {
+        float dx = g_spots[k].x - at.x, dy = g_spots[k].y - at.y;
+        if (dx * dx + dy * dy > 1500.f * 1500.f || fabsf(g_spots[k].z - at.z) > 400.f) continue;
+        sxx += dx * dx; sxy += dx * dy; syy += dy * dy; nw++;
+    }
+    if (nw >= 8)
+    {
+        float ang = 0.5f * atan2f(2.f * sxy, sxx - syy), px = cosf(ang), py = sinf(ang);
+        if (px * ax + py * ay < 0) { px = -px; py = -py; }   /* pointing towards the rift */
+        ax = px; ay = py;
+    }
+    g_kz_dx = ax; g_kz_dy = ay;
     g_kz = at; g_has_kz = 1;
-    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way along the route, minions walking %.2f %.2f (score %.1f)", at.x, at.y, at.z, bt * 100.f, bdx, bdy, best);
+    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way in, minions walking %.2f %.2f (%s; score %.1f)", at.x, at.y, at.z, bp * 100.f, ax, ay, nw >= 8 ? "from where they walked" : "entry to rift", best);
 }
 
-/* A maze of barricades across the path in the kill zone: rows 700 apart along the walking direction,
-   each filled from one side across to the other in 250 steps. The game refuses a barricade that would
-   close the path, so each row ends with a gap on the side filled last, which alternates row by row:
-   the minions zigzag through the zone, over the floor traps, past the walls. */
-#define MAZE_ROWS 4
-#define MAZE_STEPS 9
-static unsigned char g_maze_tried[MAZE_ROWS][2 * MAZE_STEPS + 1];
-static int g_maze_placed, g_maze_full;
+/* A channel, the way a player builds it: the kill zone's floor is closed with barricades across its
+   whole width except one lane, a floor trap wide, along the wall with the most trap grids; the
+   minions all walk that lane, over the floor traps put in it, past the wall traps beside it and
+   under the ceiling traps over it. Barricades are 500 wide (as floor traps); the lane is never
+   built on, so the way stays open (a closed way makes the minions break barricades instead). */
+#define CH_ROWS 4
+#define CH_STEPS 16
+static unsigned char g_maze_tried[CH_ROWS][CH_STEPS];
+static int g_maze_placed, g_maze_full, g_ch_ready;
+static float g_ch_lane, g_ch_far;   /* side offsets: the lane's middle, the far wall */
+static void channel_setup(void)
+{
+    if (g_ch_ready) return;
+    g_ch_ready = 1;
+    float px = -g_kz_dy, py = g_kz_dx;   /* + side: left of the walking direction */
+    float wl = 1e9f, wr = -1e9f; int nl = 0, nr = 0;
+    for (int g = 0; g < g_ngrids[1]; g++)
+    {
+        float dx = g_grids[1][g].loc.x - g_kz.x, dy = g_grids[1][g].loc.y - g_kz.y;
+        float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * px + dy * py;
+        if (fabsf(along) > 1200.f || fabsf(side) > 2500.f || fabsf(g_grids[1][g].loc.z - g_kz.z) > 900.f) continue;
+        if (side > 0) { if (side < wl) wl = side; nl++; } else { if (side > wr) wr = side; nr++; }
+    }
+    if (!nl) wl = 1000.f;
+    if (!nr) wr = -1000.f;
+    int s = nl >= nr ? 1 : -1;   /* the lane along the wall with more wall grids */
+    float wall = s > 0 ? wl : wr, other = s > 0 ? wr : wl;
+    g_ch_lane = wall - s * 250.f; g_ch_far = other;
+    logf_("bots: channel: walls %.0f and %.0f to the sides, the lane at %.0f (%d / %d wall grids)", wl, wr, g_ch_lane, nl, nr);
+}
 static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
+    channel_setup();
+    float px = -g_kz_dy, py = g_kz_dx;
+    float dir = g_ch_far > g_ch_lane ? 1.f : -1.f;   /* from the lane towards the far wall */
     int attempts = 0;
-    for (int r = 0; r < MAZE_ROWS; r++)
-    {
-        /* even rows: the +side first then the -side (gap ends up on -); odd rows the other way round */
-        for (int n = 0; n < 2 * MAZE_STEPS + 1; n++)
+    for (int r = 0; r < CH_ROWS; r++)
+        for (int n = 0; n < CH_STEPS; n++)
         {
             if (g_maze_tried[r][n]) continue;
-            int off = n == 0 ? 0 : n <= MAZE_STEPS ? n : -(n - MAZE_STEPS);
-            if (r & 1) off = -off;
             g_maze_tried[r][n] = 1;
-            float along = -700.f + 700.f * r, px = -g_kz_dy, py = g_kz_dx;
-            vec3 c = g_kz; c.x += g_kz_dx * along + px * 250.f * off; c.y += g_kz_dy * along + py * 250.f * off; c.z -= 40.f;
+            float side = g_ch_lane + dir * (500.f + 250.f * n);   /* starts a full barricade away from the lane's middle */
+            if ((side - g_ch_far) * dir > 0) { for (int q = n; q < CH_STEPS; q++) g_maze_tried[r][q] = 1; break; }   /* past the far wall */
+            float along = -750.f + 500.f * r;
+            vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
             if (*(void **)(pp + p_ret)) { g_maze_placed++; *where = c; return *(void **)(pp + p_ret); }
-            /* a miss out at the side: the wall is reached, skip the rest of that side */
-            if (n > 1 && n <= MAZE_STEPS) for (int q = n; q <= MAZE_STEPS; q++) g_maze_tried[r][q] = 1;
-            else if (n > MAZE_STEPS + 1) for (int q = n; q < 2 * MAZE_STEPS + 1; q++) g_maze_tried[r][q] = 1;
-            if (++attempts >= 6) return 0;   /* a few tries per call: the next call goes on */
+            if (++attempts >= 8) return 0;
         }
-    }
-    if (!g_maze_full++) logf_("bots: the maze is done (%d barricades)", g_maze_placed);
+    if (!g_maze_full++) logf_("bots: the channel walls are done (%d barricades)", g_maze_placed);
     return 0;
+}
+/* The lane's floor trap spots, front to back, each tried once. */
+static int g_ch_floor_next;
+static int channel_floor_spot(vec3 *v)
+{
+    if (!g_ch_ready || g_ch_floor_next >= CH_ROWS + 2) return 0;
+    float px = -g_kz_dy, py = g_kz_dx, along = -1250.f + 500.f * g_ch_floor_next++;
+    *v = g_kz; v->x += g_kz_dx * along + px * g_ch_lane; v->y += g_kz_dy * along + py * g_ch_lane; v->z -= 40.f;
+    return 1;
 }
 /* Place on the nearest grid of this surface to the kill zone: each grid tried at its centre and
    then at offsets (8 tries a grid, cycled), within 1600 of the kill zone. Returns the trap or 0. */
+static int g_ch_ready; static float g_ch_lane;
+static void channel_setup(void);
+/* How far a grid is from where the traps should go: the channel's lane once there is one (its length
+   through the kill zone), else the kill zone's middle. */
+static float grid_dist2(vec3 g)
+{
+    float dx = g.x - g_kz.x, dy = g.y - g_kz.y;
+    if (!g_ch_ready) return dx * dx + dy * dy;
+    float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx - g_ch_lane;
+    float over = fabsf(along) > 1250.f ? fabsf(along) - 1250.f : 0.f;
+    return over * over + side * side;
+}
 static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int surface, vec3 *where)
 {
+    channel_setup();
     static const float off[8][3] = { {0,0,0}, {200,0,0}, {-200,0,0}, {0,200,0}, {0,-200,0}, {0,0,150}, {200,200,0}, {-200,-200,0} };
     for (int pass = 0; pass < 6; pass++)
     {
@@ -2750,7 +2823,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
         for (int g = 0; g < g_ngrids[surface]; g++)
         {
             if (g_grids[surface][g].tries >= 8) continue;
-            float dx = g_grids[surface][g].loc.x - g_kz.x, dy = g_grids[surface][g].loc.y - g_kz.y, d = dx * dx + dy * dy;
+            float d = grid_dist2(g_grids[surface][g].loc);
             if (d < bd && fabsf(g_grids[surface][g].loc.z - g_kz.z) < 900.f) { bd = d; bestg = g; }
         }
         if (bestg < 0) { if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
@@ -2868,6 +2941,21 @@ build:
             if (bar) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
                        logf_("bots: bot %d placed %s (maze, %d in the maze) at %.0f %.0f %.0f (%d placed)", i, bn, g_maze_placed, at.x, at.y, at.z, g_traps_placed[i]); }
             return;   /* a miss is a wall reached, not a failure */
+        }
+        /* the channel's lane first: floor traps where every minion walks */
+        channel_setup();
+        for (vec3 cv; channel_floor_spot(&cv); )
+        {
+            uint8_t cq[96] = {0};
+            *(void **)(cq + p_item) = item; *(vec3 *)(cq + p_loc) = cv;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, cq, 0);
+            g_trap_tries[i]++;
+            if (*(void **)(cq + p_ret))
+            {
+                g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
+                logf_("bots: bot %d placed %s (floor, in the channel) at %.0f %.0f %.0f (%d placed)", i, bn, cv.x, cv.y, cv.z, g_traps_placed[i]);
+                return;
+            }
         }
         /* the floor is one big grid per area: use the route points within 1200 of the kill zone */
         static int fnext[8];
