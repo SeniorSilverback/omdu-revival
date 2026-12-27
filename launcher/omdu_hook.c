@@ -2126,7 +2126,8 @@ static void bot_release(int i)
 }
 /* Quick aim: five times a second, a fighting bot faces its target and keeps its focal point on it
    (the main bot check runs once a second; minions move in between). Only objects still live. */
-static void *g_aim_bot[8], *g_aim_pawn[8], *g_aim_target[8];
+static void *g_aim_bot[8], *g_aim_pawn[8], *g_aim_target[8], *g_bot_added_atk[8];
+static wchar_t g_bot_added_atk_name[8][64];
 static wchar_t g_aim_names[8][3][64];
 static void bots_aim(void)
 {
@@ -2241,6 +2242,28 @@ static int bot_fight(int i, void *bot, void *pawn)
                 void *rb = ((void **)ra->data)[k]; char cn[64]; class_name(rb, cn, sizeof cn);
                 if (strstr(cn, "MeleeAttack") || strstr(cn, "RangedAttack") || strstr(cn, "PrimaryAttack")) atk = rb;
             }
+            /* No attack behaviour (some heroes' bots get only their abilities): add one, as walking
+               adds RBotRBMoveTo (GetBotRB, else InitializeResponsiveBehavior), ranged first, then melee. */
+            static int tried_add[8];
+            if (!atk && !tried_add[i]++)
+            {
+                static const wchar_t *kinds[2] = { L"SpitfireGame.RBotRBRangedAttack", L"SpitfireGame.RBotRBMeleeAttack" };
+                void *get = find_func(bot, L"GetBotRB"), *add = find_func(bot, L"InitializeResponsiveBehavior");
+                for (int kk = 0; kk < 2 && !atk && add; kk++)
+                {
+                    void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, kinds[kk], 0);
+                    if (!cls) continue;
+                    uint8_t q[64];
+                    if (get) { memset(q, 0, sizeof q); *(void **)q = cls; *(int32_t *)(q + 8) = -1; *(int32_t *)(q + 12) = -1;
+                               ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, get, q, 0); int o = fn_parm_off(get, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
+                    if (!atk) { memset(q, 0, sizeof q); *(void **)q = cls; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, add, q, 0); int o = fn_parm_off(add, L"ReturnValue"); if (o >= 0) atk = *(void **)(q + o); }
+                    if (atk && !looks_like_object((uint64_t)(uintptr_t)atk)) atk = 0;
+                    logf_("bots: bot %d had no attack behaviour; added %ls: %p", i, kinds[kk], atk);
+                }
+                g_bot_added_atk[i] = atk;
+                if (atk) remember_name(atk, g_bot_added_atk_name[i]);
+            }
+            if (!atk && g_bot_added_atk[i] && still_there(g_bot_added_atk[i], g_bot_added_atk_name[i])) atk = g_bot_added_atk[i];
             void *fp = find_func(bot, L"SetFocalPoint");
             if (fp) { uint8_t q[32] = {0}; memcpy(q, mp, 12); ((process_event_t)(g_base + RVA_PROCESS_EVENT))(bot, fp, q, 0); }
             if (atk)
@@ -2281,7 +2304,10 @@ static int bot_fight(int i, void *bot, void *pawn)
                     void *rb = ((void **)ra->data)[k]; if (!rb || rb == atk) continue;
                     char cn[64]; class_name(rb, cn, sizeof cn);
                     if (!listed[i] && ll < (int)sizeof lst - 70) ll += snprintf(lst + ll, sizeof lst - ll, " %s", cn);
-                    if ((strstr(cn, "Ability") || strstr(cn, "Spell") || strstr(cn, "Cast") || strstr(cn, "SecondaryAttack")) && nab < 8) abs_[nab++] = rb;
+                    /* abilities: everything that isn't trap placing, chests, upgrades, movement, a role or an attack */
+                    static const char *chores[] = { "PlaceTrap", "PickUpChest", "ChooseWeaver", "DefaultBehavior", "Role", "MoveTo", "Hunt", "Attack" };
+                    int chore = 0; for (int c2 = 0; c2 < 8; c2++) if (strstr(cn, chores[c2])) chore = 1;
+                    if (!chore && nab < 8) abs_[nab++] = rb;
                 }
                 if (!listed[i]++) logf_("bots: bot %d behaviours:%s", i, lst);
                 if (nab && ++ab_tick[i] >= 5)
