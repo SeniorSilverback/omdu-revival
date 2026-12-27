@@ -98,7 +98,7 @@ public static class Achievements
         new(1032, K, "ico_ach_minion_hazards", 1_000, Track.Lifetime, "KillDmg_RDamageTypeDamageVolume"),   // any death by hazard damage, whatever pushed it in (a hero, a flip trap)
         new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "KillBy_RTrapEnvironment*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
-        new(1035, U, "ico_ach_unchained_hour", 60),
+        new(1035, U, "ico_ach_unchained_hour", 60, Track.Lifetime, "UnchainedMinutes"),   // minutes Unchained (the hook times ESN_PlayerUnchainedStart/End)
         new(1036, U, "ico_ach_five_star_natural", 1),
         new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1),
         new(1038, D, "ico_ach_traps_tier7", 20, Track.TrapsTier7, Title: TitleTinkerer),
@@ -114,7 +114,7 @@ public static class Achievements
         new(1049, H, "ico_ach_oziel_secondary", 1_000),
         new(1050, H, "ico_ach_oziel_passive", 2_000, Track.BestInMatch, "PeakGenericResource", "Oziel"),
         new(1051, H, "ico_ach_tundra_frozen_1000", 1_000, Track.HeroLifetime, "KillSt_Frozen", "Tundra"),   // kill tally: enemy frozen when it died
-        new(1052, H, "ico_ach_tundra_e", 5_000),
+        new(1052, H, "ico_ach_tundra_e", 5_000, Track.HeroLifetime, "DisableSt_Frozen_with_None", "Tundra"),   // Flash Freeze: freezes by Tundra with no weapon hit behind them
         new(1053, H, "ico_ach_midnight_secondary", 100, Track.HeroLifetime, "KillWith_Weapon_*_m1_on_*Kobold*", "Midnight"),   // Vital Strike = right click, on kobolds
         new(1054, H, "ico_ach_midnight_stunned_500", 500, Track.HeroLifetime, "KillSt_Stun", "Midnight"),   // kill tally: enemy stunned when it died
         new(1055, H, "ico_ach_bionka_secondary", 5_000, Track.HeroLifetime, "KillWith_Weapon_*_m1", "Bionka"),   // Slam It Down = right click (tested)
@@ -135,7 +135,7 @@ public static class Achievements
         new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
         new(1071, H, "ico_ach_mesmerize_minions_single_use", 50),
         new(1072, H, "ico_ach_maximilian_secondary", 50),
-        new(1073, H, "ico_ach_maximilian_e", 10_000),
+        new(1073, H, "ico_ach_maximilian_e", 10_000, Track.HeroLifetime, "DisableSt_Stun", "Maximilian"),   // stuns credited to the player as Maximilian
         new(1074, I, "ico_ach_damage_gear_50000", 50_000),
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
         new(1076, I, "ico_ach_oil_gallons_1000I", 200),
@@ -162,7 +162,7 @@ public static class Achievements
         new(1098, H, "ico_ach_Bloodspike_Bloodbath_Stacks", 50, Track.BestInMatch, "PeakBuffStacks", "Bloodspike"),   // Bloodbath (right click, decays): highest stack count on a HUD buff
         new(1099, H, "ico_ach_Zoey_Stun_Yourself", 15),
         new(1100, I, "ico_ach_Scroll_Resurrect_Teammates", 10),
-        new(1101, I, "ico_ach_Rift_Points_Saved", 50),
+        new(1101, I, "ico_ach_Rift_Points_Saved", 50, Track.Lifetime, "RiftPointsSaved"),   // ESN_RiftPointSaved events; untested
         new(1102, H, "ico_ach_Temper_Kill_With_Hazards", 500, Track.HeroLifetime, "KillBy_RDamageVolume", "Temper"),   // hazard kills as Temper (his knockback is Bull Rush); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1103, H, "ico_ach_Temper_Gain_Rage", 50, Track.HeroLifetime, "GenericResourceMaxed", "Temper"),   // max rage reached (hook: his rage bar, a generic resource, at its max)
         new(1125, I, "ico_ach_win_one_chaos_trial", 1, Track.ChaosWins),
@@ -198,8 +198,8 @@ public static class Achievements
         new(1129, G, "ico_ach_use_polymorph", 75, Track.SabotageCardUse, Stat: "spell_polychicken_t", Item: 102465),
         new(1130, H, "ico_ach_deadeye_bombA", 5_000),
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
-        new(1132, H, "ico_ach_deadeye_use_dashA", 500),
-        new(1133, H, "ico_ach_master_use_rift", 100),
+        new(1132, H, "ico_ach_deadeye_use_dashA", 500, Track.HeroLifetime, "Use_DodgeRoll_Deadeye", "Deadeye"),   // Outta the Way uses; untested
+        new(1133, H, "ico_ach_master_use_rift", 100, Track.HeroLifetime, "Use_Rift_Cygnus", "Cygnus"),   // Rift Shard uses; untested
         new(1134, H, "ico_ach_master_chain_lightning", 2_500, Track.HeroLifetime, "KillWith_Weapon_Cygnus_m1", "Cygnus"),   // Chain Lightning: his right click (kills by its jumps may show with no item and aren't counted)
         new(1135, H, "ico_ach_yilin_use_rc", 100),
         new(1136, H, "ico_ach_yilin_e_hits", 2_500),

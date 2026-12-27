@@ -146,7 +146,9 @@ public sealed class MatchLog
             {
                 if (!byObject.TryGetValue(st.Groups[1].Value, out Player sp)) { byObject[st.Groups[1].Value] = sp = new Player { Object = st.Groups[1].Value }; r.Players.Add(sp); }
                 string sk = st.Groups[2].Value;
-                sp.Stats.Values[sk] = sp.Stats.Values.GetValueOrDefault(sk) + double.Parse(st.Groups[3].Value, CultureInfo.InvariantCulture);
+                double sv = double.Parse(st.Groups[3].Value, CultureInfo.InvariantCulture);
+                sp.Stats.Values[sk] = sp.Stats.Values.GetValueOrDefault(sk) + sv;
+                if (sk == "UnchainedSeconds") sp.Stats.Values["UnchainedMinutes"] = sp.Stats.Values.GetValueOrDefault("UnchainedMinutes") + sv / 60;
                 continue;
             }
             Match k = KillLine.Match(lines[i]);

@@ -1047,7 +1047,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     static int logged[256];
     static struct { char pri[48]; ULONGLONG since; } unch[8];
     if (g_stats_written) return;
-    char ac[64], aa[64], dn[64] = "-", dc[64] = "-", pri[64];
+    char ac[64], aa[64], dn[64] = "-", dc[64] = "-", pri[64] = "-";
     class_name(actor, ac, sizeof ac); arch_name(actor, aa, sizeof aa);
     safe_obj_name((uint64_t)(uintptr_t)data, dn, sizeof dn);
     if (strcmp(dn, "-")) safe_obj_name(*(uint64_t *)((uint8_t *)data + 0x50), dc, sizeof dc);
@@ -1107,7 +1107,13 @@ static void on_game_event(uint8_t id, void *actor, void *data)
         char k[120];
         if (item) { snprintf(k, sizeof k, "Disable_%s_m%d", in, fm); stat_count(pri, k, 1); }
         static const char *dn_[12] = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
-        for (int bit = 0; deb > 0 && bit < 12; bit++) if (deb & (1 << bit)) { snprintf(k, sizeof k, "DisableSt_%s", dn_[bit]); stat_count(pri, k, 1); }
+        char with[80]; if (item) snprintf(with, sizeof with, "%s_m%d", in, fm); else snprintf(with, sizeof with, "None");
+        for (int bit = 0; deb > 0 && bit < 12; bit++) if (deb & (1 << bit))
+        {
+            snprintf(k, sizeof k, "DisableSt_%s", dn_[bit]); stat_count(pri, k, 1);
+            /* ... and with what: an item and fire mode, or None (an ability that doesn't damage, like Flash Freeze) */
+            snprintf(k, sizeof k, "DisableSt_%s_with_%s", dn_[bit], with); stat_count(pri, k, 1);
+        }
         return;
     }
     /* whose: from the actor (an item, a totem, a player info), else the event data */
@@ -1120,7 +1126,10 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     char k[120];
     switch (id)
     {
-    case ESN_USEABLE_FIRED: snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1); break;
+    case ESN_USEABLE_FIRED:
+        snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1);
+        if (is_data) { snprintf(k, sizeof k, "Use_%s_m%d", what, ((uint8_t *)data)[0x70]); stat_count(pri, k, 1); }   /* FireMode at 0x70 */
+        break;
     case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
     case ESN_MOB_DISABLED: break;   /* counted above, from the minion's last hit */
     case ESN_RIFT_POINT_SAVED: stat_count(pri, "RiftPointsSaved", 1); break;
