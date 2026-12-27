@@ -217,6 +217,7 @@ to start with. Type /help for the list:
   /sabotage reset                 clear your Sabotage rating
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
+  /version                        the server's OMDU Revival version (anyone can use it)
   /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue  /unlockheroes  /bots   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
@@ -316,7 +317,10 @@ Known limits:
     exactly, the original rule.
   - Test bots ("bots" command) are for testing: only 8 heroes have bot behaviours in the game
     (Oziel, Zoey, Bionka, Blackpaw, Hogarth, Ivy, Smolder, Maximilian), and they fight well below
-    a real player.
+    a real player. They build a kill zone halfway along the route (barricade rows in a zigzag with
+    traps between, one guardian), fight at its exit, and the other team's bots send minion cards
+    each round (no spells yet). Their building is still being worked on, and is made for maps with
+    one way in: they don't yet defend a second entrance. They don't show on the in-game Tab screen.
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.
