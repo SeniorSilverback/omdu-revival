@@ -1558,12 +1558,13 @@ static int card_cost(int k)
     const char *c = g_bot_cards[k];
     return strstr(c, "_Regular") ? 4 : strstr(c, "_AllStar") ? 3 : strstr(c, "_Small") ? 1 : 2;
 }
-/* Each round the other team's bots get (3 + round) points of cards each: ~2 cards in round 1, ~4-5 by round 6. */
-static int g_card_budget;
+/* Each round the other team's bots get (2 + round) points of cards each: ~2 small cards in round 1, ~4-5 by round 6. */
+static int g_card_budget, g_card_max = 2;
 static void bot_card_budget(int wave)
 {
     int bots = (g_botwaves + 1) / 2;
-    g_card_budget = (3 + (wave > 0 ? wave : 1)) * (bots > 0 ? bots : 1);
+    g_card_budget = (2 + (wave > 0 ? wave : 1)) * (bots > 0 ? bots : 1);
+    g_card_max = 1 + (wave > 0 ? wave : 1);   /* round 1: Small and Med only, All-Stars from round 2, bosses from 3 */
     int left = 0; for (int k = 0; k < g_bot_ncards; k++) if (!g_card_used[k] && _strnicmp(g_bot_cards[k], "Spell_", 6)) left++;
     if (left < 6) memset(g_card_used, 0, sizeof g_card_used);   /* nearly all used: the deck comes round again */
     logf_("bots: round %d, the other team's %d bot(s) have %d points of cards (%d cards unused)", wave, bots, g_card_budget, left);
@@ -1600,7 +1601,7 @@ static int spawn_bot_waves(int wave, int count)
         if (!_strnicmp(card, "Spell_", 6)) continue;
         if (g_card_used[ck]) continue;
         int cost = card_cost(ck);
-        if (cost > g_card_budget) { if (tries > 30) return 1; continue; }   /* can't afford: the slot goes unused */
+        if (cost > g_card_budget || cost > g_card_max) { if (tries > 30) return 1; continue; }   /* can't afford: the slot goes unused */
         wchar_t path[96]; swprintf(path, 96, L"%hs", card);
         void *data = card_spawn_wave_data(path);
         if (!data) { if (tries < 6) logf_("bots: %ls has no spawn-wave effect", path); continue; }
@@ -1678,7 +1679,7 @@ static void bots_check(void)
     {
         spawn_at = 0;
         if (g_botwaves < 0) spawn_bot_waves(wave + 1, 0);   /* reads how many */
-        bot_card_budget(wave + 1);
+        bot_card_budget(wave);
         ncard_at = g_botwaves > 0 ? (g_card_budget > 16 ? 16 : g_card_budget) : 0;   /* at most one card a point */
         for (int k = 0; k < ncard_at; k++) card_at[k] = now + (ULONGLONG)(rand() % 52000);
     }
@@ -2446,7 +2447,7 @@ static int bot_fight(int i, void *bot, void *pawn)
 #define MAX_GRIDS 160
 static struct { vec3 loc; int tries; } g_grids[3][MAX_GRIDS];
 static int g_ngrids[3] = { -1, -1, -1 };
-static vec3 g_kz; static int g_has_kz;
+static vec3 g_kz; static int g_has_kz; static float g_kz_grow;   /* the zone widens as it fills up */
 static void load_grids(void)
 {
     if (g_ngrids[0] >= 0) return;
@@ -2501,14 +2502,14 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
     static const float off[8][3] = { {0,0,0}, {200,0,0}, {-200,0,0}, {0,200,0}, {0,-200,0}, {0,0,150}, {200,200,0}, {-200,-200,0} };
     for (int pass = 0; pass < 6; pass++)
     {
-        int bestg = -1; float bd = 2200.f * 2200.f;
+        int bestg = -1; float bd = (2200.f + g_kz_grow) * (2200.f + g_kz_grow);
         for (int g = 0; g < g_ngrids[surface]; g++)
         {
             if (g_grids[surface][g].tries >= 8) continue;
             float dx = g_grids[surface][g].loc.x - g_kz.x, dy = g_grids[surface][g].loc.y - g_kz.y, d = dx * dx + dy * dy;
             if (d < bd && fabsf(g_grids[surface][g].loc.z - g_kz.z) < 900.f) { bd = d; bestg = g; }
         }
-        if (bestg < 0) return 0;
+        if (bestg < 0) { if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
         if (surface == 1) { c.x += off[t][0] * 0.5f; c.y += off[t][1] * 0.5f; c.z += (t & 1 ? 120.f : -60.f); }
@@ -2611,7 +2612,7 @@ build:
             {
                 int c = (fnext[i] + n) % g_nspots;
                 float dx = g_spots[c].x - g_kz.x, dy = g_spots[c].y - g_kz.y;
-                if (dx * dx + dy * dy < 1200.f * 1200.f && fabsf(g_spots[c].z - g_kz.z) < 600.f) { k = c; break; }
+                if (dx * dx + dy * dy < (1200.f + g_kz_grow) * (1200.f + g_kz_grow) && fabsf(g_spots[c].z - g_kz.z) < 600.f) { k = c; break; }
             }
             if (k < 0) break;
             fnext[i] = k + 1;
@@ -2629,6 +2630,7 @@ build:
             }
         }
         g_trap_fails[i][ri]++;
+        if (g_trap_fails[i][ri] >= 3 && g_kz_grow < 4000.f) { g_kz_grow += 600.f; g_trap_fails[i][ri] = 0; logf_("bots: the kill zone floor is full, widening to %.0f", 1200.f + g_kz_grow); }
         return;
     }
     if (g_has_kz && surface && g_ngrids[surface] > 0)
