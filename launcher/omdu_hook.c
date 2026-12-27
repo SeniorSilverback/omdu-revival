@@ -955,6 +955,18 @@ static void on_pickup(void *pickup, void *data)
 
 /* Whose it is: a player info's name, from the object itself, its PlayerReplicationInfo (a pawn or
    controller), or its Instigator or Owner (an item, a totem, a projectile), two steps at most. */
+/* A pointer read from a field of unknown type looks like a live object: readable, and its class readable. */
+static int looks_like_object(uint64_t raw)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    if (raw <= 0x10000 || (raw & 7) || !VirtualQuery((void *)raw, &mi, sizeof mi) || mi.State != MEM_COMMIT
+        || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || raw + 0x60 > (uint64_t)mi.BaseAddress + mi.RegionSize) return 0;
+    uint64_t cls = *(uint64_t *)(raw + 0x50);
+    if (cls <= 0x10000 || (cls & 7) || !VirtualQuery((void *)cls, &mi, sizeof mi) || mi.State != MEM_COMMIT
+        || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || cls + 0x80 > (uint64_t)mi.BaseAddress + mi.RegionSize) return 0;
+    return 1;
+}
+
 static int owner_pri(void *obj, char *out, size_t n)
 {
     snprintf(out, n, "-");
@@ -964,10 +976,15 @@ static int owner_pri(void *obj, char *out, size_t n)
         if (!strncmp(nm, "RPlayerReplicationInfo_", 23)) { snprintf(out, n, "%s", nm); return 1; }
         int op = find_prop(obj, L"PlayerReplicationInfo");
         void *r = op > 0 ? *(void **)((uint8_t *)obj + op) : 0;
-        if (r) { obj_name(r, out, n); return !strncmp(out, "RPlayerReplicationInfo_", 23); }
-        int oi = find_prop(obj, L"Instigator"), oo = find_prop(obj, L"Owner");
-        void *next = oi > 0 ? *(void **)((uint8_t *)obj + oi) : 0;
-        if (!next && oo > 0) next = *(void **)((uint8_t *)obj + oo);
+        if (r && looks_like_object((uint64_t)(uintptr_t)r)) { obj_name(r, out, n); return !strncmp(out, "RPlayerReplicationInfo_", 23); }
+        static const wchar_t *links[] = { L"Instigator", L"InstigatorPawn", L"InstigatorController", L"Causer", L"DamageCauser",
+                                          L"Attacker", L"User", L"OwnerPawn", L"Owner" };
+        void *next = 0;
+        for (int l = 0; l < 9 && !next; l++)
+        {
+            int o = find_prop(obj, links[l]);
+            if (o > 0 && looks_like_object(*(uint64_t *)((uint8_t *)obj + o))) next = *(void **)((uint8_t *)obj + o);
+        }
         if (next == obj) break;
         obj = next;
     }
@@ -987,9 +1004,28 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     class_name(actor, ac, sizeof ac); arch_name(actor, aa, sizeof aa);
     safe_obj_name((uint64_t)(uintptr_t)data, dn, sizeof dn);
     if (strcmp(dn, "-")) safe_obj_name(*(uint64_t *)((uint8_t *)data + 0x50), dc, sizeof dc);
-    int mine = owner_pri(actor, pri, sizeof pri);
-    /* data only when it is plainly a pawn, controller or player info (it can also be a plain struct) */
-    if (!mine && (strstr(dc, "Pawn") || strstr(dc, "Controller") || strstr(dc, "ReplicationInfo"))) mine = owner_pri(data, pri, sizeof pri);
+    /* The game's event data object (REventDataUseableFired, REventDataMobDisabled, ...): which of the
+       likely field names it has, logged for the first two of each kind. */
+    int is_data = strstr(dc, "EventData") != 0;
+    static int probed[256];
+    if (is_data && probed[id]++ < 2)
+    {
+        static const wchar_t *cand[] = { L"Instigator", L"InstigatorPawn", L"InstigatorController", L"Causer", L"DamageCauser", L"Source",
+            L"SourceActor", L"Attacker", L"Owner", L"Pawn", L"User", L"Useable", L"Item", L"FireMode", L"DebuffType", L"DebuffTypes",
+            L"DisableType", L"Type", L"Mob", L"Target", L"Victim", L"Duration", L"ActionData", L"Action", L"Controller",
+            L"PlayerReplicationInfo", L"EventInstigator", L"Damage", L"Amount", L"Location", L"OwnerPawn", L"Actor" };
+        for (int c = 0; c < (int)(sizeof cand / sizeof cand[0]); c++)
+        {
+            int o = find_prop(data, cand[c]);
+            if (o <= 0) continue;
+            uint64_t raw = *(uint64_t *)((uint8_t *)data + o); char on[64]; safe_obj_name(raw, on, sizeof on);
+            logf_("event %d data: %ls at %#x = %#llx %s", id, cand[c], o, (unsigned long long)raw, on);
+        }
+    }
+    /* whose: a disable is about the minion (the actor), so the event data says who did it */
+    int mine = 0;
+    if (id != ESN_MOB_DISABLED) mine = owner_pri(actor, pri, sizeof pri);
+    if (!mine && (is_data || strstr(dc, "Pawn") || strstr(dc, "Controller") || strstr(dc, "ReplicationInfo"))) mine = owner_pri(data, pri, sizeof pri);
     if (logged[id]++ < 8) logf_("event %d: %s (%s), data %s (%s), player %s", id, ac, aa, dn, dc, pri);
     if (!mine) return;
     const char *what = strcmp(aa, "-") ? aa : ac;
