@@ -384,6 +384,8 @@ static int g_ending_nvts;
 #define ESN_PICKUP_PICKED_UP      45
 #define ESN_TOTEM_SPAWNED         27
 #define ESN_MOB_DISABLED          38
+#define ESN_MOB_DAMAGED           35
+#define ESN_MOB_TAKE_DAMAGE       36
 #define ESN_UNCHAINED_START       52
 #define ESN_UNCHAINED_END         53
 #define ESN_USEABLE_FIRED         60
@@ -407,9 +409,11 @@ static int is_hero(void *actor) { return *(uintptr_t *)actor == g_base + RVA_PAW
 /* Remember the first hero spawn that happens before the modifiers are set; always pass it on. */
 static void on_pickup(void *pickup, void *data);
 static void on_game_event(uint8_t id, void *actor, void *data);
+static void on_mob_hit(uint8_t id, void *actor, void *data);
 static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
 {
     if (id == ESN_PICKUP_PICKED_UP && actor) on_pickup(actor, data);
+    else if (actor && (id == ESN_MOB_DAMAGED || id == ESN_MOB_TAKE_DAMAGE)) on_mob_hit(id, actor, data);
     else if (actor && (id == ESN_USEABLE_FIRED || id == ESN_TOTEM_SPAWNED || id == ESN_MOB_DISABLED || id == ESN_UNCHAINED_START
                        || id == ESN_UNCHAINED_END || id == ESN_RIFT_POINT_SAVED)) on_game_event(id, actor, data);
     if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
@@ -925,6 +929,59 @@ static void stat_count(const char *pri, const char *key, int n)
     g_statkv[g_nstatkv++].n = n;
 }
 
+static void stat_max(const char *pri, const char *key, int v)
+{
+    char k[200]; snprintf(k, sizeof k, "%s|%s", pri, key);
+    for (int i = 0; i < g_nstatkv; i++) if (!strcmp(g_statkv[i].key, k)) { if (v > g_statkv[i].n) g_statkv[i].n = v; return; }
+    if (g_nstatkv >= MAX_STAT_KEYS) return;
+    snprintf(g_statkv[g_nstatkv].key, sizeof g_statkv[0].key, "%s", k);
+    g_statkv[g_nstatkv++].n = v;
+}
+
+/* "In a single use": a player's most kills with one item within a second (PeakKillBurst_<item>_m<mode>),
+   and their most kills / disables within a second of using an item (PeakKillsAfterUse_<item>,
+   PeakDisablesAfterUse_<item>), the best of the match. */
+#define BURST_MS 1000
+static struct { char pri[48], what[80]; ULONGLONG start; int n; } g_bursts[32];
+static struct { char pri[48], what[80]; ULONGLONG at; int kills, disables; } g_uses[16];
+static void burst_kill(const char *pri, const char *with)
+{
+    ULONGLONG now = GetTickCount64();
+    if (strcmp(with, "-"))
+    {
+        int b = -1, old = 0;
+        for (int i = 0; i < 32; i++)
+        {
+            if (!strcmp(g_bursts[i].pri, pri) && !strcmp(g_bursts[i].what, with)) { b = i; break; }
+            if (g_bursts[i].start < g_bursts[old].start) old = i;
+        }
+        if (b < 0) { b = old; snprintf(g_bursts[b].pri, 48, "%s", pri); snprintf(g_bursts[b].what, 80, "%s", with); g_bursts[b].start = 0; }
+        if (now - g_bursts[b].start <= BURST_MS) g_bursts[b].n++; else { g_bursts[b].start = now; g_bursts[b].n = 1; }
+        char k[120]; snprintf(k, sizeof k, "PeakKillBurst_%s", with); stat_max(pri, k, g_bursts[b].n);
+    }
+    for (int i = 0; i < 16; i++)
+        if (g_uses[i].at && !strcmp(g_uses[i].pri, pri) && now - g_uses[i].at <= BURST_MS)
+        { char k[120]; snprintf(k, sizeof k, "PeakKillsAfterUse_%s", g_uses[i].what); stat_max(pri, k, ++g_uses[i].kills); }
+}
+static void burst_disable(const char *pri)
+{
+    ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 16; i++)
+        if (g_uses[i].at && !strcmp(g_uses[i].pri, pri) && now - g_uses[i].at <= BURST_MS)
+        { char k[120]; snprintf(k, sizeof k, "PeakDisablesAfterUse_%s", g_uses[i].what); stat_max(pri, k, ++g_uses[i].disables); }
+}
+static void burst_use(const char *pri, const char *what)
+{
+    int u = -1, old = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        if (!strcmp(g_uses[i].pri, pri) && !strcmp(g_uses[i].what, what)) { u = i; break; }
+        if (g_uses[i].at < g_uses[old].at) old = i;
+    }
+    if (u < 0) { u = old; snprintf(g_uses[u].pri, 48, "%s", pri); snprintf(g_uses[u].what, 80, "%s", what); }
+    g_uses[u].at = GetTickCount64(); g_uses[u].kills = g_uses[u].disables = 0;
+}
+
 static void safe_obj_name(uint64_t raw, char *out, size_t n);
 static int victim_debuffs(void *pawn);
 /* A pickup was picked up (ESN_PickupPickedUp: the pickup actor, and data, which should be who took it).
@@ -1104,6 +1161,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
         if (src) class_name(src, sn, sizeof sn);
         if (logged[id]++ < 10) logf_("event 38: %s disabled, last hit %s_m%d (by %s), debuffs %d, player %s", ac, in, fm, sn, deb, pri);
         if (!who) return;
+        burst_disable(pri);
         char k[120];
         if (item) { snprintf(k, sizeof k, "Disable_%s_m%d", in, fm); stat_count(pri, k, 1); }
         static const char *dn_[12] = { "Stun", "Slow", "DOT", "TrapDisable", "Mesmerize", "Root", "Knockback", "Armor", "Damage", "Ability", "Frozen", "Burning" };
@@ -1128,6 +1186,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     {
     case ESN_USEABLE_FIRED:
         snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1);
+        if (strncmp(what, "RItemTrap", 9) && strncmp(what, "Weapon_", 7)) burst_use(pri, what);   /* abilities */
         if (is_data) { snprintf(k, sizeof k, "Use_%s_m%d", what, ((uint8_t *)data)[0x70]); stat_count(pri, k, 1); }   /* FireMode at 0x70 */
         break;
     case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
@@ -1151,6 +1210,38 @@ static void on_game_event(uint8_t id, void *actor, void *data)
         break;
     }
     }
+}
+
+/* A minion was hit (ESN_MobDamaged 35, ESN_MobTakeDamage 36; these come often, so this is kept
+   light). Who and how, from the minion's last hit as for kills and disables: counted as
+   Hit_<item>_m<mode> (35) and Hurt_<item>_m<mode> (36). The event data's fields are listed once,
+   for the damage amount later. Item -> player is cached. */
+static void on_mob_hit(uint8_t id, void *actor, void *data)
+{
+    static struct { void *item; char pri[48]; int mine; } cache[32];
+    static int nc, listed35, listed36, logged;
+    if (g_stats_written) return;
+    if (data && g_off_children >= 0 && ((id == ESN_MOB_DAMAGED && !listed35++) || (id == ESN_MOB_TAKE_DAMAGE && !listed36++))
+        && looks_like_object((uint64_t)(uintptr_t)data))
+        list_fields(data, id == ESN_MOB_DAMAGED ? "mob damaged" : "mob take damage");
+    if (g_off_lastsrc < 0) g_off_lastsrc = find_prop(actor, L"LastDamageSource");
+    if (g_off_lastsrc <= 0) return;
+    void *item = *(void **)((uint8_t *)actor + g_off_lastsrc);
+    int fm = ((uint8_t *)actor + g_off_lastsrc)[0x10];
+    if (!item || !looks_like_object((uint64_t)(uintptr_t)item)) return;
+    int c = -1;
+    for (int i = 0; i < nc; i++) if (cache[i].item == item) { c = i; break; }
+    if (c < 0)
+    {
+        c = nc < 32 ? nc++ : (int)(((uintptr_t)item >> 4) % 32);
+        cache[c].item = item;
+        cache[c].mine = owner_pri(item, cache[c].pri, sizeof cache[c].pri);
+    }
+    char in[64]; arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in);
+    if (logged++ < 6) { char ac[64]; class_name(actor, ac, sizeof ac); logf_("event %d: %s hit by %s_m%d, player %s", id, ac, in, fm, cache[c].pri); }
+    if (!cache[c].mine) return;
+    char k[120]; snprintf(k, sizeof k, "%s_%s_m%d", id == ESN_MOB_DAMAGED ? "Hit" : "Hurt", in, fm);
+    stat_count(cache[c].pri, k, 1);
 }
 
 static void kill_count(const char *key)
@@ -1216,6 +1307,15 @@ static void on_kill_earned(void *pawn, void *killed, void *kpawn, void *dmg)
         }
         snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s|%d|%s", a, b, c, d, e, g, victim_debuffs(kpawn), w);
         kill_count(key);
+        if (!strncmp(a, "RPlayerReplicationInfo_", 23)) burst_kill(a, w);
+        /* killed in the air (Physics == PHYS_Falling): KillAir and KillAir_<item>_m<mode> */
+        static int off_phys = -2;
+        if (off_phys == -2) off_phys = find_prop(kpawn, L"Physics");
+        if (off_phys > 0 && ((uint8_t *)kpawn)[off_phys] == 2 && !strncmp(a, "RPlayerReplicationInfo_", 23))
+        {
+            stat_count(a, "KillAir", 1);
+            if (strcmp(w, "-")) { char ka[120]; snprintf(ka, sizeof ka, "KillAir_%s", w); stat_count(a, ka, 1); }
+        }
     }
     g_oke_orig(pawn, killed, kpawn, dmg);
 }

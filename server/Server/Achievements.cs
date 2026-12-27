@@ -75,7 +75,7 @@ public static class Achievements
         new(1009, D, "ico_ach_second_tier", 1, Track.TrapTier2),
         new(1010, D, "ico_ach_part_fivetraps", 5, Track.PartsInTraps),
         new(1011, I, "ico_ach_coin_collector", 150_000, Track.BestInMatch, "TotalCoin"),
-        new(1012, K, "ico_ach_minions_in_air", 50),
+        new(1012, K, "ico_ach_minions_in_air", 50, Track.Lifetime, "KillAir"),   // kills of enemies in the air (Physics falling); untested
         new(1013, I, "ico_ach_home_guardians", 100),
         new(1014, D, "ico_ach_three_parts", 1, Track.ThreePartsInTrap, Title: TitleEngineer),
         new(1015, S, "ico_ach_five_star", 0, Track.FiveStarAll),
@@ -100,12 +100,12 @@ public static class Achievements
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60, Track.Lifetime, "UnchainedMinutes"),   // minutes Unchained (the hook times ESN_PlayerUnchainedStart/End)
         new(1036, U, "ico_ach_five_star_natural", 1),
-        new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1),
+        new(1037, H, "ico_ach_kill_minions_midair_while_pouncing", 1, Track.HeroLifetime, "KillAir_Weapon_Blackpaw_m1", "Blackpaw"),   // a midair kill with Pounce (his right click); untested
         new(1038, D, "ico_ach_traps_tier7", 20, Track.TrapsTier7, Title: TitleTinkerer),
         new(1040, I, "ico_ach_combo_fifteen", 15, Track.BestInMatch, "BestCombo"),
         new(1041, K, "ico_ach_boss_kills", 500, Track.Lifetime, "NumBossKills"),
         new(1042, H, "ico_ach_tundra_shift", 250_000),
-        new(1043, H, "ico_ach_gabriella_q", 30),
+        new(1043, H, "ico_ach_gabriella_q", 30, Track.BestInMatch, "PeakKillsAfterUse_*FireAllTraps*", "Gabriella"),   // most kills within 1s of Kinetic Pulse; untested
         new(1044, S, "ico_ach_weekly_challenge_50star", 50, Track.ChallengeStars),
         new(1045, I, "ico_ach_endless_wave_15", 15, Track.EndlessWaves),
         new(1046, I, "ico_ach_endless_wave_25", 25, Track.EndlessWaves),
@@ -133,8 +133,8 @@ public static class Achievements
         new(1068, H, "ico_ach_smolder_e", 50_000),
         new(1069, H, "ico_ach_smolder_naptha", 1_000, Track.HeroLifetime, "KillSt_Armor", "Smolder"),   // naphtha: an armor debuff (+fire damage taken)
         new(1070, H, "ico_ach_gabriella_e", 500, Track.HeroLifetime, "PrimaryAbilityUseCount", "Gabriella"),   // Blink (Q)
-        new(1071, H, "ico_ach_mesmerize_minions_single_use", 50),
-        new(1072, H, "ico_ach_maximilian_secondary", 50),
+        new(1071, H, "ico_ach_mesmerize_minions_single_use", 50, Track.BestInMatch, "PeakDisablesAfterUse_Mesmerize_Sorceress", "Gabriella"),   // most disables within 1s of Devious Allure; untested
+        new(1072, H, "ico_ach_maximilian_secondary", 50, Track.BestInMatch, "PeakKillBurst_ShotgunBlast_Warmage_m0", "Maximilian"),   // most In Your Faces kills within a second; untested
         new(1073, H, "ico_ach_maximilian_e", 10_000, Track.HeroLifetime, "DisableSt_Stun", "Maximilian"),   // stuns credited to the player as Maximilian
         new(1074, I, "ico_ach_damage_gear_50000", 50_000),
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
@@ -151,7 +151,7 @@ public static class Achievements
         new(1086, H, "ico_ach_Stinkeye_Place_Totems", 100, Track.HeroLifetime, "PrimaryAbilityUseCount+SecondaryAbilityUseCount", "Stinkeye"),   // both totems (Q, E)
         new(1087, H, "ico_ach_gabriella_secondary", 5_000),
         new(1088, H, "ico_ach_Bloodspike_Execute_Ogres", 50),
-        new(1089, H, "ico_ach_ivy_secondary", 5_000),
+        new(1089, H, "ico_ach_ivy_secondary", 5_000, Track.HeroLifetime, "Hit_Weapon_Ivy_m1", "Ivy"),   // Penetrating Arrow hits (ESN_MobDamaged, the minion's last hit); untested
         new(1090, H, "ico_ach_Oziel_Damage_Self_With_Life_Tap", 25_000),
         new(1091, H, "ico_ach_Zoey_Pet_Kills", 500, Track.HeroLifetime, "KillBy_RApprenticeFamiliar*", "Zoey"),   // Feebee's shots (RApprenticeFamiliarSeekingProjectile<School>)
         new(1092, H, "ico_ach_Dobbin_Dig_Mineshafts", 200, Track.HeroLifetime, "PrimaryAbilityUseCount", "Dobbin"),   // Mineshaft Shortcut (Q)
@@ -196,13 +196,13 @@ public static class Achievements
         new(1119, G, "ico_ach_use_kobold_pups", 25, Track.SabotageCardUse, Stat: "koboldpup_med", Item: 102212),
         new(1120, G, "ico_ach_use_hire_merc", 75, Track.SabotageCardUse, Stat: "spell_spawnrandommerc", Item: 102215),
         new(1129, G, "ico_ach_use_polymorph", 75, Track.SabotageCardUse, Stat: "spell_polychicken_t", Item: 102465),
-        new(1130, H, "ico_ach_deadeye_bombA", 5_000),
+        new(1130, H, "ico_ach_deadeye_bombA", 5_000, Track.HeroLifetime, "Hit_Weapon_Deadeye_m1", "Deadeye"),   // Bouncing Bomb hits (assumed his right click); untested
         new(1131, H, "ico_ach_deadeye_stacks", 1_000),
         new(1132, H, "ico_ach_deadeye_use_dashA", 500, Track.HeroLifetime, "Use_DodgeRoll_Deadeye", "Deadeye"),   // Outta the Way uses; untested
         new(1133, H, "ico_ach_master_use_rift", 100, Track.HeroLifetime, "Use_Rift_Cygnus", "Cygnus"),   // Rift Shard uses; untested
         new(1134, H, "ico_ach_master_chain_lightning", 2_500, Track.HeroLifetime, "KillWith_Weapon_Cygnus_m1", "Cygnus"),   // Chain Lightning: his right click (kills by its jumps may show with no item and aren't counted)
         new(1135, H, "ico_ach_yilin_use_rc", 100, Track.HeroLifetime, "Use_Weapon_HookSword_m1", "Yi-Lin"),   // Imperial Reach: her right click (57 uses in a test match)
-        new(1136, H, "ico_ach_yilin_e_hits", 2_500),
+        new(1136, H, "ico_ach_yilin_e_hits", 2_500, Track.HeroLifetime, "Hit_SpinAttack_HookSword_m0", "Yi-Lin"),   // Tempest Strike hits; untested
         new(1137, H, "ico_ach_brass_rc_kills", 2_500, Track.HeroLifetime, "KillWith_Weapon_Brass_m1", "Brass"),   // Cannonball: her right click
         new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: RPickupScrap (37 in a Brass test match)
         new(1139, H, "ico_ach_brass_pickup_coinbags", 500, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Brass"),   // Dobbin's coin bags, picked up as Brass; untested
