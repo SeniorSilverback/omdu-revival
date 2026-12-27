@@ -194,7 +194,7 @@ The server window takes a few commands (type them and press Enter; "help" lists 
   bots <yours> [theirs] [skill]   test: bot players in the next matches, on your team and the
                                   other Sabotage team, at difficulty 0-9: the bots' build coin
                                   x(0.5 + 0.5 x difficulty), so 1 normal, 2 x1.5, 4 x2.5
-                                  (default 2, kept until changed; bots 0 = off; experimental)
+                                  (default 1, kept until changed; bots 0 = off; experimental)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account

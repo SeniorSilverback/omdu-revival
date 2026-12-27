@@ -152,7 +152,22 @@ public static class GameLaunch
     public static int TestBots, TestBotsTheirs;
     // The game's bot skill ([SpitfireGame.RServerManager] BotDifficulty; the game picks its
     // RBotDifficultySettings by it). Unset in the game's own config, so 0; DK's OMDUWorld ran bots at 1.
-    public static int BotDifficulty = 2;
+    public static int BotDifficulty = 1;
+    // The game shows a bot's name through its text file: the name is read as a [BotNames] key of
+    // SpitfireGame.int (BotNames.BOT_7_Name = "Bot Hogarth"); a plain name shows as "?INT?SpitfireGame.Bot Hogarth".
+    public static readonly string[] BotNameKeys = { "", "Gabriella", "Ivy", "Maximilian", "Smolder", "Bloodspike", "Winston", "Hogarth", "Oziel", "Zoey", "Blackpaw", "Bionka" };
+    public static string BotPlayerName(string hero)
+    {
+        int k = Array.FindIndex(BotNameKeys, n => n.Length > 0 && string.Equals(n, hero, StringComparison.OrdinalIgnoreCase));
+        return k > 0 ? $"BotNames.BOT_{k}_Name" : $"Bot {hero}";
+    }
+    // The hero of a bot's player name (either form), or null if it isn't a bot.
+    public static string BotHeroOf(string name)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^BotNames\.BOT_(\d+)_Name$");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out int k) && k > 0 && k < BotNameKeys.Length) return BotNameKeys[k];
+        return name != null && name.StartsWith("Bot ", StringComparison.Ordinal) ? name.Substring(4) : null;
+    }
     // Heroes with bot behaviours in the game (Oziel is "Ancestor", Zoey "Apprentice", Maximilian "Warmage").
     static readonly string[] BotHeroes = { "Oziel", "Zoey", "Bionka", "Blackpaw", "Hogarth", "Ivy", "Smolder", "Maximilian" };
     private static readonly List<string> BotIds = new();
@@ -260,7 +275,7 @@ public static class GameLaunch
                     {
                         string id = $"OMDUBOT{i + 1}";
                         List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0);
-                        loadout[0] = $"PlayerName=Bot {heroes[i].Name}";
+                        loadout[0] = $"PlayerName={BotPlayerName(heroes[i].Name)}";
                         loadout.RemoveAll(x => x.StartsWith("AccountSUID="));
                         Ini.ReplaceSection(charData, $"RCharacterData_{id} RCharacterData", loadout);
                         foreach (string line in loadout.Where(x => PreloadKeys.Any(k => x.StartsWith(k))))

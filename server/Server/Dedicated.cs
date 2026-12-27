@@ -258,11 +258,11 @@ public static class Dedicated
         foreach (Srv s in m.Servers)
             foreach (MatchLog.Player p in s.Result?.Players ?? new List<MatchLog.Player>())
             {
-                if (!p.Name.StartsWith("Bot ", StringComparison.Ordinal)) continue;
-                string hero = p.Name.Substring(4);
+                string hero = GameLaunch.BotHeroOf(p.Name);
+                if (hero == null) continue;
                 var info = GameData.Items.Values.FirstOrDefault(i => i.Kind == GameData.ItemKind.Hero && string.Equals(i.Name, hero, StringComparison.OrdinalIgnoreCase));
                 MatchStats st = s.Result.StatsOf(p);
-                var mate = new PostGame.Mate { Name = p.Name, Hero = info?.Guid ?? 0, Level = 1, Stats = st, Coin = p.Coin, Traps = p.Traps };
+                var mate = new PostGame.Mate { Name = "Bot " + hero, Hero = info?.Guid ?? 0, Level = 1, Stats = st, Coin = p.Coin, Traps = p.Traps };
                 if (mate.Coin == 0 && st.Has("TotalCoin")) mate.Coin = st.U("TotalCoin");
                 if (mate.Traps == 0 && st.Has("TrapsBuilt")) mate.Traps = st.U("TrapsBuilt");
                 bots.Add((s, mate));
