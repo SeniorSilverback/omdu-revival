@@ -1549,36 +1549,24 @@ static int read_bool(void *obj, const wchar_t *name);
 static void sample_minions(void);
 static void spots_from_walk(void);
 /* Returns 0 while no warcamp is open (the waves wait, as RAEInstSpawnWave.SendWave does), else 1. */
-/* What a card costs (RConsumable.HeadToHeadSelectCost, in whatever the game charges), -1 if unknown; cached. */
-static int g_card_cost[128];
+/* What a card costs the bots, in points by its size: Small 1, Med 2, All-Star 3, boss (_Regular) 4.
+   The game has no per-card price in a match (HeadToHeadSelectCost is the draft price, set on bosses
+   only); each card is used once a match (UsageLimit 1), so the bots don't repeat cards either. */
+static char g_card_used[128];
 static int card_cost(int k)
 {
-    if (g_card_cost[k]) return g_card_cost[k];
-    wchar_t path[96]; swprintf(path, 96, L"%hs", g_bot_cards[k]);
-    void *c = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, 0, path, 0);
-    int o = c ? find_prop(c, L"HeadToHeadSelectCost") : -1;
-    int v = o >= 0 ? *(int32_t *)((uint8_t *)c + o) : -1;
-    g_card_cost[k] = v > 0 && v < 1000000 ? v : -1;
-    return g_card_cost[k];
+    const char *c = g_bot_cards[k];
+    return strstr(c, "_Regular") ? 4 : strstr(c, "_AllStar") ? 3 : strstr(c, "_Small") ? 1 : 2;
 }
-/* Each round the other team's bots get a budget to spend on cards: per bot, the average minion card's
-   cost x (1.5 + 0.5 x round), so ~2 cards each in round 1 up to ~4-5 by round 6, more if they're cheap. */
+/* Each round the other team's bots get (3 + round) points of cards each: ~2 cards in round 1, ~4-5 by round 6. */
 static int g_card_budget;
 static void bot_card_budget(int wave)
 {
-    int bots = (g_botwaves + 1) / 2, sum = 0, n = 0;
-    for (int k = 0; k < g_bot_ncards; k++)
-        if (_strnicmp(g_bot_cards[k], "Spell_", 6)) { int c = card_cost(k); if (c > 0) { sum += c; n++; } }
-    static int told;
-    if (!told++)
-    {
-        char line[1600]; int len = snprintf(line, sizeof line, "bots: card costs:");
-        for (int k = 0; k < g_bot_ncards && len < (int)sizeof line - 80; k++) len += snprintf(line + len, sizeof line - len, " %.24s=%d", g_bot_cards[k], card_cost(k));
-        logf_("%s", line);
-    }
-    if (!n) { g_card_budget = -1; return; }   /* costs unknown: the old fixed count */
-    g_card_budget = (int)((float)sum / n * (1.5f + 0.5f * (wave > 0 ? wave : 1)) * bots);
-    logf_("bots: round %d, the other team's %d bot(s) have %d to spend on cards (average card %d)", wave, bots, g_card_budget, sum / n);
+    int bots = (g_botwaves + 1) / 2;
+    g_card_budget = (3 + (wave > 0 ? wave : 1)) * (bots > 0 ? bots : 1);
+    int left = 0; for (int k = 0; k < g_bot_ncards; k++) if (!g_card_used[k] && _strnicmp(g_bot_cards[k], "Spell_", 6)) left++;
+    if (left < 6) memset(g_card_used, 0, sizeof g_card_used);   /* nearly all used: the deck comes round again */
+    logf_("bots: round %d, the other team's %d bot(s) have %d points of cards (%d cards unused)", wave, bots, g_card_budget, left);
 }
 
 static int spawn_bot_waves(int wave, int count)
@@ -1610,8 +1598,9 @@ static int spawn_bot_waves(int wave, int count)
         int ck = rand() % g_bot_ncards;
         const char *card = g_bot_cards[ck];
         if (!_strnicmp(card, "Spell_", 6)) continue;
-        int cost = g_card_budget >= 0 ? card_cost(ck) : 0;
-        if (g_card_budget >= 0 && cost > g_card_budget) { if (tries > 30) return 1; continue; }   /* can't afford: the slot goes unused */
+        if (g_card_used[ck]) continue;
+        int cost = card_cost(ck);
+        if (cost > g_card_budget) { if (tries > 30) return 1; continue; }   /* can't afford: the slot goes unused */
         wchar_t path[96]; swprintf(path, 96, L"%hs", card);
         void *data = card_spawn_wave_data(path);
         if (!data) { if (tries < 6) logf_("bots: %ls has no spawn-wave effect", path); continue; }
@@ -1631,7 +1620,7 @@ static int spawn_bot_waves(int wave, int count)
         if (p_cid >= 0) parms[p_cid] = 255;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rift, fn, parms, 0);
         char rn[64]; obj_name(rift, rn, sizeof rn);
-        if (g_card_budget >= 0 && cost > 0) g_card_budget -= cost;
+        g_card_budget -= cost; g_card_used[ck] = 1;
         logf_("bots: wave %d, the other team sends %s (cost %d, %d left, from %s)", wave, card, cost, g_card_budget, rn);
         k++;
     }
@@ -1690,7 +1679,7 @@ static void bots_check(void)
         spawn_at = 0;
         if (g_botwaves < 0) spawn_bot_waves(wave + 1, 0);   /* reads how many */
         bot_card_budget(wave + 1);
-        ncard_at = g_card_budget < 0 ? (g_botwaves > 8 ? 8 : g_botwaves > 0 ? g_botwaves : 0) : (g_botwaves > 0 ? (g_botwaves * 3 > 16 ? 16 : g_botwaves * 3) : 0);
+        ncard_at = g_botwaves > 0 ? (g_card_budget > 16 ? 16 : g_card_budget) : 0;   /* at most one card a point */
         for (int k = 0; k < ncard_at; k++) card_at[k] = now + (ULONGLONG)(rand() % 52000);
     }
     for (int k = 0; k < ncard_at; k++)
