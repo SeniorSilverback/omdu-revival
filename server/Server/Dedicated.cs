@@ -253,14 +253,35 @@ public static class Dedicated
                 if (mate.Traps == 0 && st.Has("TrapsBuilt")) mate.Traps = st.U("TrapsBuilt");
                 lines.Add((x, mate));
             }
+        // The test bots, from their server's report (entries named "Bot <hero>"; minions are "Player").
+        var bots = new List<(Srv S, PostGame.Mate Mate)>();
+        foreach (Srv s in m.Servers)
+            foreach (MatchLog.Player p in s.Result?.Players ?? new List<MatchLog.Player>())
+            {
+                if (!p.Name.StartsWith("Bot ", StringComparison.Ordinal)) continue;
+                string hero = p.Name.Substring(4);
+                var info = GameData.Items.Values.FirstOrDefault(i => i.Kind == GameData.ItemKind.Hero && string.Equals(i.Name, hero, StringComparison.OrdinalIgnoreCase));
+                MatchStats st = s.Result.StatsOf(p);
+                var mate = new PostGame.Mate { Name = p.Name, Hero = info?.Guid ?? 0, Level = 1, Stats = st, Coin = p.Coin, Traps = p.Traps };
+                if (mate.Coin == 0 && st.Has("TotalCoin")) mate.Coin = st.U("TotalCoin");
+                if (mate.Traps == 0 && st.Has("TrapsBuilt")) mate.Traps = st.U("TrapsBuilt");
+                bots.Add((s, mate));
+            }
         foreach (var (x, _) in lines)
+        {
+            Srv own = m.Servers.FirstOrDefault(s => s.Members.Contains(x));
             GameLaunch.MatesFor[x.JoinKey] = lines.Where(l => l.X != x).Select(l => new PostGame.Mate
             {
                 Name = l.Mate.Name, GuildTag = l.Mate.GuildTag, GuildName = l.Mate.GuildName, Hero = l.Mate.Hero,
                 Avatar = l.Mate.Avatar, Background = l.Mate.Background, Badge = l.Mate.Badge, Title = l.Mate.Title,
                 Level = l.Mate.Level, Coin = l.Mate.Coin, Traps = l.Mate.Traps, Stats = l.Mate.Stats,
                 SameTeam = l.X.Team == x.Team,
-            }).ToList();
+            }).Concat(bots.Select(b => new PostGame.Mate
+            {
+                Name = b.Mate.Name, Hero = b.Mate.Hero, Level = 1, Coin = b.Mate.Coin, Traps = b.Mate.Traps, Stats = b.Mate.Stats,
+                SameTeam = b.S == own || m.Servers.Count == 1,
+            })).ToList();
+        }
         foreach (Srv s in m.Servers)
         {
             MatchLog r = s.Result;
