@@ -2199,8 +2199,10 @@ static int bot_fight(int i, void *bot, void *pawn)
             if (!m) continue;
             float *p = (float *)((uint8_t *)m + off_loc);
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
-            if (rx * rx + ry * ry > 6000.f * 6000.f) continue;   /* only ones heading into our base */
             float dx = p[0] - bp[0], dy = p[1] - bp[1], d = dx * dx + dy * dy;
+            /* ones heading into our base, or any within 3000 of the bot (where the player and the
+               traps are fighting, out at the front) */
+            if (rx * rx + ry * ry > 6000.f * 6000.f && d > 3000.f * 3000.f) continue;
             if (d < bd) { bd = d; best = m; }
         }
     }
@@ -2223,7 +2225,8 @@ static int bot_fight(int i, void *bot, void *pawn)
         {
             float *p = (float *)((uint8_t *)g_bot_fighting[i] + off_loc);
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
-            if (rx * rx + ry * ry <= 6000.f * 6000.f) best = g_bot_fighting[i];
+            float tx = p[0] - bp[0], ty = p[1] - bp[1];
+            if (rx * rx + ry * ry <= 6000.f * 6000.f || tx * tx + ty * ty <= 3000.f * 3000.f) best = g_bot_fighting[i];
         }
     }
     if (!best)
@@ -2231,15 +2234,15 @@ static int bot_fight(int i, void *bot, void *pawn)
         g_bot_fighting[i] = 0; g_aim_target[i] = 0;
         if (firing[i]) bot_release(i);
         firing[i] = 0;
-        /* during a wave, with nothing to chase: wait at a guard post on the route ~2000 in front of
-           the rift (a walked/route spot), so the bot is close when minions come */
+        /* during a wave, with nothing to chase: wait at a guard post on the route ~3500 in front of
+           the rift (a walked/route spot), near where the fighting is */
         static int guarding[8];
         if (g_bot_on_break != 1 && g_nspots > 0 && !g_bot_has_goal[i])
         {
             vec3 gp = g_spots[0]; float bestg = 1e30f;
             for (int k = 0; k < g_nspots; k++)
             {
-                float gx = g_spots[k].x - g_rift_loc[ri][0], gy = g_spots[k].y - g_rift_loc[ri][1], e = fabsf(sqrtf(gx * gx + gy * gy) - 2000.f);
+                float gx = g_spots[k].x - g_rift_loc[ri][0], gy = g_spots[k].y - g_rift_loc[ri][1], e = fabsf(sqrtf(gx * gx + gy * gy) - 3500.f);
                 if (e < bestg) { bestg = e; gp = g_spots[k]; }
             }
             if (!guarding[i] || pawn_dist2(pawn, gp) > 800.f * 800.f) { bot_walk_to(i, bot, pawn, gp); guarding[i] = 1; }
