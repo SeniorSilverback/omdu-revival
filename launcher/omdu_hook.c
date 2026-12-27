@@ -2759,6 +2759,7 @@ static void pick_kill_zone(void)
 static unsigned char g_maze_tried[CH_ROWS][CH_STEPS];
 static int g_maze_placed, g_maze_full, g_ch_ready;
 static float g_ch_lane, g_ch_far;   /* side offsets: the lane's middle, the far wall */
+static float g_ch_wl, g_ch_wr; static int g_ch_ok;   /* the walls' side offsets; both known */
 static void channel_setup(void)
 {
     if (g_ch_ready) return;
@@ -2772,6 +2773,7 @@ static void channel_setup(void)
         if (fabsf(along) > 1200.f || fabsf(side) > 2500.f || fabsf(g_grids[1][g].loc.z - g_kz.z) > 900.f) continue;
         if (side > 0) { if (side < wl) wl = side; nl++; } else { if (side > wr) wr = side; nr++; }
     }
+    g_ch_wl = wl; g_ch_wr = wr; g_ch_ok = nl > 0 && nr > 0 && wl - wr > 1100.f && wl - wr < 4000.f;
     if (!nl) wl = 1000.f;
     if (!nr) wr = -1000.f;
     int s = nl >= nr ? 1 : -1;   /* the lane along the wall with more wall grids */
@@ -2779,28 +2781,28 @@ static void channel_setup(void)
     g_ch_lane = wall - s * 250.f; g_ch_far = other;
     logf_("bots: channel: walls %.0f and %.0f to the sides, the lane at %.0f (%d / %d wall grids)", wl, wr, g_ch_lane, nl, nr);
 }
-/* The channel's barricades, cheapest form: a wall of barricades beside the lane along the kill
-   zone (4 x 500), and one row from that wall to the far wall where the minions come in, so the
-   only way through is the lane. Nothing else: barricades cost what traps would. */
+/* A zigzag through the kill zone, the way a player builds it (the user's sketch): rows of barricades
+   across the corridor 1000 apart, each from one wall towards the other but stopping a barricade's
+   width (500) short of it, the next row from the other wall. The minions snake from gap to gap over
+   the floor traps between the rows. Only built where both walls are known (a wrong wall could
+   close the way, and then they break barricades instead). */
+#define ZZ_ROWS 3
 static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     channel_setup();
+    if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: the kill zone's walls aren't both known"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
-    float dir = g_ch_far > g_ch_lane ? 1.f : -1.f;   /* from the lane towards the far wall */
     int attempts = 0;
-    for (int r = 0; r < CH_ROWS; r++)
+    for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
+    {
+        float from = r & 1 ? g_ch_wr : g_ch_wl, to = r & 1 ? g_ch_wl : g_ch_wr, step = from > to ? -500.f : 500.f;
         for (int n = 0; n < CH_STEPS; n++)
         {
             if (g_maze_tried[r][n]) continue;
             g_maze_tried[r][n] = 1;
-            float side, along;
-            if (n == 0) { side = g_ch_lane + dir * 500.f; along = -750.f + 500.f * r; }   /* the wall along the lane */
-            else
-            {
-                if (r != 0) continue;   /* the closing row only at the entrance */
-                side = g_ch_lane + dir * (500.f + 500.f * n); along = -750.f;
-                if ((side - g_ch_far) * dir > -100.f) { for (int q = n; q < CH_STEPS; q++) g_maze_tried[r][q] = 1; continue; }   /* at the far wall */
-            }
+            float side = from + step * 0.5f + step * n;   /* barricade middles: 250 off the wall, then every 500 */
+            if (fabsf(to - side) < 750.f) { for (int q = n; q < CH_STEPS; q++) g_maze_tried[r][q] = 1; break; }   /* leave the gap */
+            float along = -1000.f + 1000.f * r;
             vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
@@ -2808,16 +2810,35 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             if (*(void **)(pp + p_ret)) { g_maze_placed++; *where = c; return *(void **)(pp + p_ret); }
             if (++attempts >= 8) return 0;
         }
-    if (!g_maze_full++) logf_("bots: the channel walls are done (%d barricades)", g_maze_placed);
+    }
+    if (!g_maze_full++) logf_("bots: the zigzag is done (%d barricades)", g_maze_placed);
     return 0;
 }
-/* The lane's floor trap spots, front to back, each tried once. */
+/* Floor trap spots in the zigzag, each tried once: each row's gap (every minion walks through it),
+   then across the corridors between and around the rows. Without a zigzag, the lane line. */
 static int g_ch_floor_next;
 static int channel_floor_spot(vec3 *v)
 {
-    if (!g_ch_ready || g_ch_floor_next >= 12) return 0;   /* the lane and its run-up before and after the zone */
-    float px = -g_kz_dy, py = g_kz_dx, along = -2750.f + 500.f * g_ch_floor_next++;
-    *v = g_kz; v->x += g_kz_dx * along + px * g_ch_lane; v->y += g_kz_dy * along + py * g_ch_lane; v->z -= 40.f;
+    if (!g_ch_ready) return 0;
+    float px = -g_kz_dy, py = g_kz_dx, along, side;
+    if (!g_ch_ok)
+    {
+        if (g_ch_floor_next >= 12) return 0;
+        along = -2750.f + 500.f * g_ch_floor_next++; side = g_ch_lane;
+    }
+    else
+    {
+        int q = g_ch_floor_next++;
+        if (q < ZZ_ROWS) { along = -1000.f + 1000.f * q; float to = q & 1 ? g_ch_wl : g_ch_wr; side = to + (to > 0 ? -250.f : 250.f); }
+        else
+        {
+            q -= ZZ_ROWS;
+            int cols = (int)((g_ch_wl - g_ch_wr) / 500.f); if (cols < 1) cols = 1;
+            if (q >= 4 * cols) return 0;
+            along = -1500.f + 1000.f * (q / cols); side = g_ch_wr + 250.f + 500.f * (q % cols);   /* between the rows */
+        }
+    }
+    *v = g_kz; v->x += g_kz_dx * along + px * side; v->y += g_kz_dy * along + py * side; v->z -= 40.f;
     return 1;
 }
 /* Place on the nearest grid of this surface to the kill zone: each grid tried at its centre and
@@ -2832,6 +2853,7 @@ static float grid_dist2(vec3 g)
     if (!g_ch_ready) return dx * dx + dy * dy;
     float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx - g_ch_lane;
     float over = fabsf(along) > 1250.f ? fabsf(along) - 1250.f : 0.f;
+    if (g_ch_ok) return over * over * 4.f + 0.05f * side * side;   /* zigzag: either wall along the zone */
     return over * over + side * side;
 }
 static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int surface, vec3 *where)
@@ -3024,7 +3046,7 @@ build:
             if (g_ch_ready)
             {
                 float ex = v.x - g_kz.x, ey = v.y - g_kz.y, along = ex * g_kz_dx + ey * g_kz_dy, side = ex * -g_kz_dy + ey * g_kz_dx;
-                if (fabsf(along) <= 1100.f && fabsf(side - g_ch_lane) > 300.f) continue;   /* the channel's barricades go there */
+                if (g_ch_ok ? fabsf(along) <= 1300.f : (fabsf(along) <= 1100.f && fabsf(side - g_ch_lane) > 300.f)) continue;   /* the barricades go there */
             }
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
