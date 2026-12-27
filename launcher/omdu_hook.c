@@ -3818,7 +3818,6 @@ static DWORD WINAPI title_thread(LPVOID unused)
     return 0;
 }
 
-static void install_pe_watch(void);
 static void install(void)
 {
     g_base = (uintptr_t)GetModuleHandleW(NULL);
@@ -3866,74 +3865,7 @@ static void install(void)
     install_csdm_lookup_guards();
     install_remote_rift_hud();
     install_rift_hud_watch();
-    if (!wcsstr(GetCommandLineW(), L" server ")) install_pe_watch();   /* diagnostic: the player's game only */
     if (wcsstr(GetCommandLineW(), L" server ")) install_dedicated_loop();
-}
-
-/* Diagnostic (movement abilities: Gabriella's blink, Midnight's and Temper's dashes fail after the
- * first use for some players): every call through UObject::ProcessEvent whose function name is about
- * abilities, firing or input is logged with its object, in the player's game only; InputKey with the
- * key and event (0 pressed, 1 released). Capped at 4000 lines. */
-typedef void (*process_event_fn)(void *self, void *fn, void *parms, void *result);
-static process_event_fn g_pe_tramp;
-static unsigned char *g_pe_kind;   /* by FName index: 0 not looked at, 1 not logged, 2 logged */
-static int g_pe_lines;
-static void hooked_process_event(void *self, void *fn, void *parms, void *result)
-{
-    if (g_name_off < 0 && g_pe_kind) { static ULONGLONG nt; ULONGLONG now = GetTickCount64(); if (now > nt) { nt = now + 3000; name_layout(); } }
-    if (g_off_name < 0 && g_name_off >= 0) g_off_name = 0x48;   /* UObject.Name (as the field lists show) */
-    if (fn && g_pe_kind && g_pe_lines < 4000 && g_name_off >= 0)
-    {
-        int32_t idx = *(int32_t *)((uint8_t *)fn + 0x48);
-        if (idx >= 0 && idx < (1 << 21))
-        {
-            if (!g_pe_kind[idx])
-            {
-                char nm[96] = "";
-                name_entry_text(idx, nm, sizeof nm);
-                static const char *want[] = { "QuickAbility", "Ability", "Blink", "Teleport", "Dash", "StartFire", "StopFire",
-                                              "InputKey", "Cancel", "Abort", "Interrupt", "Charge", "Targeting", "Rush", "Pounce",
-                                              "Activate", "Execute", "Cooldown", "BeginFire", "EndFire", "FireAmmunition",
-                                              "Lunge", "Leap", "Warp", 0 };
-                int w = 0; for (int k = 0; want[k] && !w; k++) if (strstr(nm, want[k])) w = 1;
-                if (strstr(nm, "Tick") || strstr(nm, "GetAbilityIcon") || strstr(nm, "UI")) w = 0;
-                g_pe_kind[idx] = w ? 2 : 1;
-            }
-            if (g_pe_kind[idx] == 2)
-            {
-                g_pe_lines++;
-                char nm[96] = "", on[64] = "", cn[64] = "";
-                name_entry_text(idx, nm, sizeof nm); obj_name(self, on, sizeof on); class_name(self, cn, sizeof cn);
-                if (!strcmp(nm, "InputKey") && parms)
-                {
-                    char key[64] = ""; name_entry_text(*(int32_t *)((uint8_t *)parms + 4), key, sizeof key);
-                    logf_("pe: %s.%s key %s event %d", on, nm, key, ((uint8_t *)parms)[12]);
-                }
-                else logf_("pe: %s (%s).%s", on, cn, nm);
-            }
-        }
-    }
-    g_pe_tramp(self, fn, parms, result);
-}
-static void install_pe_watch(void)
-{
-    static const uint8_t head[23] = { 0x48,0x89,0x5c,0x24,0x08, 0x48,0x89,0x6c,0x24,0x10, 0x48,0x89,0x74,0x24,0x18, 0x57, 0x48,0x83,0xec,0x20, 0x48,0x8b,0xd9 };
-    uint8_t *fn = (uint8_t *)(g_base + RVA_PROCESS_EVENT);
-    if (memcmp(fn, head, sizeof head)) { logf_("ability watch: unexpected code, not installed"); return; }
-    g_pe_kind = calloc(1 << 21, 1);
-    uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!t || !g_pe_kind) return;
-    memcpy(t, head, sizeof head);
-    uint8_t back[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
-    uint64_t to = (uint64_t)(uintptr_t)(fn + sizeof head);
-    memcpy(back + 6, &to, 8);
-    memcpy(t + sizeof head, back, sizeof back);
-    FlushInstructionCache(GetCurrentProcess(), t, 64);
-    g_pe_tramp = (process_event_fn)t;
-    uint8_t j[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
-    uint64_t me = (uint64_t)(uintptr_t)&hooked_process_event;
-    memcpy(j + 6, &me, 8);
-    logf_("ability watch %s", write_code((uintptr_t)fn, j, sizeof j) ? "installed" : "FAILED");
 }
 
 static void CALLBACK apc_init(ULONG_PTR arg) { (void)arg; install(); }
