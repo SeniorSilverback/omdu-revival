@@ -82,7 +82,7 @@ public static class Achievements
         new(1016, G, "ico_ach_starter_heroes_win", 3, Track.StarterHeroWins),
         new(1017, G, "ico_ach_party_leader", 5),
         new(1018, I, "ico_ach_rift_buster", 100),
-        new(1019, U, "ico_ach_unchained_drops", 100),
+        new(1019, U, "ico_ach_unchained_drops", 100, Track.Lifetime, "Pickup_RSpazPickup"),   // Unchained drops: RSpazPickup (the game calls the Unchained meter "spaz juice")
         new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
         new(1021, H, "ico_ach_maximilian_e", 20_000),
         new(1022, H, "ico_ach_ring_of_fireE", 75),
