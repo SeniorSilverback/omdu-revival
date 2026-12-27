@@ -2013,8 +2013,13 @@ static int call_int(void *obj, const wchar_t *fname, int arg, int has_arg)
     return o >= 0 ? *(int32_t *)(q + o) : -1;
 }
 
+static float route_where(vec3 v, float *side, float *dirx, float *diry, int *lane_out);
+static vec3 g_kz; static int g_has_kz;
+static void pick_kill_zone(void);
 static void bot_place_guardian(int i, void *bot)
 {
+    if (g_nspots < 0) find_spots();
+    pick_kill_zone();   /* the guardian goes by the kill zone, so choose that first */
     static int logged;
     int off = find_prop(bot, L"PlayerReplicationInfo");
     void *pri = off > 0 ? *(void **)((uint8_t *)bot + off) : 0;
@@ -2058,8 +2063,10 @@ static void bot_place_guardian(int i, void *bot)
         int limit = call_int(pri, L"GetGuardianLimit", idx, 1), count = *(int32_t *)((uint8_t *)pri + o_cnt + idx * 4), coin = *(int32_t *)((uint8_t *)pri + o_coin);
         int within = limit >= 0 && count < limit;
         if (!within && coin < cost) continue;
-        /* the nearest free zone of this team */
-        void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1;
+        /* One guardian where it counts beats several where nothing comes: the zone nearest the kill
+           zone (else the rift), never one behind the rift; coin only for the team's first guardian. */
+        void *best = 0; float bd = 1e30f; int off_loc = -1, off_team = -1, team_has = 0;
+        float rift_t = ri >= 0 ? route_where(*(vec3 *)g_rift_loc[ri], 0, 0, 0, 0) : -1;
         for (int z = 0; z < 48; z++)
         {
             wchar_t nm[32]; swprintf(nm, 32, L"RGuardianZone_%d", z);
@@ -2068,11 +2075,17 @@ static void bot_place_guardian(int i, void *bot)
             if (off_loc < 0) { off_loc = find_prop(zone, L"Location"); off_team = find_prop(zone, L"GuardianTeam"); }
             if (off_loc < 0 || off_team < 0) return;
             if (*(int32_t *)((uint8_t *)zone + off_team) != team) continue;
-            if (read_bool(zone, L"IsInteractable") != 1 || read_bool(zone, L"mHasGuardian") == 1) continue;
+            if (read_bool(zone, L"mHasGuardian") == 1) { team_has++; continue; }
+            if (read_bool(zone, L"IsInteractable") != 1) continue;
             float *p = (float *)((uint8_t *)zone + off_loc);
-            float d = ri >= 0 ? (p[0] - g_rift_loc[ri][0]) * (p[0] - g_rift_loc[ri][0]) + (p[1] - g_rift_loc[ri][1]) * (p[1] - g_rift_loc[ri][1]) : 0;
+            vec3 zp = { p[0], p[1], p[2] };
+            float zt = route_where(zp, 0, 0, 0, 0);
+            if (rift_t >= 0 && zt >= 0 && zt > rift_t - 0.01f) continue;   /* behind (or beside) the rift: nothing walks there */
+            vec3 to = g_has_kz ? g_kz : (ri >= 0 ? *(vec3 *)g_rift_loc[ri] : zp);
+            float d = (p[0] - to.x) * (p[0] - to.x) + (p[1] - to.y) * (p[1] - to.y);
             if (d < bd) { bd = d; best = zone; }
         }
+        if (!within && team_has > 0) return;   /* the team has its guardian: the coin goes on traps */
         if (!best) { if (logged++ < 3) logf_("bots: no free guardian zone for team %d", team); return; }
         void *sg = find_func(best, L"SetGuardian");
         if (!sg) return;
@@ -2460,7 +2473,7 @@ static int bot_fight(int i, void *bot, void *pawn)
 #define MAX_GRIDS 160
 static struct { vec3 loc; int tries; } g_grids[3][MAX_GRIDS];
 static int g_ngrids[3] = { -1, -1, -1 };
-static vec3 g_kz; static int g_has_kz; static float g_kz_grow;   /* the zone widens as it fills up */
+static float g_kz_grow;   /* the zone widens as it fills up */
 static void load_grids(void)
 {
     if (g_ngrids[0] >= 0) return;
