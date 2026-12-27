@@ -89,9 +89,9 @@ public static class Achievements
         new(1023, H, "ico_ach_bloodspike_meals", 500),
         new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
         new(1025, H, "ico_ach_hogarth_secondary", 2_000),
-        new(1026, H, "ico_ach_dobbin_coinbag", 1_000),
+        new(1026, H, "ico_ach_dobbin_coinbag", 1_000, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Dobbin"),   // coin bags: RResourcePickupSpawn (26 in a Dobbin test match)
         new(1027, H, "ico_ach_midnight_prowl", 30),
-        new(1028, H, "ico_ach_stinkeye_orbs", 250),
+        new(1028, H, "ico_ach_stinkeye_orbs", 250, Track.HeroLifetime, "Pickup_RManaPickup", "Stinkeye"),   // mana orbs: RManaPickup; untested as Stinkeye
         new(1029, H, "ico_ach_zoey_secondary", 1_000, Track.HeroLifetime, "KillBy_RDamageVolume", "Zoey"),   // hazard kills as Zoey (her knockback is Book Club); a trap that throws it in (flip trap) is the last hitter instead and doesn't count
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
@@ -204,8 +204,8 @@ public static class Achievements
         new(1135, H, "ico_ach_yilin_use_rc", 100),
         new(1136, H, "ico_ach_yilin_e_hits", 2_500),
         new(1137, H, "ico_ach_brass_rc_kills", 2_500),
-        new(1138, H, "ico_ach_brass_pickup_scrap", 2_500),
-        new(1139, H, "ico_ach_brass_pickup_coinbags", 500),
+        new(1138, H, "ico_ach_brass_pickup_scrap", 2_500, Track.HeroLifetime, "Pickup_RPickupScrap", "Brass"),   // scrap: ARPickupScrap (class from the exe); untested
+        new(1139, H, "ico_ach_brass_pickup_coinbags", 500, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Brass"),   // Dobbin's coin bags, picked up as Brass; untested
     };
 
     public static IEnumerable<ulong> RewardTitles => Catalog.Where(d => d.Title != 0).Select(d => d.Title);
