@@ -86,7 +86,7 @@ public static class Achievements
         new(1020, I, "ico_ach_place_traps", 10_000, Track.Lifetime, "TrapsBuilt"),
         new(1021, H, "ico_ach_maximilian_e", 20_000),
         new(1022, H, "ico_ach_ring_of_fireE", 75),
-        new(1023, H, "ico_ach_bloodspike_meals", 500),
+        new(1023, H, "ico_ach_bloodspike_meals", 500, Track.HeroLifetime, "Pickup_RPowerupBloodspikePassiveHeal", "Bloodspike"),   // Delicious Meals (47 in a test match)
         new(1024, H, "ico_ach_ivy_q", 250, Track.HeroLifetime, "KillSt_Root", "Ivy"),   // Reach of Roots: kills of rooted enemies
         new(1025, H, "ico_ach_hogarth_secondary", 2_000),
         new(1026, H, "ico_ach_dobbin_coinbag", 1_000, Track.HeroLifetime, "Pickup_RResourcePickupSpawn", "Dobbin"),   // coin bags: RResourcePickupSpawn (26 in a Dobbin test match)
