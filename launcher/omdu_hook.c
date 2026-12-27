@@ -2437,7 +2437,7 @@ static void load_grids(void)
             int ol = find_prop(g, L"Location"); if (ol < 0) continue;
             g_grids[s][g_ngrids[s]].loc = *(vec3 *)((uint8_t *)g + ol);
             g_grids[s][g_ngrids[s]++].tries = 0;
-            static int listed; if (!listed++ && g_off_children >= 0) list_fields(g, "a trap grid");
+
         }
     }
     logf_("grids: %d floor, %d wall, %d ceiling", g_ngrids[0], g_ngrids[1], g_ngrids[2]);
@@ -2475,7 +2475,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
     static const float off[8][3] = { {0,0,0}, {200,0,0}, {-200,0,0}, {0,200,0}, {0,-200,0}, {0,0,150}, {200,200,0}, {-200,-200,0} };
     for (int pass = 0; pass < 6; pass++)
     {
-        int bestg = -1; float bd = 1600.f * 1600.f;
+        int bestg = -1; float bd = 2200.f * 2200.f;
         for (int g = 0; g < g_ngrids[surface]; g++)
         {
             if (g_grids[surface][g].tries >= 8) continue;
@@ -2572,8 +2572,40 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     g_bot_has_goal[i] = 0;
     build_until[i] = tnow + 4000;
     memset(g_trap_fails[i], 0, sizeof g_trap_fails[i]);   /* a new stop: every kind may try again */
+    for (int s2 = 1; s2 < 3; s2++) for (int g = 0; g < g_ngrids[s2] && g_ngrids[s2] > 0; g++) if (g_grids[s2][g].tries >= 8) g_grids[s2][g].tries = 4;
 build:
-    if (g_has_kz && g_ngrids[surface] > 0)
+    if (g_has_kz && surface == 0)
+    {
+        /* the floor is one big grid per area: use the route points within 1200 of the kill zone */
+        static int fnext[8];
+        for (int t = 0; t < 6; t++)
+        {
+            int k = -1;
+            for (int n = 0; n < g_nspots; n++)
+            {
+                int c = (fnext[i] + n) % g_nspots;
+                float dx = g_spots[c].x - g_kz.x, dy = g_spots[c].y - g_kz.y;
+                if (dx * dx + dy * dy < 1200.f * 1200.f && fabsf(g_spots[c].z - g_kz.z) < 600.f) { k = c; break; }
+            }
+            if (k < 0) break;
+            fnext[i] = k + 1;
+            vec3 v = g_spots[k]; v.z -= 40.f;
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            g_trap_tries[i]++;
+            if (*(void **)(pp + p_ret))
+            {
+                char fn[64]; arch_name(item, fn, sizeof fn); if (!strcmp(fn, "-")) class_name(item, fn, sizeof fn);
+                g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
+                logf_("bots: bot %d placed %s (floor, kill zone) at %.0f %.0f %.0f (%d placed)", i, fn, v.x, v.y, v.z, g_traps_placed[i]);
+                return;
+            }
+        }
+        g_trap_fails[i][ri]++;
+        return;
+    }
+    if (g_has_kz && surface && g_ngrids[surface] > 0)
     {
         vec3 at; void *trap = place_on_grid(pawn, place, p_item, p_loc, p_ret, item, surface, &at);
         g_trap_tries[i]++;
