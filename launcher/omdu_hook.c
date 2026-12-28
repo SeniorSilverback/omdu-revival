@@ -2877,11 +2877,12 @@ static int nav_init(void)
 /* Actor.FastTrace(TraceEnd, TraceStart): True when no wall is in between. HasValidPath only tells
    whether the two points are on connected floor at all (any limit above 0 answered yes for far-apart
    points), so neighbouring cells with a wall between them looked linked: the trace tells them apart. */
+static float g_nav_fz = 100.f; static int g_nav_fuse;   /* trace height; whether traces are used */
 static int nav_clear(vec3 a, vec3 b)
 {
-    if (!g_nav_ft) return 1;
+    if (!g_nav_ft || !g_nav_fuse) return 1;
     uint8_t q[128] = {0};
-    a.z += 100.f; b.z += 100.f;   /* about waist high: over kerbs, under walls */
+    a.z += g_nav_fz; b.z += g_nav_fz;   /* about waist high: over kerbs, under walls */
     *(vec3 *)(q + g_nav_fe) = b; *(vec3 *)(q + g_nav_fs) = a;
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_nav_obj, g_nav_ft, q, 0);
     return (q[g_nav_fr] & 1) != 0;
@@ -3048,6 +3049,24 @@ static void funnel_plan(void)
         g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0;
         if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.5f && fabsf(s.y - p.y) <= step * 0.5f && fabsf(s.z - p.z) < 700.f) { g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++; }
     }
+    /* the wall traces on ground minions walked (nothing in between): which height answers "clear" */
+    if (g_nav_ft)
+    {
+        static const float hz[4] = { 50.f, 100.f, 200.f, 300.f };
+        int clear[4] = {0}, tested = 0;
+        for (int k = 0; k < g_nspots && tested < 20; k += 7)
+            for (int j = 0; j < g_nspots; j++)
+            {
+                float dx = g_spots[j].x - g_spots[k].x, dy = g_spots[j].y - g_spots[k].y, d = dx * dx + dy * dy;
+                if (d < 250.f * 250.f || d > 450.f * 450.f || fabsf(g_spots[j].z - g_spots[k].z) > 40.f) continue;
+                g_nav_fuse = 1;
+                for (int h = 0; h < 4; h++) { g_nav_fz = hz[h]; clear[h] += nav_clear(g_spots[k], g_spots[j]); }
+                tested++; break;
+            }
+        int best = -1; for (int h = 0; h < 4; h++) if (clear[h] * 10 >= tested * 8 && (best < 0 || clear[h] > clear[best])) best = h;
+        logf_("funnel: wall traces over walked ground (%d pairs): clear at 50: %d, 100: %d, 200: %d, 300: %d%s", tested, clear[0], clear[1], clear[2], clear[3], best < 0 ? ": they don't work here, not used" : "");
+        g_nav_fuse = best >= 0; if (best >= 0) g_nav_fz = hz[best];
+    }
     /* what Distance does: a few answers for two neighbouring cells and for far apart ones */
     {
         int a = -1, far_ = -1;
@@ -3070,7 +3089,7 @@ static void funnel_plan(void)
     }
     QueryPerformanceCounter(&t1);
     logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links, %d walls between (%d checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nwall, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
-    if (ned < nok / 3) { logf_("funnel: too few links to trust the floor grid: not used"); return; }
+    if (ned < nok / 3 || (g_nav_fuse && nwall * 20 < ned)) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
