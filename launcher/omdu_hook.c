@@ -2943,10 +2943,11 @@ static void pick_kill_zone(void)
    minions all walk that lane, over the floor traps put in it, past the wall traps beside it and
    under the ceiling traps over it. Barricades are 500 wide (as floor traps); the lane is never
    built on, so the way stays open (a closed way makes the minions break barricades instead). */
-#define CH_ROWS 4
+#define CH_ROWS 6
 #define CH_STEPS 16
 static unsigned char g_maze_tried[CH_ROWS][CH_STEPS];
 static int g_maze_placed, g_maze_full, g_ch_ready;
+static int maze_expand(void);
 static float g_ch_lane, g_ch_far;   /* side offsets: the lane's middle, the far wall */
 static float g_ch_wl, g_ch_wr; static int g_ch_ok;   /* the walls' side offsets; both known */
 static void channel_setup(void)
@@ -2975,8 +2976,30 @@ static void channel_setup(void)
    width (500) short of it, the next row from the other wall. The minions snake from gap to gap over
    the floor traps between the rows. Only built where both walls are known (a wrong wall could
    close the way, and then they break barricades instead). */
-#define ZZ_ROWS 3
-static unsigned char g_row_ok[ZZ_ROWS] = { 1, 1, 1 }, g_row_flip[ZZ_ROWS]; static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
+/* Rows every 1000 along the kill zone, from 3000 before its middle to 2000 after: rows 2-4 are the
+   maze proper (the narrow part); the others (and a row 2-4 out in a wider room) are its expansion,
+   built one at a time once the maze's trap spots are full (the user's build: a bigger maze before
+   spreading traps around). g_row_ok: the row can be built; g_row_on: it is part of the maze now. */
+#define ZZ_ROWS 6
+#define ZZ_ALONG(r) (-3000.f + 1000.f * (float)(r))
+static unsigned char g_row_ok[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_on[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_exp[ZZ_ROWS], g_row_flip[ZZ_ROWS];
+static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
+/* Opens the next expansion row, next to the maze, the entrance side first. 1 if one opened. */
+static int g_maze_full;
+static int maze_expand(void)
+{
+    static const int order[] = { 1, 4, 0, 5 };
+    for (int k = 0; k < 4; k++)
+    {
+        int r = order[k];
+        if (!g_row_ok[r] || !g_row_exp[r] || g_row_on[r]) continue;
+        if (!((r > 0 && g_row_on[r - 1]) || (r + 1 < ZZ_ROWS && g_row_on[r + 1]))) continue;
+        g_row_on[r] = 1; g_maze_full = 0;
+        logf_("bots: the maze's spots are full: adding row %d (%.0f to %.0f across)", r, g_row_r[r], g_row_l[r]);
+        return 1;
+    }
+    return 0;
+}
 /* whether row r's gap is at its + (left) wall: rows alternate, unless flipped to where minions walk */
 static int row_gap_left(int r) { return ((r & 1) != 0) ^ g_row_flip[r]; }
 /* walked spots near a point (where minions have actually gone) */
@@ -3065,7 +3088,7 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
     channel_setup();
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
-    static unsigned char out_done[ZZ_ROWS], row_known[ZZ_ROWS], row_exact[ZZ_ROWS];
+    static unsigned char out_done[ZZ_ROWS], row_exact[ZZ_ROWS];
     unsigned char *row_ok = g_row_ok; float *row_l = g_row_l, *row_r = g_row_r;
     /* every row's opening first: with the game's own answer, a row works wherever it finds walls on
        both sides, even a corridor two barricades wide (one barricade a row, alternating sides) */
@@ -3076,20 +3099,25 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
         int exact_ok = 0;
         for (int r = 0; r < ZZ_ROWS; r++)
         {
-            float along = -1000.f + 1000.f * r, lo, hi;
-            row_known[r] = 1;
+            float along = ZZ_ALONG(r), lo, hi;
+            int base = r >= 2 && r <= 4;
+            g_row_on[r] = 0; g_row_exp[r] = 0;
             if (row_opening(along, &lo, &hi))
             {
                 /* from the game: the end middles sit a half barricade off the walls */
                 row_l[r] = hi + 250.f; row_r[r] = lo - 250.f; row_exact[r] = 1;
-                row_ok[r] = row_l[r] - row_r[r] >= 1000.f && row_l[r] - row_r[r] <= 2600.f;
-                exact_ok += row_ok[r];
-                logf_("bots: zigzag row %d: the game's opening %.0f to %.0f%s", r, row_r[r], row_l[r], row_ok[r] ? "" : " (too wide or narrow: left out)");
+                float w = row_l[r] - row_r[r];
+                if (base && w >= 1000.f && w <= 2600.f) { row_ok[r] = 1; g_row_on[r] = 1; exact_ok++; }
+                else if (w >= 1000.f && w <= 4600.f) { row_ok[r] = 1; g_row_exp[r] = 1; }   /* wider: an expansion */
+                else row_ok[r] = 0;
+                logf_("bots: zigzag row %d: the game's opening %.0f to %.0f%s", r, row_r[r], row_l[r],
+                      !row_ok[r] ? " (too wide or narrow: left out)" : g_row_exp[r] ? " (an expansion, for later)" : "");
             }
-            else if (g_ch_ok)
+            else if (g_ch_ok && base)
             {
-                row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
-                if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
+                row_ok[r] = r == 3 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
+                if (r == 3) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
+                g_row_on[r] = row_ok[r];
                 logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
             }
             else row_ok[r] = 0;
@@ -3099,7 +3127,7 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
         for (int r = 0; r < ZZ_ROWS; r++)
         {
             if (!row_ok[r]) continue;
-            float along = -1000.f + 1000.f * r;
+            float along = ZZ_ALONG(r);
             vec3 cl = g_kz, cr = g_kz;
             cl.x += g_kz_dx * along + px * (row_l[r] - 250.f); cl.y += g_kz_dy * along + py * (row_l[r] - 250.f);
             cr.x += g_kz_dx * along + px * (row_r[r] + 250.f); cr.y += g_kz_dy * along + py * (row_r[r] + 250.f);
@@ -3107,39 +3135,21 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             int want_left = (r & 1) != 0;
             if (want_left && !nl && nr) g_row_flip[r] = 1;
             else if (!want_left && !nr && nl) g_row_flip[r] = 1;
-            else if (!nl && !nr && g_nspots > 50) { row_ok[r] = 0; if (row_exact[r]) exact_ok--; }
+            else if (!nl && !nr && g_nspots > 50) { if (g_row_on[r] && row_exact[r]) exact_ok--; row_ok[r] = 0; g_row_on[r] = 0; }
             logf_("bots: zigzag row %d: %d / %d walked spots at its ends%s", r, nl, nr, !row_ok[r] ? ": no way through seen, left out" : g_row_flip[r] ? ": gap moved to the other end" : "");
         }
         if (exact_ok && !g_ch_ok)
         {
             /* the corridor's walls for the floor traps between the rows: the narrowest row's */
-            int b = -1; for (int r = 0; r < ZZ_ROWS; r++) if (row_ok[r] && (b < 0 || row_l[r] - row_r[r] < row_l[b] - row_r[b])) b = r;
+            int b = -1; for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r] && (b < 0 || row_l[r] - row_r[r] < row_l[b] - row_r[b])) b = r;
             g_ch_wl = row_l[b]; g_ch_wr = row_r[b]; g_ch_ok = 1;
         }
     }
     if (!g_ch_ok) { if (!g_maze_full++) logf_("bots: no zigzag: no row with walls on both sides"); return 0; }
     for (int r = 0; r < ZZ_ROWS && r < CH_ROWS; r++)
     {
-        float along = -1000.f + 1000.f * r;
-        if (!row_known[r])
-        {
-            row_known[r] = 1;
-            float lo, hi;
-            if (row_opening(along, &lo, &hi))
-            {
-                /* from the game: the end middles sit a half barricade off the walls */
-                row_l[r] = hi + 250.f; row_r[r] = lo - 250.f; row_exact[r] = 1;
-                row_ok[r] = row_l[r] - row_r[r] >= 1000.f && row_l[r] - row_r[r] <= 2600.f;
-                logf_("bots: zigzag row %d: the game's opening %.0f to %.0f%s", r, row_r[r], row_l[r], row_ok[r] ? "" : " (too wide or narrow: left out)");
-            }
-            else
-            {
-                row_ok[r] = r == 1 ? 1 : row_walls(along, &row_l[r], &row_r[r]);   /* the middle row is the kill zone's own */
-                if (r == 1) { row_l[r] = g_ch_wl; row_r[r] = g_ch_wr; }
-                logf_("bots: zigzag row %d: walls %.0f and %.0f%s", r, row_l[r], row_r[r], row_ok[r] ? "" : " (out in a room: left out)");
-            }
-        }
-        if (!row_ok[r]) continue;
+        float along = ZZ_ALONG(r);
+        if (!row_ok[r] || !g_row_on[r]) continue;
         float from = row_gap_left(r) ? row_r[r] : row_l[r], to = row_gap_left(r) ? row_l[r] : row_r[r], step = from > to ? -500.f : 500.f;
         /* the wall spots only tell roughly where the wall is: a row's starting end may have floor past
            it (a gap there makes two ways through). Try barricades further out on that side, until
@@ -3199,18 +3209,18 @@ static int floor_spot_at(int q, float *along, float *side, int *order, int *outs
         *along = -2750.f + 500.f * q; *side = g_ch_lane; *order = q; return 1;
     }
     int first = -1, last = -1;
-    for (int r = 0; r < ZZ_ROWS; r++) if (g_row_ok[r]) { if (first < 0) first = r; last = r; }
+    for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r]) { if (first < 0) first = r; last = r; }
     if (first < 0) return 0;
-    #define ROW_ALONG(r) (-1000.f + 1000.f * (r))
+    #define ROW_ALONG(r) ZZ_ALONG(r)
     #define GAP_SIDE(r) (g_row_l[r] ? (row_gap_left(r) ? g_row_l[r] - 250.f : g_row_r[r] + 250.f) : ((r) & 1 ? g_ch_wl - 250.f : g_ch_wr + 250.f))
     int n = 0, ord = 0;
     if (q == n++) { *along = ROW_ALONG(first) - 500.f; *side = GAP_SIDE(first); *order = -1; *outside = 1; return 1; }
     for (int r = first; r <= last; r++)
     {
-        if (!g_row_ok[r]) continue;
+        if (!g_row_on[r]) continue;
         if (q == n++) { *along = ROW_ALONG(r); *side = GAP_SIDE(r); *order = ord; return 1; }
         ord++;
-        if (r < last && g_row_ok[r + 1])
+        if (r < last && g_row_on[r + 1])
         {
             float wl = g_row_l[r] && g_row_l[r + 1] ? fminf(g_row_l[r], g_row_l[r + 1]) : g_ch_wl;
             float wr = g_row_r[r] && g_row_r[r + 1] ? fmaxf(g_row_r[r], g_row_r[r + 1]) : g_ch_wr;
@@ -3290,13 +3300,14 @@ static float grid_dist2(vec3 g)
            has them in front of it for its whole reach (a trap beside a gap is only passed) */
         float bestc = 1e9f; int have = 0;
         for (int r = 0; r + 1 < ZZ_ROWS; r++)
-            if (g_row_ok[r] && g_row_ok[r + 1]) { float c = fabsf(along - (-500.f + 1000.f * r)); if (c < bestc) bestc = c; have = 1; }
+            if (g_row_on[r] && g_row_on[r + 1]) { float c = fabsf(along - (ZZ_ALONG(r) + 500.f)); if (c < bestc) bestc = c; have = 1; }
         if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
             for (int r = 0; r < ZZ_ROWS; r++)
-                if (g_row_ok[r]) { float r0 = -1000.f + 1000.f * r, c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
+                if (g_row_on[r]) { float r0 = ZZ_ALONG(r), c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
         /* only the maze's own walls: a wall further out to the side is in another room */
-        float sd0 = side + g_ch_lane;
-        if (sd0 > g_ch_wl + 300.f || sd0 < g_ch_wr - 300.f) return 1e12f;
+        float sd0 = side + g_ch_lane, mwl = g_ch_wl, mwr = g_ch_wr;
+        for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r] && g_row_l[r]) { if (g_row_l[r] > mwl) mwl = g_row_l[r]; if (g_row_r[r] < mwr) mwr = g_row_r[r]; }
+        if (sd0 > mwl + 300.f || sd0 < mwr - 300.f) return 1e12f;
         /* and the nearer the maze's entrance the better: the traps start on the minions sooner */
         float early = (along + 3000.f) * 100.f;
         if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side + early;
@@ -3315,7 +3326,7 @@ static int wall_blocked(vec3 g, int t)
     float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx;
     for (int r = 0; r < ZZ_ROWS; r++)
     {
-        if (!g_row_ok[r] || fabsf(along - (-1000.f + 1000.f * r)) > 450.f) continue;
+        if (!g_row_on[r] || fabsf(along - ZZ_ALONG(r)) > 450.f) continue;
         int from_left = !row_gap_left(r);   /* the barricades start at the wall opposite the gap */
         if ((side > 0) == from_left) return 1;
     }
@@ -3335,7 +3346,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
             if (surface == 1 && g_grids[surface][g].loc.z - g_kz.z > 700.f) continue;   /* a wall section up high: nothing walks there */
             if (d < bd && fabsf(g_grids[surface][g].loc.z - g_kz.z) < 900.f) { bd = d; bestg = g; }
         }
-        if (bestg < 0) { if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
+        if (bestg < 0) { if (maze_expand()) return 0; if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
         if (surface == 1 && wall_blocked(c, t)) continue;
@@ -3438,7 +3449,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     /* the channel's barricades come first: other traps would take their spots; from round 2 also
        the barricades closing a fork */
     if (g_has_kz && (!g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
-        for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 14) { ri = c; break; }
+        for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 24) { ri = c; break; }
     /* then the best kind that may still go this round: killers first (up to 8 a round), others (4)
        and slowers (2) once those are placed or failing; same worth: in turn */
     for (int want = 3; want >= 1 && ri < 0; want--)
@@ -3588,7 +3599,8 @@ build:
             }
         }
         g_trap_fails[i][ri]++;
-        if (g_trap_fails[i][ri] >= 3 && g_kz_grow < 4000.f) { g_kz_grow += 600.f; g_trap_fails[i][ri] = 0; logf_("bots: the kill zone floor is full, widening to %.0f", 1200.f + g_kz_grow); }
+        if (g_trap_fails[i][ri] >= 3 && maze_expand()) g_trap_fails[i][ri] = 0;
+        else if (g_trap_fails[i][ri] >= 3 && g_kz_grow < 4000.f) { g_kz_grow += 600.f; g_trap_fails[i][ri] = 0; logf_("bots: the kill zone floor is full, widening to %.0f", 1200.f + g_kz_grow); }
         return;
     }
     if (g_has_kz && surface && g_ngrids[surface] > 0)
