@@ -3484,6 +3484,10 @@ static int cut_due(int k)
     return j <= w;
 }
 static float g_cut_back_t(int k) { return g_cut_first[k] - 512.f; }
+/* Decoys (the user): zappers go for the nearest barricade on their way, so two spare barricades a few
+   trap squares in front of each finished block, on the gates' side, draw them off the block itself.
+   Rebuilt like the block's own when blown up. */
+static vec3 g_decoy_pos[FN_MAXCUT][2]; static int g_decoy_n[FN_MAXCUT], g_decoy_tried[FN_MAXCUT];
 static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int k, float t, float *tact, vec3 *where)
 {
     static const float sl[5] = { 0.f, 128.f, -128.f, 256.f, -256.f };
@@ -3518,6 +3522,54 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
             if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: patched a hole in %s %d at %.0f %.0f", g_cuts[k].partial ? "wall" : "cut", k, c.x, c.y); return *(void **)(pp + p_ret); }
         }
+    for (int k = 0; k < g_ncuts; k++)
+        for (int q = 0; q < g_decoy_n[k]; q++)
+        {
+            vec3 c = g_decoy_pos[k][q]; c.z -= 40.f;
+            if (spot_code(g_barr_tmpl, c) != 0) continue;
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: rebuilt decoy %d of cut %d at %.0f %.0f", q, k, c.x, c.y); return *(void **)(pp + p_ret); }
+        }
+    for (int k = 0; k < g_ncuts; k++)
+    {
+        if (g_cuts[k].partial || g_cut_state[k] != 2 || g_decoy_tried[k] >= 2 || g_cut_np[k] < 1) continue;
+        /* which side the gates are on: the side whose floor is the longer walk to the rift */
+        float L = g_cut_len[k], px = -g_cut_uy[k], py = g_cut_ux[k];
+        float mx = g_cut_s[k].x + g_cut_ux[k] * 0.5f * L, my = g_cut_s[k].y + g_cut_uy[k] * 0.5f * L;
+        int ca = fn_at(mx + px * 768.f, my + py * 768.f), cb = fn_at(mx - px * 768.f, my - py * 768.f);
+        float da = ca >= 0 && g_fn_ok[ca] ? g_fn_dr[ca] : -1.f, db = cb >= 0 && g_fn_ok[cb] ? g_fn_dr[cb] : -1.f;
+        if (da > 1e29f) da = -1.f;
+        if (db > 1e29f) db = -1.f;
+        if (da < 0 && db < 0) { g_decoy_tried[k] = 2; logf_("funnel: cut %d: no floor in front of it for decoys", k); continue; }
+        float sgn = da >= db ? 1.f : -1.f;
+        int j = g_decoy_tried[k]++;
+        float along = (j == 0 ? 0.25f : 0.75f) * L;
+        static const float off[3] = { 768.f, 1024.f, 512.f };
+        static const float sl[3] = { 0.f, 256.f, -256.f };
+        for (int i = 0; i < 3; i++)
+            for (int m = 0; m < 3; m++)
+            {
+                vec3 c = g_cut_s[k];
+                c.x += g_cut_ux[k] * (along + sl[m]) + sgn * px * off[i];
+                c.y += g_cut_uy[k] * (along + sl[m]) + sgn * py * off[i];
+                uint8_t pp[96] = {0};
+                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+                void *trap = *(void **)(pp + p_ret);
+                if (trap)
+                {
+                    static int o_loc = -2; if (o_loc == -2) o_loc = find_prop(trap, L"Location");
+                    vec3 a2 = o_loc >= 0 ? *(vec3 *)((uint8_t *)trap + o_loc) : c;
+                    if (g_decoy_n[k] < 2) g_decoy_pos[k][g_decoy_n[k]++] = a2;
+                    *where = a2;
+                    logf_("funnel: cut %d: decoy %d at %.0f %.0f, %.0f in front (the gates' side)", k, j, a2.x, a2.y, off[i]);
+                    return trap;
+                }
+            }
+        logf_("funnel: cut %d: decoy %d didn't fit", k, j);
+    }
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cut_state[k] == 2 || !cut_due(k)) continue;
@@ -3609,6 +3661,8 @@ static int cuts_pending(void)
     {
         if (g_cut_state[k] != 2 && cut_due(k)) return 1;
         for (int q = 0; q < g_cut_np[k]; q++) { vec3 c = g_cut_pos[k][q]; c.z -= 40.f; if (spot_code(g_barr_tmpl, c) == 0) return 1; }
+        if (!g_cuts[k].partial && g_cut_state[k] == 2 && g_cut_np[k] > 0 && g_decoy_tried[k] < 2) return 1;
+        for (int q = 0; q < g_decoy_n[k]; q++) { vec3 c = g_decoy_pos[k][q]; c.z -= 40.f; if (spot_code(g_barr_tmpl, c) == 0) return 1; }
     }
     return 0;
 }
