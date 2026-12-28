@@ -3171,35 +3171,69 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
     if (!g_maze_full++) logf_("bots: the zigzag is done (%d barricades)", g_maze_placed);
     return 0;
 }
-/* Floor trap spots in the zigzag, each tried once: each row's gap (every minion walks through it),
-   then across the corridors between and around the rows. Without a zigzag, the lane line. */
+/* Floor trap spots in the zigzag: each row's gap (every minion walks through it), then across the
+   corridors between and around the rows; without a zigzag, the lane line. Which spot a trap takes
+   goes by what it does, in the order the minions meet them (the user's build):
+     role 0, first (brimstone): the earliest spots, so minions burn through the rest;
+     role 1, tar: the spot nearest a wall trap's line of fire, so slowed minions take more shots;
+     role 2, the rest (spikes...): the latest spots, after the tar.
+   Each spot is tried once per build stop (g_ch_floor_next = 0 clears them). */
 static int g_ch_floor_next;
-static int channel_floor_spot(vec3 *v)
+static vec3 g_walltraps[32]; static int g_nwalltraps;
+static int floor_spot_at(int q, float *along, float *side)
 {
-    if (!g_ch_ready) return 0;
-    float px = -g_kz_dy, py = g_kz_dx, along, side;
     if (!g_ch_ok)
     {
-        if (g_ch_floor_next >= 12) return 0;
-        along = -2750.f + 500.f * g_ch_floor_next++; side = g_ch_lane;
+        if (q >= 12) return 0;
+        *along = -2750.f + 500.f * q; *side = g_ch_lane; return 1;
     }
-    else
+    if (q < ZZ_ROWS)
     {
-        int q = g_ch_floor_next++;
-        if (q < ZZ_ROWS)
-        {
-            if (!g_row_ok[q] || !g_row_l[q]) { if (g_row_ok[q]) { along = -1000.f + 1000.f * q; float to = q & 1 ? g_ch_wl : g_ch_wr; side = to + (to > 0 ? -250.f : 250.f); } else return channel_floor_spot(v); }
-            else { along = -1000.f + 1000.f * q; int gl = row_gap_left(q); float to = gl ? g_row_l[q] : g_row_r[q]; side = to + (gl ? -250.f : 250.f); }
-        }
+        if (!g_row_ok[q]) return -1;
+        *along = -1000.f + 1000.f * q;
+        int gl = g_row_l[q] ? row_gap_left(q) : (q & 1) != 0;
+        float to = g_row_l[q] ? (gl ? g_row_l[q] : g_row_r[q]) : (q & 1 ? g_ch_wl : g_ch_wr);
+        *side = to + (to > 0 ? -250.f : 250.f);
+        return 1;
+    }
+    q -= ZZ_ROWS;
+    int cols = (int)((g_ch_wl - g_ch_wr) / 500.f); if (cols < 1) cols = 1;
+    if (q >= 4 * cols) return 0;
+    *along = -1500.f + 1000.f * (q / cols); *side = g_ch_wr + 250.f + 500.f * (q % cols);
+    return 1;
+}
+static int channel_floor_spot_role(vec3 *v, int role)
+{
+    if (!g_ch_ready) return 0;
+    static unsigned char tried[64];
+    if (g_ch_floor_next == 0) { memset(tried, 0, sizeof tried); g_ch_floor_next = 1; }   /* a new build stop */
+    float px = -g_kz_dy, py = g_kz_dx;
+    int best = -1; float bscore = 1e30f, ba = 0, bs = 0;
+    for (int q = 0; q < 64; q++)
+    {
+        float along, side; int r = floor_spot_at(q, &along, &side);
+        if (r == 0) break;
+        if (r < 0 || tried[q]) continue;
+        float score;
+        if (role == 0) score = along;
+        else if (role == 2) score = -along;
         else
         {
-            q -= ZZ_ROWS;
-            int cols = (int)((g_ch_wl - g_ch_wr) / 500.f); if (cols < 1) cols = 1;
-            if (q >= 4 * cols) return 0;
-            along = -1500.f + 1000.f * (q / cols); side = g_ch_wr + 250.f + 500.f * (q % cols);   /* between the rows */
+            /* in front of a wall trap: the nearest one's distance, from the spot's middle */
+            vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side;
+            score = 1e9f;
+            for (int w = 0; w < g_nwalltraps; w++)
+            {
+                float dx = g_walltraps[w].x - c.x, dy = g_walltraps[w].y - c.y, d = dx * dx + dy * dy;
+                if (fabsf(g_walltraps[w].z - c.z) < 900.f && d < score) score = d;
+            }
+            if (score > 1200.f * 1200.f) score = 1e8f + along * along;   /* no wall trap near: the middle of the run */
         }
+        if (score < bscore) { bscore = score; best = q; ba = along; bs = side; }
     }
-    *v = g_kz; v->x += g_kz_dx * along + px * side; v->y += g_kz_dy * along + py * side; v->z -= 40.f;
+    if (best < 0) return 0;
+    tried[best] = 1;
+    *v = g_kz; v->x += g_kz_dx * ba + px * bs; v->y += g_kz_dy * ba + py * bs; v->z -= 40.f;
     return 1;
 }
 /* Place on the nearest grid of this surface to the kill zone: each grid tried at its centre and
@@ -3265,7 +3299,12 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
         *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
         ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
         void *trap = *(void **)(pp + p_ret);
-        if (trap) { g_grids[surface][bestg].tries--; *where = c; return trap; }   /* a grid that takes traps: try it again */
+        if (trap)
+        {
+            g_grids[surface][bestg].tries--; *where = c;   /* a grid that takes traps: try it again */
+            if (surface == 1 && g_nwalltraps < 32) g_walltraps[g_nwalltraps++] = c;   /* for the tar to go in front of */
+            return trap;
+        }
     }
     return 0;
 }
@@ -3433,7 +3472,9 @@ build:
         }
         /* the channel's lane first: floor traps where every minion walks */
         channel_setup();
-        for (vec3 cv; channel_floor_spot(&cv); )
+        int role = strstr(bn, "Brimstone") || strstr(bn, "Fire") || strstr(bn, "Flame") || strstr(bn, "Lava") ? 0
+                 : g_rb_val[i][ri] == 1 ? 1 : 2;
+        for (vec3 cv; channel_floor_spot_role(&cv, role); )
         {
             uint8_t cq[96] = {0};
             *(void **)(cq + p_item) = item; *(vec3 *)(cq + p_loc) = cv;
