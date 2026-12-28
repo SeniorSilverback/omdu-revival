@@ -3186,37 +3186,56 @@ static vec3 g_walltraps[32]; static int g_nwalltraps;
 /* The floor spots on the minions' way through the zigzag, nothing off it: the cell in front of the
    first row's gap, each row's gap, the corridor between two rows (wall to wall: minions cross it from
    one gap to the other), and the cell behind the last row's gap. Without a zigzag, the lane line. */
-static int floor_spot_at(int q, float *along, float *side)
+/* The floor spots on the minions' way through the zigzag, in the order they walk them (*order):
+   each row's gap, then the corridor after it from that gap across to the next row's gap; the cells
+   just in front of the first row and behind the last one are outside the maze (*outside). Without a
+   zigzag, the lane line. */
+static int floor_spot_at(int q, float *along, float *side, int *order, int *outside)
 {
+    *outside = 0;
     if (!g_ch_ok)
     {
         if (q >= 12) return 0;
-        *along = -2750.f + 500.f * q; *side = g_ch_lane; return 1;
+        *along = -2750.f + 500.f * q; *side = g_ch_lane; *order = q; return 1;
     }
     int first = -1, last = -1;
     for (int r = 0; r < ZZ_ROWS; r++) if (g_row_ok[r]) { if (first < 0) first = r; last = r; }
     if (first < 0) return 0;
     #define ROW_ALONG(r) (-1000.f + 1000.f * (r))
     #define GAP_SIDE(r) (g_row_l[r] ? (row_gap_left(r) ? g_row_l[r] - 250.f : g_row_r[r] + 250.f) : ((r) & 1 ? g_ch_wl - 250.f : g_ch_wr + 250.f))
-    int n = 0;
-    if (q == n++) { *along = ROW_ALONG(first) - 500.f; *side = GAP_SIDE(first); return 1; }
+    int n = 0, ord = 0;
+    if (q == n++) { *along = ROW_ALONG(first) - 500.f; *side = GAP_SIDE(first); *order = -1; *outside = 1; return 1; }
     for (int r = first; r <= last; r++)
     {
         if (!g_row_ok[r]) continue;
-        if (q == n++) { *along = ROW_ALONG(r); *side = GAP_SIDE(r); return 1; }
+        if (q == n++) { *along = ROW_ALONG(r); *side = GAP_SIDE(r); *order = ord; return 1; }
+        ord++;
         if (r < last && g_row_ok[r + 1])
         {
             float wl = g_row_l[r] && g_row_l[r + 1] ? fminf(g_row_l[r], g_row_l[r + 1]) : g_ch_wl;
             float wr = g_row_r[r] && g_row_r[r + 1] ? fmaxf(g_row_r[r], g_row_r[r + 1]) : g_ch_wr;
-            for (float sd = wr + 250.f; sd <= wl - 249.f; sd += 500.f)
-                if (q == n++) { *along = ROW_ALONG(r) + 500.f; *side = sd; return 1; }
+            /* across the corridor from this row's gap to the next one's */
+            float from = GAP_SIDE(r), to = GAP_SIDE(r + 1), step = to > from ? 500.f : -500.f;
+            int cells = (int)((wl - wr) / 500.f + 0.01f);
+            for (int k = 0; k < cells; k++)
+            {
+                float sd = from + step * k;
+                if (sd > wl - 249.f || sd < wr + 249.f) break;
+                if (q == n++) { *along = ROW_ALONG(r) + 500.f; *side = sd; *order = ord + k; return 1; }
+            }
+            ord += cells;
         }
     }
-    if (q == n++) { *along = ROW_ALONG(last) + 500.f; *side = GAP_SIDE(last); return 1; }
+    if (q == n++) { *along = ROW_ALONG(last) + 500.f; *side = GAP_SIDE(last); *order = 1000; *outside = 1; return 1; }
     return 0;
     #undef ROW_ALONG
     #undef GAP_SIDE
 }
+/* Which spot a trap takes, by what it does (the user's build): brimstone (role 0) the first spots
+   inside the maze, so minions burn through the rest; tar (role 1) the spot nearest a wall trap's
+   line of fire, so slowed minions take more shots; spikes and the rest (role 2) the last spots
+   inside the maze, before the next gap. Spots outside the maze only once those are taken. Each
+   spot is tried once per build stop (g_ch_floor_next = 0 clears them). */
 static int channel_floor_spot_role(vec3 *v, int role)
 {
     if (!g_ch_ready) return 0;
@@ -3226,12 +3245,12 @@ static int channel_floor_spot_role(vec3 *v, int role)
     int best = -1; float bscore = 1e30f, ba = 0, bs = 0;
     for (int q = 0; q < 64; q++)
     {
-        float along, side; int r = floor_spot_at(q, &along, &side);
+        float along, side; int order, outside; int r = floor_spot_at(q, &along, &side, &order, &outside);
         if (r == 0) break;
         if (r < 0 || tried[q]) continue;
         float score;
-        if (role == 0) score = along;
-        else if (role == 2) score = -along;
+        if (role == 0) score = (float)order;
+        else if (role == 2) score = -(float)order;
         else
         {
             /* in front of a wall trap: the nearest one's distance, from the spot's middle */
@@ -3242,8 +3261,9 @@ static int channel_floor_spot_role(vec3 *v, int role)
                 float dx = g_walltraps[w].x - c.x, dy = g_walltraps[w].y - c.y, d = dx * dx + dy * dy;
                 if (fabsf(g_walltraps[w].z - c.z) < 900.f && d < score) score = d;
             }
-            if (score > 1200.f * 1200.f) score = 1e8f + along * along;   /* no wall trap near: the middle of the run */
+            if (score > 1200.f * 1200.f) score = 1e8f + (float)order;   /* no wall trap near: early in the maze */
         }
+        if (outside) score += 1e12f;   /* outside the maze: last */
         if (score < bscore) { bscore = score; best = q; ba = along; bs = side; }
     }
     if (best < 0) return 0;
@@ -3423,8 +3443,10 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         for (int t = 0; t < nrb && ri < 0; t++)
         {
             int c = (g_trap_rb_next[i] + t) % nrb;
-            if (g_rb_skip[i][c] || g_rb_barr[i][c] || g_rb_val[i][c] != want) continue;
-            int cap = want == 3 ? 8 : want == 2 ? 4 : 2;
+            /* tar and the like go in with the killers (cheap, and what makes them hit more often) */
+            int v = g_rb_val[i][c] == 1 ? 3 : g_rb_val[i][c];
+            if (g_rb_skip[i][c] || g_rb_barr[i][c] || v != want) continue;
+            int cap = g_rb_val[i][c] == 1 ? 2 : want == 3 ? 8 : 4;
             if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < cap) { ri = c; g_trap_rb_next[i] = c + 1; }
         }
     /* without a kill zone, barricades as before (a few in the open) */
