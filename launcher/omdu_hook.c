@@ -2961,6 +2961,7 @@ static int g_fm_path[400], g_fm_n;   /* the shared route through the kill zone (
 static int g_ncuts, g_cut_state[FN_MAXCUT];
 static int g_funnel;   /* cuts chosen: the minions will walk where the grid says, not where they did */
 static int g_funnel_dry = 0;
+static int g_fn_cut_wave = 1;   /* the round (0-based) the funnel's cuts are due from */
 static int g_fn_planned;   /* the funnel has been planned (or found not needed) */
 /* how many ways in (sets of warcamps 3000+ apart) */
 static int fn_doors(void)
@@ -3116,6 +3117,35 @@ static void funnel_plan(void)
         if (j == ng && ng < 4) { gx[ng] = g_rift_loc[i][0]; gy[ng] = g_rift_loc[i][1]; gz[ng] = g_rift_loc[i][2]; ng++; }
     }
     if (ng < 2) { logf_("funnel: one way in, nothing to funnel"); return; }
+    /* when each door opens (omdu_lanes_<map>.txt, from earlier matches): the cuts wait for the round
+       before the second one */
+    {
+        int gw[4] = { 99, 99, 99, 99 };
+        spotfile_name();
+        char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_spotfile);
+        char *b = strstr(fn, "omdu_botspots_");
+        if (b)
+        {
+            char map[96]; snprintf(map, sizeof map, "%s", b + 14);
+            snprintf(b, sizeof fn - (b - fn), "omdu_lanes_%s", map);
+            FILE *f = fopen(fn, "r");
+            int l, w; float lx, ly;
+            if (f)
+            {
+                while (fscanf(f, "lane %d wave %d from %f %f\n", &l, &w, &lx, &ly) == 4)
+                {
+                    int bj = -1; float bd = 6000.f * 6000.f;
+                    for (int j = 0; j < ng; j++) { float dx = lx - gx[j], dy = ly - gy[j], d = dx * dx + dy * dy; if (d < bd) { bd = d; bj = j; } }
+                    if (bj >= 0 && w < gw[bj]) gw[bj] = w;
+                }
+                fclose(f);
+            }
+        }
+        int w1 = 99, w2 = 99;
+        for (int j = 0; j < ng; j++) { if (gw[j] < w1) { w2 = w1; w1 = gw[j]; } else if (gw[j] < w2) w2 = gw[j]; }
+        g_fn_cut_wave = w2 < 99 ? (w2 - 1 > 0 ? w2 - 1 : 0) : 1;
+        logf_("funnel: doors open in wave %d and %d: the funnel's cuts from round %d", w1, w2, g_fn_cut_wave + 1);
+    }
     /* the grid over everything walked, the warcamps and the rift */
     float x0 = g_rift_loc[g_kz_rift][0], x1 = x0, y0 = g_rift_loc[g_kz_rift][1], y1 = y0;
     for (int k = 0; k < g_nspots; k++) { if (g_spots[k].x < x0) x0 = g_spots[k].x; if (g_spots[k].x > x1) x1 = g_spots[k].x; if (g_spots[k].y < y0) y0 = g_spots[k].y; if (g_spots[k].y > y1) y1 = g_spots[k].y; }
@@ -3363,6 +3393,17 @@ static int spot_free(vec3 c);
    so no half-block strip is left where no trap fits (the user). */
 static vec3 g_cut_s[FN_MAXCUT]; static float g_cut_ux[FN_MAXCUT], g_cut_uy[FN_MAXCUT], g_cut_len[FN_MAXCUT], g_cut_t[FN_MAXCUT];
 static int g_cut_back[FN_MAXCUT]; static float g_cut_first[FN_MAXCUT];
+static vec3 g_cut_pos[FN_MAXCUT][16]; static int g_cut_np[FN_MAXCUT];   /* where each barricade really went (to patch holes) */
+/* When a cut or wall is due, so round 1's coin isn't all barricades (the user): the funnel's cuts
+   from the round before the second door opens (round 2 if that's not known yet), the maze walls one
+   more each round (the first in round 1). */
+static int cut_due(int k)
+{
+    int w = g_bot_last_wave < 0 ? 0 : g_bot_last_wave;
+    if (!g_cuts[k].partial) return w >= g_fn_cut_wave;
+    int j = 0; for (int q = 0; q < k; q++) if (g_cuts[q].partial) j++;
+    return j <= w;
+}
 static float g_cut_back_t(int k) { return g_cut_first[k] - 512.f; }
 static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int k, float t, float *tact, vec3 *where)
 {
@@ -3387,9 +3428,20 @@ static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, 
 }
 static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
+    /* holes first: a barricade of a cut or wall that's gone (blown up by the minions) goes back */
+    for (int k = 0; k < g_ncuts; k++)
+        for (int q = 0; q < g_cut_np[k]; q++)
+        {
+            vec3 c = g_cut_pos[k][q]; c.z -= 40.f;
+            if (spot_code(g_barr_tmpl, c) != 0) continue;   /* still standing (or nothing would go there) */
+            uint8_t pp[96] = {0};
+            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+            if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: patched a hole in %s %d at %.0f %.0f", g_cuts[k].partial ? "wall" : "cut", k, c.x, c.y); return *(void **)(pp + p_ret); }
+        }
     for (int k = 0; k < g_ncuts; k++)
     {
-        if (g_cut_state[k] == 2) continue;
+        if (g_cut_state[k] == 2 || !cut_due(k)) continue;
         if (g_cut_state[k] == 0)
         {
             g_cut_state[k] = 1; g_cut_t[k] = 0.f; g_cut_back[k] = 0;
@@ -3443,7 +3495,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         {
             g_cut_back[k] = 2;
             void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, g_cut_back_t(k), &tact, where);
-            if (bar) return bar;
+            if (bar) { if (g_cut_np[k] < 16) g_cut_pos[k][g_cut_np[k]++] = *where; return bar; }
         }
         while (g_cut_t[k] <= g_cut_len[k] + 200.f)
         {
@@ -3451,6 +3503,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, t, &tact, where);
             if (bar)
             {
+                if (g_cut_np[k] < 16) g_cut_pos[k][g_cut_np[k]++] = *where;
                 if (!g_cut_back[k]) { g_cut_back[k] = 1; g_cut_first[k] = tact; }
                 g_cut_t[k] = tact + 512.f;
                 return bar;
@@ -3467,7 +3520,15 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
     }
     return 0;
 }
-static int cuts_pending(void) { for (int k = 0; k < g_ncuts; k++) if (g_cut_state[k] != 2) return 1; return 0; }
+static int cuts_pending(void)
+{
+    for (int k = 0; k < g_ncuts; k++)
+    {
+        if (g_cut_state[k] != 2 && cut_due(k)) return 1;
+        for (int q = 0; q < g_cut_np[k]; q++) { vec3 c = g_cut_pos[k][q]; c.z -= 40.f; if (spot_code(g_barr_tmpl, c) == 0) return 1; }
+    }
+    return 0;
+}
 
 /* Several ways in (Banquet Hall: two lanes from two sets of warcamps that meet only in the rift's
    room): the walked spots as a graph (neighbours within 700 on about the same floor) and the shortest
