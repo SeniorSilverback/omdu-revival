@@ -3721,7 +3721,10 @@ static int walked_near(vec3 c, float rad)
 static void *g_last_tmpl;   /* the trap template of the kind being placed (GetTrapTemplate) */
 /* Whether the game would take this trap here, without placing it: RTrapGridManager.GetTrapPlacement
    (placing False) answers TPP_None (0) for a free spot, else the problem (a wall, no floor, ...). */
-static int spot_free(vec3 c)
+/* The game's answer for a trap of this template here: TrapPlacementProblem (0 none, 1 cost, 2 trap
+   limit, 3 not allowed, 4 invalid wall, 5 invalid floor, 6 invalid ceiling, 7 blocks the path,
+   8 object, 9/10 warcamp); -1 without the check. */
+static int spot_code(void *tmpl, vec3 c)
 {
     static void *mgr, *fn; static int o_t = -2, o_pl, o_pos, o_team, o_ret;
     if (o_t == -2)
@@ -3733,12 +3736,59 @@ static int spot_free(vec3 c)
         o_team = fn ? fn_parm_off(fn, L"trapGridTeam") : -1; o_ret = fn ? fn_parm_off(fn, L"ReturnValue") : -1;
         logf_("bots: placement check %s (template@%d placing@%d pos@%d team@%d ret@%d)", o_t >= 0 && o_pos >= 0 && o_ret >= 0 ? "found" : "not found", o_t, o_pl, o_pos, o_team, o_ret);
     }
-    if (o_t < 0 || o_pos < 0 || o_ret < 0 || !g_last_tmpl) return -1;
+    if (o_t < 0 || o_pos < 0 || o_ret < 0 || !tmpl) return -1;
     uint8_t q[256] = {0};
-    *(void **)(q + o_t) = g_last_tmpl; *(vec3 *)(q + o_pos) = c;
+    *(void **)(q + o_t) = tmpl; *(vec3 *)(q + o_pos) = c;
     if (o_team >= 0) *(int32_t *)(q + o_team) = g_kz_team;
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mgr, fn, q, 0);
-    return q[o_ret] == 0;
+    return q[o_ret];
+}
+static int spot_free(vec3 c)
+{
+    int r = spot_code(g_last_tmpl, c);
+    return r < 0 ? -1 : r == 0;
+}
+/* The floor map for working out the ways in offline (omdu_floormap_<map>.txt next to the walked
+   spots): every 250 over the walked area, the game's answer for a barricade there and whether it is on
+   its walkable floor. Written once per map and server run, at the first trap a bot places. */
+static void *g_barr_tmpl;
+static void floormap_dump(void)
+{
+    static int done;
+    if (done || !g_barr_tmpl || g_nspots <= 0 || g_kz_rift < 0) return;
+    done = 1;
+    spotfile_name();
+    if (!g_spotfile[0]) return;
+    char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_spotfile);
+    char *b = strstr(fn, "omdu_botspots_"); if (!b) return;
+    memcpy(b, "omdu_floormap_", 14);
+    float x0 = g_rift_loc[g_kz_rift][0], x1 = x0, y0 = g_rift_loc[g_kz_rift][1], y1 = y0;
+    for (int k = 0; k < g_nspots; k++) { if (g_spots[k].x < x0) x0 = g_spots[k].x; if (g_spots[k].x > x1) x1 = g_spots[k].x; if (g_spots[k].y < y0) y0 = g_spots[k].y; if (g_spots[k].y > y1) y1 = g_spots[k].y; }
+    for (int i = 0; i < g_nrifts; i++) { if (g_rift_loc[i][0] < x0) x0 = g_rift_loc[i][0]; if (g_rift_loc[i][0] > x1) x1 = g_rift_loc[i][0]; if (g_rift_loc[i][1] < y0) y0 = g_rift_loc[i][1]; if (g_rift_loc[i][1] > y1) y1 = g_rift_loc[i][1]; }
+    x0 -= 1500.f; y0 -= 1500.f; x1 += 1500.f; y1 += 1500.f;
+    float step = 250.f;
+    while (((x1 - x0) / step + 1) * ((y1 - y0) / step + 1) > 9000.f) step += 125.f;
+    FILE *f = fopen(fn, "w");
+    if (!f) return;
+    nav_init();
+    LARGE_INTEGER f0, t0, t1; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
+    fprintf(f, "# x y zguess | snapped x y z (0 0 0: off the walkable floor) | barricade code at zguess-40 | at snapped z-40\n");
+    for (int i = 0; i < g_nrifts; i++) fprintf(f, "# %s %.0f %.0f %.0f\n", g_rift_wc[i] ? "warcamp" : "rift", g_rift_loc[i][0], g_rift_loc[i][1], g_rift_loc[i][2]);
+    int n = 0;
+    for (float y = y0; y <= y1; y += step)
+        for (float x = x0; x <= x1; x += step)
+        {
+            vec3 p = { x, y, g_rift_loc[g_kz_rift][2] }; float bd = 1e30f;
+            for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - x, dy = g_spots[k].y - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; p.z = g_spots[k].z; } }
+            vec3 s = {0}; if (g_nav_snap) nav_snap(p, &s);
+            vec3 q1 = p; q1.z -= 40.f; vec3 q2 = s; q2.z -= 40.f;
+            int c1 = spot_code(g_barr_tmpl, q1), c2 = (s.x != 0.f || s.y != 0.f) ? spot_code(g_barr_tmpl, q2) : -2;
+            fprintf(f, "%.0f %.0f %.0f %.0f %.0f %.0f %d %d\n", x, y, p.z, s.x, s.y, s.z, c1, c2);
+            n++;
+        }
+    fclose(f);
+    QueryPerformanceCounter(&t1);
+    logf_("floormap: %d points every %.0f written to %s (%.0f ms)", n, step, fn, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
 }
 /* A row's real opening, from the game itself: barricade middles every 250 across the row; the
    free run around the minions' line is the floor between the walls. 1 with its two end middles. */
@@ -4198,6 +4248,18 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         }
         barr_known[i] = 1;
     }
+    /* the barricade's trap template, once: the floor map and the funnel ask the game about it */
+    if (!g_barr_tmpl)
+        for (int k = 0; k < nrb && !g_barr_tmpl; k++)
+        {
+            if (!g_rb_barr[i][k]) continue;
+            void *gt = find_func(rbs[k], L"GetTrapTemplate");
+            if (!gt) continue;
+            uint8_t tq[32] = {0}; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(rbs[k], gt, tq, 0);
+            int o = fn_parm_off(gt, L"ReturnValue"); void *tmpl = o >= 0 ? *(void **)(tq + o) : 0;
+            if (tmpl) { char tn[96] = "-"; obj_name(tmpl, tn, sizeof tn); g_barr_tmpl = tmpl; logf_("bots: barricade template %s", tn); }
+        }
+    floormap_dump();
     /* the channel's barricades come first: other traps would take their spots; from round 2 also
        the barricades closing a fork */
     if (g_has_kz && (cuts_pending() || !g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
