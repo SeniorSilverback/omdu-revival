@@ -2995,11 +2995,10 @@ static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
 static int g_maze_full;
 static int row_gap_left(int r);
 static vec3 entry_point(float t, float *dx, float *dy);
-static int maze_expand(void)
+/* how far towards the rift the maze may grow: not up to the rift, nor into a fork the bots close
+   (a row there could shut the last way) */
+static float maze_stop(void)
 {
-    /* the entrance side first, then on towards the rift (the user: room to maze backwards too) */
-    static const int order[] = { 1, 4, 0, 5, 6, 7 };
-    /* not up to the rift, nor into a fork the bots close (a row there could shut the last way) */
     float stop = 1e9f;
     if (g_kz_rift >= 0)
     {
@@ -3012,6 +3011,23 @@ static int maze_expand(void)
         float a = (c.x - g_kz.x) * g_kz_dx + (c.y - g_kz.y) * g_kz_dy - 800.f;
         if (a > 0.f && a < stop) stop = a;
     }
+    return stop;
+}
+/* the stretch along the kill zone the maze has or may still get (rows in it, or that can join it):
+   kept free of floor traps outside the maze, which would block its later rows */
+static int maze_span(float *amin, float *amax)
+{
+    float stop = maze_stop(); *amin = 1e9f; *amax = -1e9f;
+    for (int r = 0; r < ZZ_ROWS; r++)
+        if (g_row_on[r] || (g_row_ok[r] && g_row_exp[r] && ZZ_ALONG(r) <= stop))
+        { if (ZZ_ALONG(r) < *amin) *amin = ZZ_ALONG(r); if (ZZ_ALONG(r) > *amax) *amax = ZZ_ALONG(r); }
+    return *amin < 1e8f;
+}
+static int maze_expand(void)
+{
+    /* the entrance side first, then on towards the rift (the user: room to maze backwards too) */
+    static const int order[] = { 1, 4, 0, 5, 6, 7 };
+    float stop = maze_stop();
     for (int k = 0; k < (int)(sizeof order / sizeof order[0]); k++)
     {
         int r = order[k];
@@ -3039,6 +3055,23 @@ static int maze_expand(void)
 }
 /* whether row r's gap is at its + (left) wall: rows alternate, unless flipped to where minions walk */
 static int row_gap_left(int r) { return ((r & 1) != 0) ^ g_row_flip[r]; }
+/* between the maze's first and last row (its corridors) */
+static int in_maze_corridors(vec3 c)
+{
+    if (!g_ch_ok) return 0;
+    int first = -1, last = -1;
+    for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r]) { if (first < 0) first = r; last = r; }
+    if (first < 0 || first == last) return 0;
+    float along = (c.x - g_kz.x) * g_kz_dx + (c.y - g_kz.y) * g_kz_dy;
+    return along > ZZ_ALONG(first) + 100.f && along < ZZ_ALONG(last) - 100.f;
+}
+/* walked spots below or beside a wall or ceiling spot (any height within 1000) */
+static int walked_near_xy(vec3 c, float rad)
+{
+    int n = 0;
+    for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - c.x, dy = g_spots[k].y - c.y; if (dx * dx + dy * dy < rad * rad && fabsf(g_spots[k].z - c.z) < 1000.f) n++; }
+    return n;
+}
 /* walked spots near a point (where minions have actually gone) */
 static int walked_near(vec3 c, float rad)
 {
@@ -3406,6 +3439,11 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
         if (surface == 1 && wall_blocked(c, t)) continue;
+        /* only where minions have walked: a wall trap beside floor no minion crosses (a maze end, a
+           corner past a gap) never fires */
+        /* (between the maze's first and last row the minions cross every corridor wall to wall, even
+           where the walk data from open floor shows none) */
+        if (surface && g_nspots > 50 && !in_maze_corridors(c) && !walked_near_xy(c, surface == 1 ? 650.f : 500.f)) { g_grids[surface][bestg].tries = 8; continue; }
         if (surface == 1)
         {
             /* a wall trap shoots straight out, a couple of squares: it goes low on the wall, at the
@@ -3614,6 +3652,21 @@ build:
                 return;
             }
         }
+        /* the maze's spots are taken: grow the maze before spreading floor traps around it */
+        if (g_ch_ok && maze_expand())
+            for (vec3 cv; channel_floor_spot_role(&cv, role); )
+            {
+                uint8_t cq[96] = {0};
+                *(void **)(cq + p_item) = item; *(vec3 *)(cq + p_loc) = cv;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, cq, 0);
+                g_trap_tries[i]++;
+                if (*(void **)(cq + p_ret))
+                {
+                    g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
+                    logf_("bots: bot %d placed %s (floor, in the channel) at %.0f %.0f %.0f (%d placed)", i, bn, cv.x, cv.y, cv.z, g_traps_placed[i]);
+                    return;
+                }
+            }
         /* the floor is one big grid per area: use the route points within 1200 of the kill zone */
         static int fnext[8];
         for (int t = 0; t < 6; t++)
@@ -3640,7 +3693,9 @@ build:
             if (g_ch_ready)
             {
                 float ex = v.x - g_kz.x, ey = v.y - g_kz.y, along = ex * g_kz_dx + ey * g_kz_dy, side = ex * -g_kz_dy + ey * g_kz_dx;
-                if (g_ch_ok ? fabsf(along) <= 1300.f : (fabsf(along) <= 1100.f && fabsf(side - g_ch_lane) > 300.f)) continue;   /* the barricades go there */
+                float mlo, mhi;
+                if (g_ch_ok ? (maze_span(&mlo, &mhi) ? along >= mlo - 600.f && along <= mhi + 600.f : fabsf(along) <= 1300.f)
+                            : (fabsf(along) <= 1100.f && fabsf(side - g_ch_lane) > 300.f)) continue;   /* the barricades go there (now or later) */
             }
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = v;
