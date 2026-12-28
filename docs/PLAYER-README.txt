@@ -156,7 +156,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      2f2ca2869c1a0c1c06973e2fdec2e80baffc2fc357b9c029d66f85e4af38e95d
+  x3daudio1_7.dll      50286b0f167be77f6ee3107b0f9a5805028a73ed4b67a24b1f04bd03178b6d62
   SpitfireOMDU64.exe   9DBEA591A1E6E12EA0B636DBCBE56C15CF67DA6871D97EA65382B9B51D9FB057
   SpitfireOMDU32.exe   8E1BDA745F9BEFF5A9B12CD2A2EC324FA7CC70B8A288DB9DCA9CD0ADABC3568F
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -317,15 +317,15 @@ Known limits:
   - Sabotage is new and in testing (see section 3). Leaving a Sabotage match counts as a loss.
   - Chaos Keys are not part of the daily login rewards.
   - Map leaderboards show only your own best score.
-  - 13 achievements aren't tracked yet (distances, some single-use and hero-specific ones,
-    resurrection scrolls, unstable rifts); they stay at 0. A few others count close to, but not
-    exactly, the original rule.
+  - Achievements now count with the game's own counters. Many hero-specific ones (distances,
+    ability counts) haven't been seen in a real match yet: tell us if one doesn't move.
   - Test bots ("bots" command) are for testing: only 8 heroes have bot behaviours in the game
     (Oziel, Zoey, Bionka, Blackpaw, Hogarth, Ivy, Smolder, Maximilian), and they fight well below
-    a real player. They build a kill zone halfway along the route (barricade rows in a zigzag with
-    traps between, one guardian), fight at its exit, and the other team's bots send minion cards
-    each round (no spells yet). Their building is still being worked on, and is made for maps with
-    one way in: they don't yet defend a second entrance. They don't show on the in-game Tab screen.
+    a real player. They build a zigzag maze of barricades where the route narrows (growing it
+    once its trap spots are full), traps in the order minions meet them, one guardian, close off
+    a second way round from round 2, fight the wave around the maze, and the other team's bots
+    send minion cards each round (no spells yet). Made for maps with one way in: on maps with
+    several (Banquet Hall) they defend only one. They don't show on the in-game Tab screen.
   - Skin and dye preview videos are gone (they were streamed from the closed servers).
   - Values the original servers decided but we couldn't find (some prices, drop odds, quest
     rewards) are our best guesses. They can be changed in server\config.json.

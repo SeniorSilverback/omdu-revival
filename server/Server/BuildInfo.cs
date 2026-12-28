@@ -8,5 +8,5 @@ namespace OMDU.Server;
 
 public static class BuildInfo
 {
-    public const string Version = "0.4.8";
+    public const string Version = "0.4.9";
 }
