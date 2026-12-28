@@ -2958,8 +2958,7 @@ static unsigned char g_fn_common[FN_MAX];
 #define FN_MAXCUT 16
 static struct { int n, horiz, partial; int cell[24]; } g_cuts[FN_MAXCUT];   /* partial: a wall from one side (cell[0] at the wall) */
 static int g_fm_path[400], g_fm_n;   /* the shared route through the kill zone (after the funnel and its walls) */
-static int g_ncuts, g_cut_state[FN_MAXCUT], g_cut_next[FN_MAXCUT], g_cut_nb[FN_MAXCUT];
-static vec3 g_cut_bar[FN_MAXCUT][14];
+static int g_ncuts, g_cut_state[FN_MAXCUT];
 static int g_funnel;   /* cuts chosen: the minions will walk where the grid says, not where they did */
 static int g_funnel_dry = 0;
 static int g_fn_planned;   /* the funnel has been planned (or found not needed) */
@@ -3267,6 +3266,18 @@ static void funnel_plan(void)
                             if (pos < s0 || pos >= s0 + len) continue;
                             int bad = 0; for (int q = s0; q < s0 + len; q++) if (g_fn_code[run[q]] != 0) bad = 1;
                             if (bad) continue;
+                            /* no half-block strip between the barricades and a wall beside them: it takes
+                               no trap and is no lane (the user: "half a block from the wall"). A strip
+                               of a whole block or more is a lane; one point (250) is the half block. */
+                            int nearw = 0;
+                            for (int q = s0; q < s0 + len; q++)
+                                for (int sd = 0; sd < 2; sd++)
+                                {
+                                    int v = run[q], dir = h ? (sd ? 2 : 3) : (sd ? 0 : 1), free_ = 0;
+                                    for (int z = 0; z < 3; z++) { v = fn_nb(v, dir); if (v < 0) break; free_++; }
+                                    if (free_ == 1) nearw++;
+                                }
+                            if (nearw * 10 > len * 3) continue;
                             int nb_ = fn_bars(len);
                             if (mb + nb_ > 20) break;
                             for (int q = s0; q < s0 + len; q++) g_fn_blk[run[q]] = 1;
@@ -3345,87 +3356,113 @@ static int pred_near(vec3 c, float rad)
 static int spot_free(vec3 c);
 /* Builds the cuts: each one's real opening from the game (free barricade middles along its line, at
    its front, middle and back), then barricades every 500 from wall to wall. One barricade a call. */
+/* Builds the cuts and maze walls, one barricade a call. The game snaps a barricade (512 wide) to its
+   trap grid, so each next barricade goes 512 on from where the last one really went (a fixed spacing
+   from planned spots left holes and overlaps: Banquet Hall, "code 8" = the last barricade in the way),
+   and a line starts flush with its wall: after the first barricade one more is tried towards the wall,
+   so no half-block strip is left where no trap fits (the user). */
+static vec3 g_cut_s[FN_MAXCUT]; static float g_cut_ux[FN_MAXCUT], g_cut_uy[FN_MAXCUT], g_cut_len[FN_MAXCUT], g_cut_t[FN_MAXCUT];
+static int g_cut_back[FN_MAXCUT]; static float g_cut_first[FN_MAXCUT];
+static float g_cut_back_t(int k) { return g_cut_first[k] - 512.f; }
+static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int k, float t, float *tact, vec3 *where)
+{
+    static const float sl[5] = { 0.f, 128.f, -128.f, 256.f, -256.f };
+    for (int i = 0; i < 5; i++)
+    {
+        vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * (t + sl[i]); c.y += g_cut_uy[k] * (t + sl[i]);
+        uint8_t pp[96] = {0};
+        *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+        ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+        void *trap = *(void **)(pp + p_ret);
+        if (trap)
+        {
+            static int o_loc = -2; if (o_loc == -2) o_loc = find_prop(trap, L"Location");
+            vec3 a = o_loc >= 0 ? *(vec3 *)((uint8_t *)trap + o_loc) : c;
+            *tact = (a.x - g_cut_s[k].x) * g_cut_ux[k] + (a.y - g_cut_s[k].y) * g_cut_uy[k];
+            *where = a;
+            return trap;
+        }
+    }
+    return 0;
+}
 static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cut_state[k] == 2) continue;
-        if (g_cut_state[k] == 0 && g_cuts[k].partial)
-        {
-            /* a wall from one side: barricades every 500 from the wall end (two points each) */
-            g_cut_state[k] = 1; int nb = 0;
-            for (int q = 0; q + 1 < g_cuts[k].n && nb < 14; q += 2)
-            {
-                vec3 a = g_fn_pos[g_cuts[k].cell[q]], b = g_fn_pos[g_cuts[k].cell[q + 1]];
-                g_cut_bar[k][nb].x = 0.5f * (a.x + b.x); g_cut_bar[k][nb].y = 0.5f * (a.y + b.y); g_cut_bar[k][nb].z = 0.5f * (a.z + b.z) - 40.f; nb++;
-            }
-            g_cut_nb[k] = nb; g_cut_next[k] = 0;
-        }
         if (g_cut_state[k] == 0)
         {
-            g_cut_state[k] = 1;
+            g_cut_state[k] = 1; g_cut_t[k] = 0.f; g_cut_back[k] = 0;
             int n = g_cuts[k].n, h = g_cuts[k].horiz;
-            float cx = 0, cy = 0, cz = 0;
-            for (int q = 0; q < n; q++) { cx += g_fn_pos[g_cuts[k].cell[q]].x; cy += g_fn_pos[g_cuts[k].cell[q]].y; cz += g_fn_pos[g_cuts[k].cell[q]].z; }
-            cx /= n; cy /= n; cz /= n;
-            /* the narrowest opening along the line or 250 in front or behind it (a doorway is narrow
-               only in its frame: the rooms either side are wide open, and those don't count) */
-            float half = 0.5f * g_fn_step * n + 1000.f, lo = 1e9f, hi = -1e9f, dep = 0; int ok = 1, found = 0;
-            for (int depth = -1; depth <= 1 && ok; depth++)
+            if (g_cuts[k].partial)
             {
-                int fr[64]; int m = 0;
-                for (float t = -half; t <= half + 1.f && m < 64; t += 250.f)
+                /* a wall from one side: from its wall end (cell[0]) out */
+                vec3 a = g_fn_pos[g_cuts[k].cell[0]], b = g_fn_pos[g_cuts[k].cell[n - 1]];
+                float dx = b.x - a.x, dy = b.y - a.y, l = sqrtf(dx * dx + dy * dy);
+                if (l < 1.f) { g_cut_state[k] = 2; continue; }
+                g_cut_s[k] = a; g_cut_s[k].z -= 40.f; g_cut_ux[k] = dx / l; g_cut_uy[k] = dy / l; g_cut_len[k] = l;
+                logf_("funnel: wall %d: %.0f long from %.0f %.0f", k, l, a.x, a.y);
+            }
+            else
+            {
+                float cx = 0, cy = 0, cz = 0;
+                for (int q = 0; q < n; q++) { cx += g_fn_pos[g_cuts[k].cell[q]].x; cy += g_fn_pos[g_cuts[k].cell[q]].y; cz += g_fn_pos[g_cuts[k].cell[q]].z; }
+                cx /= n; cy /= n; cz /= n;
+                /* the narrowest opening along the line or 250 in front or behind it (a doorway is
+                   narrow only in its frame) */
+                float half = 0.5f * g_fn_step * n + 1000.f, lo = 1e9f, hi = -1e9f, dep = 0; int ok = 1, found = 0;
+                for (int depth = -1; depth <= 1 && ok; depth++)
                 {
-                    vec3 p = { h ? cx + t : cx + depth * 250.f, h ? cy + depth * 250.f : cy + t, cz - 40.f };
-                    int f = spot_free(p); if (f < 0) { ok = 0; break; }
-                    fr[m++] = f;
+                    int fr[64]; int m = 0;
+                    for (float t = -half; t <= half + 1.f && m < 64; t += 250.f)
+                    {
+                        vec3 p = { h ? cx + t : cx + depth * 250.f, h ? cy + depth * 250.f : cy + t, cz - 40.f };
+                        int f = spot_free(p); if (f < 0) { ok = 0; break; }
+                        fr[m++] = f;
+                    }
+                    if (!ok) break;
+                    int mid = m / 2;
+                    if (!fr[mid]) { int b = -1; for (int d = 1; d < 6 && b < 0; d++) { if (mid - d >= 0 && fr[mid - d]) b = mid - d; else if (mid + d < m && fr[mid + d]) b = mid + d; } if (b < 0) continue; mid = b; }
+                    int a = mid, z = mid;
+                    while (a > 0 && fr[a - 1]) a--;
+                    while (z < m - 1 && fr[z + 1]) z++;
+                    if (a == 0 || z == m - 1) continue;   /* no wall seen at this depth: open floor */
+                    float l2 = -half + 250.f * a, h2 = -half + 250.f * z;
+                    if (!found || h2 - l2 < hi - lo) { lo = l2; hi = h2; dep = depth * 250.f; found = 1; }
                 }
-                if (!ok) break;
-                int mid = m / 2;
-                if (!fr[mid]) { int b = -1; for (int d = 1; d < 6 && b < 0; d++) { if (mid - d >= 0 && fr[mid - d]) b = mid - d; else if (mid + d < m && fr[mid + d]) b = mid + d; } if (b < 0) continue; mid = b; }
-                int a = mid, z = mid;
-                while (a > 0 && fr[a - 1]) a--;
-                while (z < m - 1 && fr[z + 1]) z++;
-                if (a == 0 || z == m - 1) continue;   /* no wall seen at this depth: open floor */
-                float l2 = -half + 250.f * a, h2 = -half + 250.f * z;
-                if (!found || h2 - l2 < hi - lo) { lo = l2; hi = h2; dep = depth * 250.f; found = 1; }
+                if (!ok || !found || hi - lo > 3000.f) { g_cut_state[k] = 2; logf_("funnel: cut %d: no closable opening found there, left out", k); continue; }
+                if (h) cy += dep; else cx += dep;
+                g_cut_s[k].x = h ? cx + lo : cx; g_cut_s[k].y = h ? cy : cy + lo; g_cut_s[k].z = cz - 40.f;
+                g_cut_ux[k] = h ? 1.f : 0.f; g_cut_uy[k] = h ? 0.f : 1.f; g_cut_len[k] = hi - lo;
+                logf_("funnel: cut %d: opening %.0f wide", k, hi - lo + 512.f);
             }
-            if (!ok || !found || hi - lo > 3000.f) { g_cut_state[k] = 2; logf_("funnel: cut %d: no closable opening found there, left out", k); continue; }
-            if (h) cy += dep; else cx += dep;
-            int nb = 0;
-            for (float t = lo; nb < 14; t += 500.f)
-            {
-                float tt = t > hi ? hi : t;
-                g_cut_bar[k][nb].x = h ? cx + tt : cx; g_cut_bar[k][nb].y = h ? cy : cy + tt; g_cut_bar[k][nb].z = cz - 40.f; nb++;
-                if (tt >= hi) break;
-            }
-            g_cut_nb[k] = nb; g_cut_next[k] = 0;
-            logf_("funnel: cut %d: opening %.0f wide, %d barricades", k, hi - lo + 500.f, nb);
         }
-        while (g_cut_next[k] < g_cut_nb[k])
+        /* one more towards the wall after the first (flush with it), then on along the line */
+        float tact;
+        if (g_cut_back[k] == 1)
         {
-            vec3 c0 = g_cut_bar[k][g_cut_next[k]++];
-            /* the game snaps barricades to its grid: one that won't go on its spot is tried a little to
-               either side along the cut (a skipped one left a hole: Banquet Hall, 3 of 5 placed) */
-            static const float sl[5] = { 0.f, 125.f, -125.f, 250.f, -250.f };
-            for (int t = 0; t < 5; t++)
+            g_cut_back[k] = 2;
+            void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, g_cut_back_t(k), &tact, where);
+            if (bar) return bar;
+        }
+        while (g_cut_t[k] <= g_cut_len[k] + 200.f)
+        {
+            float t = g_cut_t[k];
+            void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, t, &tact, where);
+            if (bar)
             {
-                vec3 c = c0;
-                if (g_cuts[k].horiz) c.x += sl[t]; else c.y += sl[t];
-                uint8_t pp[96] = {0};
-                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
-                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
-                if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
-                if (t == 0) { vec3 q = c; int code = spot_code(g_barr_tmpl, q); if (code > 0) logf_("funnel: cut %d: barricade at %.0f %.0f refused (code %d), trying beside it", k, c.x, c.y, code); }
+                if (!g_cut_back[k]) { g_cut_back[k] = 1; g_cut_first[k] = tact; }
+                g_cut_t[k] = tact + 512.f;
+                return bar;
             }
-            logf_("funnel: cut %d: no barricade fits at %.0f %.0f: a hole is left", k, c0.x, c0.y);
+            logf_("funnel: %s %d: no barricade fits %.0f along: a hole is left", g_cuts[k].partial ? "wall" : "cut", k, t);
+            g_cut_t[k] = t + 512.f;
         }
         g_cut_state[k] = 2;
-        /* closed: do the ways in still reach the rift? */
         for (int g = 0; g < g_fn_ng; g++)
         {
             int okp = nav_path(g_fn_pos[g_fn_start[g]], g_fn_pos[g_fn_rift], 1e7f);
-            logf_("funnel: cut %d done: way in %d %s", k, g, okp ? "still reaches the rift" : "CAN'T REACH THE RIFT");
+            if (!okp) logf_("funnel: %s %d done: way in %d CAN'T REACH THE RIFT", g_cuts[k].partial ? "wall" : "cut", k, g);
         }
     }
     return 0;
@@ -3687,6 +3724,7 @@ static void channel_setup(void)
         if (side > 0) { if (side < wl) wl = side; nl++; } else { if (side > wr) wr = side; nr++; }
     }
     g_ch_wl = wl; g_ch_wr = wr; g_ch_ok = nl > 0 && nr > 0 && wl - wr > 1100.f && wl - wr < 4000.f;
+    if (g_fm_n > 0) g_ch_ok = 0;   /* the funnel's walls are the maze: its route takes the traps */
     if (!nl) wl = 1000.f;
     if (!nr) wr = -1000.f;
     int s = nl >= nr ? 1 : -1;   /* the lane along the wall with more wall grids */
@@ -4032,6 +4070,7 @@ static int row_walls(float along, float *wl, float *wr)
 static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     channel_setup();
+    if (g_fm_n > 0) { if (!g_maze_full++) logf_("bots: the funnel's walls are the maze: no zigzag rows"); return 0; }
     float px = -g_kz_dy, py = g_kz_dx;
     int attempts = 0;
     static unsigned char out_done[ZZ_ROWS], row_exact[ZZ_ROWS];
