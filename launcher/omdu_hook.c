@@ -3159,7 +3159,9 @@ static void funnel_plan(void)
     }
     QueryPerformanceCounter(&t1);
     logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links, %d walls between (%d checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nwall, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
-    if (ned < nok / 3) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
+    /* a real map has walls between some neighbouring cells: a grid with next to none comes from
+       traces that see nothing (Banquet Hall: 6 of 1347) and would plan cuts through walls */
+    if (ned < nok / 3 || nwall * 20 < ned) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
@@ -3459,7 +3461,10 @@ static void pick_kill_zone(void)
         if (nc) { merged = 2; gridc = 1; logf_("route: on the floor grid the ways in share the last %.0f (%d cells)", mrg, ncom); }
         else { for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k]; logf_("route: on the floor grid the ways in only meet at the rift: one is defended"); }
     }
-    else if (lane_merge(common) >= 2)
+    /* (the meeting point from walked spots alone put the maze in the room before the rift on Banquet
+       Hall, with a gap straight to it: off until the floor grid works, so multi-way maps defend the
+       way in the old pick finds) */
+    else if (0 && lane_merge(common) >= 2)
     {
         nc = 0;
         for (int k = 0; k < g_nspots; k++) if (common[k]) { ncom++; if (g_wdr[k] > mrg) mrg = g_wdr[k]; if (g_wdr[k] >= 1500.f && nc < 1600) cand[nc++] = g_spots[k]; }
