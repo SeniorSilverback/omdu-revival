@@ -4772,6 +4772,7 @@ static int trap_value(const char *n)
     for (size_t k = 0; k < sizeof kill / sizeof *kill; k++) if (strstr(n, kill[k])) return 3;
     return 2;
 }
+static int g_cut_only[8];
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -4790,6 +4791,15 @@ static void bot_place_trap(int i, void *bot, void *pawn)
             if (!told[i]++) logf_("bots: bot %d stops placing traps (%d placed, the team has %d): room left for the players", i, g_traps_placed[i], team);
             return;
         }
+        /* the maze walls still to come keep their share of the 25: at difficulty 5 the bots spent all 25
+           on traps in round 1 and the third wall never went up (autotest) */
+        int reserve = 0, nb2 = 0;
+        for (int k = 0; k < g_ncuts; k++) if (g_cut_state[k] == 0) reserve += fn_bars(g_cuts[k].n);
+        for (int b2 = 0; b2 < 8; b2++) { wchar_t bn2[32]; swprintf(bn2, 32, L"RBotController_%d", b2); void *bo = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, bn2, 0); if (bo && !is_boss_bot(bo)) nb2++; }
+        if (nb2 < 1) nb2 = 1;
+        g_cut_only[i] = g_traps_placed[i] >= 25 - (reserve + nb2 - 1) / nb2;
+        static int told2[8];
+        if (g_cut_only[i] && !told2[i]++) logf_("bots: bot %d keeps its last %d trap(s) for the maze walls still to come", i, 25 - g_traps_placed[i]);
     }
     int off_rbs = find_prop(bot, L"ResponsiveBehaviors");
     if (off_rbs < 0) return;
@@ -4926,10 +4936,12 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     g_ch_floor_next = 0;   /* and the zigzag's floor spots: ones still free take a trap now */
     for (int s2 = 1; s2 < 3; s2++) for (int g = 0; g < g_ngrids[s2] && g_ngrids[s2] > 0; g++) if (g_grids[s2][g].tries >= 8) g_grids[s2][g].tries = 4;
 build:
+    if (g_cut_only[i] && surface != 0) return;   /* (wall and ceiling traps too: the slots are the walls') */
     if (g_has_kz && surface == 0)
     {
         char bn[64]; arch_name(item, bn, sizeof bn); if (!strcmp(bn, "-")) class_name(item, bn, sizeof bn);
         g_rb_barr[i][ri] = strstr(bn, "Barricade") != 0;
+        if (g_cut_only[i] && !(strstr(bn, "Barricade") && cuts_pending())) return;
         /* the funnel's cuts first: until they're up the minions walk round the kill zone */
         if (strstr(bn, "Barricade") && cuts_pending())
         {
