@@ -2849,6 +2849,8 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
    and the kill zone goes there. RSingletonManager.HasValidPath(Start, End, out Distance) answers a
    path query; SnapToNavMesh(pos) puts a point onto the walkable floor. */
 static void *g_nav_obj, *g_nav_hvp, *g_nav_snap;
+static void *g_barr_tmpl;   /* a bot's barricade trap template (for the game's placement answers) */
+static int spot_code(void *tmpl, vec3 c);
 static void *g_nav_tr; static int g_nav_te = -1, g_nav_ts, g_nav_tret;
 static void *g_nav_ft; static int g_nav_fe = -1, g_nav_fs, g_nav_fr;
 static int g_nav_hs = -1, g_nav_he, g_nav_hd, g_nav_hr, g_nav_sp = -1, g_nav_sl, g_nav_su, g_nav_sr;
@@ -2896,7 +2898,7 @@ static void *nav_hit(vec3 a, vec3 b)
     if (o_loc >= 0) *(vec3 *)((uint8_t *)g_nav_obj + o_loc) = keep;
     return *(void **)(q + g_nav_tret);
 }
-static int nav_clear(vec3 a, vec3 b)
+__attribute__((unused)) static int nav_clear(vec3 a, vec3 b)
 {
     if (g_nav_tr && g_nav_fuse)
     {
@@ -2941,19 +2943,20 @@ static int nav_snap(vec3 p, vec3 *out)
 }
 /* the floor as a grid of cells (500 apart, wider on big maps), joined where the game walks from one
    to the next directly */
-#define FN_MAX 2400
+#define FN_MAX 10000
 static int g_fn_w, g_fn_h, g_fn_n, g_fn_ready;
 static float g_fn_x0, g_fn_y0, g_fn_step;
 static vec3 g_fn_pos[FN_MAX];
-static unsigned char g_fn_ok[FN_MAX], g_fn_edge[FN_MAX], g_fn_blk[FN_MAX];   /* edge: 1 to the +x cell, 2 to the +y cell */
+static unsigned char g_fn_ok[FN_MAX], g_fn_edge[FN_MAX], g_fn_blk[FN_MAX]; static signed char g_fn_code[FN_MAX];   /* code: the game's answer for a barricade there */   /* edge: 1 to the +x cell, 2 to the +y cell */
 static float g_fn_dr[FN_MAX], g_fn_dg[4][FN_MAX];
 static int g_fn_pr[FN_MAX], g_fn_start[4], g_fn_ng, g_fn_rift = -1;
 static unsigned char g_fn_common[FN_MAX];
 #define FN_MAXCUT 6
-static struct { int n, horiz; int cell[12]; } g_cuts[FN_MAXCUT];
+static struct { int n, horiz; int cell[16]; } g_cuts[FN_MAXCUT];
 static int g_ncuts, g_cut_state[FN_MAXCUT], g_cut_next[FN_MAXCUT], g_cut_nb[FN_MAXCUT];
 static vec3 g_cut_bar[FN_MAXCUT][14];
 static int g_funnel;   /* cuts chosen: the minions will walk where the grid says, not where they did */
+static int g_funnel_dry = 1;   /* plan and write it down, build nothing (until a plan is checked) */
 static int fn_nb(int c, int d)   /* neighbour in direction d (0 +x, 1 -x, 2 +y, 3 -y) through an edge, or -1 */
 {
     int x = c % g_fn_w, y = c / g_fn_w;
@@ -3029,27 +3032,30 @@ static float fn_eval(void)
 /* how near a cell is to a spawn or the rift, in cells (cuts stay clear of both) */
 static int fn_near_end(int c)
 {
-    float lim = 3.f * g_fn_step;
+    float lim = 1500.f;
     if (g_fn_rift >= 0) { float dx = g_fn_pos[c].x - g_fn_pos[g_fn_rift].x, dy = g_fn_pos[c].y - g_fn_pos[g_fn_rift].y; if (dx * dx + dy * dy < lim * lim) return 1; }
     for (int g = 0; g < g_fn_ng; g++) { int s = g_fn_start[g]; float dx = g_fn_pos[c].x - g_fn_pos[s].x, dy = g_fn_pos[c].y - g_fn_pos[s].y; if (dx * dx + dy * dy < lim * lim) return 1; }
     return 0;
 }
 /* the run of floor across the way at c (along x if horiz, else y), wall to wall: up to 7 cells */
+#define FN_SEGMAX 16
 static int fn_segment(int c, int horiz, int *out)
 {
-    int n = 0, a = c, b = c;
+    int n = 0, a = c, b = c, lim = (int)(3000.f / g_fn_step);
+    if (lim > FN_SEGMAX - 1) lim = FN_SEGMAX - 1;
     int dpos = horiz ? 0 : 2, dneg = horiz ? 1 : 3;
-    for (;;) { int v = fn_nb(a, dneg); if (v < 0 || g_fn_blk[v]) break; a = v; if (++n > 7) return 0; }
-    for (;;) { int v = fn_nb(b, dpos); if (v < 0 || g_fn_blk[v]) break; b = v; if (++n > 7) return 0; }
+    for (;;) { int v = fn_nb(a, dneg); if (v < 0 || g_fn_blk[v]) break; a = v; if (++n >= lim) return 0; }
+    for (;;) { int v = fn_nb(b, dpos); if (v < 0 || g_fn_blk[v]) break; b = v; if (++n >= lim) return 0; }
     int k = 0;
-    for (int v = a; ; v = fn_nb(v, dpos)) { out[k++] = v; if (v == b || k >= 8) break; }
-    return k <= 7 ? k : 0;
+    for (int v = a; ; v = fn_nb(v, dpos)) { if (g_fn_code[v] != 0) return 0; out[k++] = v; if (v == b || k >= FN_SEGMAX) break; }   /* every point must take a barricade */
+    return k;
 }
+static int fn_bars(int n) { return (int)((n * g_fn_step + 499.f) / 500.f); }   /* barricades a run of n points takes */
 static int walked_near(vec3 c, float rad);
 static void funnel_plan(void)
 {
     static int done;
-    if (done) return;
+    if (done || !g_barr_tmpl) return;   /* (the barricade's template comes with a bot's first trap) */
     done = 1;
     if (!nav_init() || g_kz_rift < 0) return;
     /* the sets of warcamps (each a way in; 3000 apart or more) */
@@ -3067,101 +3073,42 @@ static void funnel_plan(void)
     for (int k = 0; k < g_nspots; k++) { if (g_spots[k].x < x0) x0 = g_spots[k].x; if (g_spots[k].x > x1) x1 = g_spots[k].x; if (g_spots[k].y < y0) y0 = g_spots[k].y; if (g_spots[k].y > y1) y1 = g_spots[k].y; }
     for (int j = 0; j < ng; j++) { if (gx[j] < x0) x0 = gx[j]; if (gx[j] > x1) x1 = gx[j]; if (gy[j] < y0) y0 = gy[j]; if (gy[j] > y1) y1 = gy[j]; }
     x0 -= 1500.f; y0 -= 1500.f; x1 += 1500.f; y1 += 1500.f;
-    float step = 500.f;
-    while ((int)((x1 - x0) / step + 1) * (int)((y1 - y0) / step + 1) > FN_MAX) step += 250.f;
+    /* every 250: the game's walkable floor (SnapToNavMesh lands on the point itself) and its answer
+       for a barricade there. Off the floor (walls, pillars, outside) the snap lands elsewhere. */
+    float step = 250.f;
+    while ((int)((x1 - x0) / step + 1) * (int)((y1 - y0) / step + 1) > FN_MAX) step += 125.f;
     g_fn_step = step; g_fn_x0 = x0; g_fn_y0 = y0;
     g_fn_w = (int)((x1 - x0) / step + 1); g_fn_h = (int)((y1 - y0) / step + 1); g_fn_n = g_fn_w * g_fn_h;
     LARGE_INTEGER f0, t0, t1; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
-    int nok = 0, ned = 0, nq = 0, nwall = 0;
+    int nok = 0, ned = 0, nfree = 0;
     for (int c = 0; c < g_fn_n; c++)
     {
         vec3 p = { x0 + step * (c % g_fn_w), y0 + step * (c / g_fn_w), g_rift_loc[g_kz_rift][2] };
-        /* the floor height to look at: the nearest walked spot's (or a warcamp's, the rift's) */
+        /* the floor height to look at: the nearest walked spot's (or a warcamp's) */
         float bd = 1e30f;
         for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - p.x, dy = g_spots[k].y - p.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; p.z = g_spots[k].z; } }
         for (int j = 0; j < ng; j++) { float dx = gx[j] - p.x, dy = gy[j] - p.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; p.z = gz[j]; } }
-        vec3 s; nq++;
-        g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0;
-        if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.5f && fabsf(s.y - p.y) <= step * 0.5f && fabsf(s.z - p.z) < 700.f) { g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++; }
-    }
-    /* the wall traces on ground minions walked (nothing in between): which height answers "clear" */
-    if (g_nav_tr)
-    {
-        /* what the traces hit over walked ground, at waist height: those classes don't block */
-        g_nav_fz = 100.f; int tested = 0, hits = 0, geo = 0;
-        for (int k = 0; k < g_nspots && tested < 40; k += 5)
-            for (int j = 0; j < g_nspots; j++)
-            {
-                float dx = g_spots[j].x - g_spots[k].x, dy = g_spots[j].y - g_spots[k].y, d = dx * dx + dy * dy;
-                if (d < 250.f * 250.f || d > 450.f * 450.f || fabsf(g_spots[j].z - g_spots[k].z) > 40.f) continue;
-                void *h = nav_hit(g_spots[k], g_spots[j]);
-                tested++;
-                if (h)
-                {
-                    hits++;
-                    void *cls = *(void **)((uint8_t *)h + 0x50); int known = 0;
-                    for (int q = 0; q < g_nav_nign; q++) if (g_nav_ign[q] == cls) known = 1;
-                    char nm[64]; obj_name(h, nm, sizeof nm);
-                    /* the level itself (walls, floors) or a mesh: the trace is wrong, not the ground */
-                    if (!strncmp(nm, "WorldInfo", 9) || strstr(nm, "StaticMesh") || strstr(nm, "Terrain")) { geo++; if (geo <= 3) logf_("funnel: a trace over walked ground hit %s (the level itself)", nm); }
-                    else if (!known && g_nav_nign < 8) { g_nav_ign[g_nav_nign++] = cls; logf_("funnel: a trace over walked ground hit %s: its kind is ignored", nm); }
-                }
-                break;
-            }
-        g_nav_fuse = tested >= 5 && g_nav_nign < 4 && geo * 5 <= tested;
-        logf_("funnel: wall traces (Trace) over walked ground: %d of %d hit something, %d kinds ignored%s", hits, tested, g_nav_nign, g_nav_fuse ? "" : ": not used");
-    }
-    else if (g_nav_ft)
-    {
-        static const float hz[4] = { 50.f, 100.f, 200.f, 300.f };
-        int clear[4] = {0}, tested = 0;
-        for (int k = 0; k < g_nspots && tested < 20; k += 7)
-            for (int j = 0; j < g_nspots; j++)
-            {
-                float dx = g_spots[j].x - g_spots[k].x, dy = g_spots[j].y - g_spots[k].y, d = dx * dx + dy * dy;
-                if (d < 250.f * 250.f || d > 450.f * 450.f || fabsf(g_spots[j].z - g_spots[k].z) > 40.f) continue;
-                g_nav_fuse = 1;
-                for (int h = 0; h < 4; h++) { g_nav_fz = hz[h]; clear[h] += nav_clear(g_spots[k], g_spots[j]); }
-                tested++; break;
-            }
-        int best = -1; for (int h = 0; h < 4 && tested >= 5; h++) if (clear[h] * 10 >= tested * 8 && (best < 0 || clear[h] > clear[best])) best = h;
-        logf_("funnel: wall traces over walked ground (%d pairs): clear at 50: %d, 100: %d, 200: %d, 300: %d%s", tested, clear[0], clear[1], clear[2], clear[3], best < 0 ? ": they don't work here, not used" : "");
-        g_nav_fuse = best >= 0; if (best >= 0) g_nav_fz = hz[best];
-    }
-    /* what Distance does: a few answers for two neighbouring cells and for far apart ones */
-    {
-        int a = -1, far_ = -1;
-        for (int c = 0; c + 1 < g_fn_n && a < 0; c++) if (g_fn_ok[c] && g_fn_ok[c + 1] && (c + 1) % g_fn_w) a = c;
-        for (int c = g_fn_n - 1; c >= 0 && far_ < 0; c--) if (g_fn_ok[c]) far_ = c;
-        if (a >= 0 && far_ >= 0)
+        vec3 s;
+        g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0; g_fn_code[c] = -1;
+        if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.52f && fabsf(s.y - p.y) <= step * 0.52f && fabsf(s.z - p.z) < 700.f)
         {
-            const float ds[5] = { 0.f, 400.f, step * 1.6f, 50000.f, 1e7f };
-            char buf[200]; int n = 0;
-            for (int k = 0; k < 5; k++) n += snprintf(buf + n, sizeof buf - n, " %.0f: %d/%d", ds[k], nav_path(g_fn_pos[a], g_fn_pos[a + 1], ds[k]), nav_path(g_fn_pos[a], g_fn_pos[far_], ds[k]));
-            logf_("funnel: path check answers (limit: neighbours/far apart)%s", buf);
+            g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++;
+            vec3 q = s; q.z -= 40.f;
+            g_fn_code[c] = (signed char)spot_code(g_barr_tmpl, q);
+            if (!g_fn_code[c]) nfree++;
         }
     }
+    /* neighbouring floor points are linked (a wall between two is at least a point thick: off the floor) */
     for (int c = 0; c < g_fn_n; c++)
     {
         if (!g_fn_ok[c]) continue;
         int x = c % g_fn_w, y = c / g_fn_w;
-        /* linked: on connected floor and no wall between, or minions have walked right across */
-        for (int d = 0; d < 2; d++)
-        {
-            int o = d ? c + g_fn_w : c + 1;
-            if (d ? y + 1 >= g_fn_h : x + 1 >= g_fn_w) continue;
-            if (!g_fn_ok[o]) continue;
-            nq++;
-            vec3 mid = { 0.5f * (g_fn_pos[c].x + g_fn_pos[o].x), 0.5f * (g_fn_pos[c].y + g_fn_pos[o].y), 0.5f * (g_fn_pos[c].z + g_fn_pos[o].z) };
-            int walked = walked_near(mid, 200.f) > 0;
-            if (walked || (nav_path(g_fn_pos[c], g_fn_pos[o], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[o]))) { g_fn_edge[c] |= d ? 2 : 1; ned++; } else nwall++;
-        }
+        if (x + 1 < g_fn_w && g_fn_ok[c + 1] && fabsf(g_fn_pos[c + 1].z - g_fn_pos[c].z) < 260.f) { g_fn_edge[c] |= 1; ned++; }
+        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w] && fabsf(g_fn_pos[c + g_fn_w].z - g_fn_pos[c].z) < 260.f) { g_fn_edge[c] |= 2; ned++; }
     }
     QueryPerformanceCounter(&t1);
-    logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links, %d walls between (%d checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nwall, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
-    /* a real map has walls between some neighbouring cells: a grid with next to none comes from
-       traces that see nothing (Banquet Hall: 6 of 1347) and would plan cuts through walls */
-    if (ned < nok / 3 || nwall * 20 < ned) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
+    logf_("funnel: floor grid %dx%d at %.0f: %d points on the floor (%d take a barricade), %d links (%.0f ms)", g_fn_w, g_fn_h, step, nok, nfree, ned, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
+    if (nok < 50 || nfree < 20) { logf_("funnel: the floor grid doesn't look right: not used"); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
@@ -3184,13 +3131,12 @@ static void funnel_plan(void)
     int bars = 0;
     /* without working wall traces the grid can't see thin walls: a cut planned on it could close a
        way in for real. Then no cuts (the grid still finds where the ways in meet). */
-    if (!g_nav_fuse) { logf_("funnel: no wall traces: the floor grid can't see thin walls, not used"); g_fn_ready = 0; return; }
     for (int round = 0; round < FN_MAXCUT && bars < 18; round++)
     {
-        static int seg[16], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[12]; float bestm = m + 1000.f, bestd = 1e30f;
+        static int seg[FN_SEGMAX], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[FN_SEGMAX]; float bestm = m + 1000.f, bestd = 1e30f;
         memset(tried, 0, sizeof(int) * 2 * g_fn_n);
         int path[FN_MAX];
-        static struct { int n, h, seg[8]; float m2; } cl[256]; int ncl = 0;
+        static struct { int n, h, seg[FN_SEGMAX]; float m2; } cl[256]; int ncl = 0;
         for (int g = 0; g < g_fn_ng; g++)
         {
             /* this way in's walk to the rift as things stand */
@@ -3204,7 +3150,7 @@ static void funnel_plan(void)
                 {
                     if (tried[c][h]) continue;
                     int n = fn_segment(c, h, seg);
-                    if (n <= 0 || n > 6 || bars + n > 18) continue;
+                    if (n <= 0 || bars + fn_bars(n) > 18) continue;
                     for (int q = 0; q < n; q++) tried[seg[q]][h] = 1;
                     int bad = 0; for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
                     if (bad) continue;
@@ -3214,7 +3160,7 @@ static void funnel_plan(void)
                     if (m2 < 0) continue;
                     if (ncl < 256) { cl[ncl].n = n; cl[ncl].h = h; memcpy(cl[ncl].seg, seg, sizeof(int) * n); cl[ncl].m2 = m2; ncl++; }
                     float dstart = (float)k;   /* cells from its way in's start */
-                    int better = m2 > bestm + 250.f || (m2 > bestm - 250.f && (n < bestn || (n == bestn && dstart < bestd)));
+                    int better = m2 > bestm + 250.f || (m2 > bestm - 250.f && (fn_bars(n) < fn_bars(bestn) || (n == bestn && dstart < bestd)));
                     if (!bestn ? m2 >= bestm : better) { bestm = m2; bestn = n; besth = h; bestd = dstart; memcpy(bestseg, seg, sizeof(int) * n); }
                 }
             }
@@ -3228,7 +3174,7 @@ static void funnel_plan(void)
             for (int a = 0; a < top; a++)
                 for (int b = a + 1; b < top; b++)
                 {
-                    if (bars + cl[a].n + cl[b].n > 18) continue;
+                    if (bars + fn_bars(cl[a].n) + fn_bars(cl[b].n) > 18) continue;
                     int clash = 0;
                     for (int u = 0; u < cl[a].n; u++) for (int v = 0; v < cl[b].n; v++) if (cl[a].seg[u] == cl[b].seg[v]) clash = 1;
                     if (clash) continue;
@@ -3247,7 +3193,7 @@ static void funnel_plan(void)
                     int x = w ? pb : pa;
                     for (int q = 0; q < cl[x].n; q++) g_fn_blk[cl[x].seg[q]] = 1;
                     g_cuts[g_ncuts].n = cl[x].n; g_cuts[g_ncuts].horiz = cl[x].h; memcpy(g_cuts[g_ncuts].cell, cl[x].seg, sizeof(int) * cl[x].n);
-                    bars += cl[x].n; g_ncuts++;
+                    bars += fn_bars(cl[x].n); g_ncuts++;
                 }
                 m = fn_eval();
                 logf_("funnel: cuts %d and %d together: every way in now shares the last %.0f", g_ncuts - 2, g_ncuts - 1, m);
@@ -3260,7 +3206,34 @@ static void funnel_plan(void)
         g_cuts[g_ncuts].n = bestn; g_cuts[g_ncuts].horiz = besth; memcpy(g_cuts[g_ncuts].cell, bestseg, sizeof(int) * bestn);
         logf_("funnel: cut %d: %d cells across at %.0f %.0f .. %.0f %.0f: every way in now shares the last %.0f", g_ncuts, bestn,
               g_fn_pos[bestseg[0]].x, g_fn_pos[bestseg[0]].y, g_fn_pos[bestseg[bestn - 1]].x, g_fn_pos[bestseg[bestn - 1]].y, m);
-        g_ncuts++; bars += bestn;
+        g_ncuts++; bars += fn_bars(bestn);
+    }
+    /* the plan next to the floor map, for drawing it offline (omdu_funnelplan_<map>.txt) */
+    spotfile_name();
+    if (g_spotfile[0])
+    {
+        char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_spotfile);
+        char *b = strstr(fn, "omdu_botspots_");
+        if (b)
+        {
+            memcpy(b, "omdu_funnelpla", 14);   /* omdu_funnelpla + n_<map>.txt below */
+            char tail[MAX_PATH]; snprintf(tail, sizeof tail, "n_%s", b + 14); snprintf(b + 14, sizeof fn - (b + 14 - fn), "%s", tail);
+            FILE *f = fopen(fn, "w");
+            if (f)
+            {
+                for (int k = 0; k < g_ncuts; k++) for (int q = 0; q < g_cuts[k].n; q++) fprintf(f, "cut %d %.0f %.0f\n", k, g_fn_pos[g_cuts[k].cell[q]].x, g_fn_pos[g_cuts[k].cell[q]].y);
+                for (int g = 0; g < g_fn_ng; g++) for (int c = g_fn_start[g], n = 0; c >= 0 && n < FN_MAX; c = g_fn_pr[c], n++) fprintf(f, "path %d %.0f %.0f\n", g, g_fn_pos[c].x, g_fn_pos[c].y);
+                fclose(f);
+            }
+        }
+    }
+    /* a plan only for now: checked against the map before the bots build it */
+    if (g_ncuts && g_funnel_dry)
+    {
+        logf_("funnel: plan only (%d cuts), nothing built", g_ncuts);
+        g_ncuts = 0; g_fn_ready = 0;
+        for (int c = 0; c < g_fn_n; c++) g_fn_blk[c] = 0;
+        return;
     }
     if (g_ncuts)
     {
@@ -3751,7 +3724,6 @@ static int spot_free(vec3 c)
 /* The floor map for working out the ways in offline (omdu_floormap_<map>.txt next to the walked
    spots): every 250 over the walked area, the game's answer for a barricade there and whether it is on
    its walkable floor. Written once per map and server run, at the first trap a bot places. */
-static void *g_barr_tmpl;
 static void floormap_dump(void)
 {
     static int done;
@@ -4260,6 +4232,7 @@ static void bot_place_trap(int i, void *bot, void *pawn)
             if (tmpl) { char tn[96] = "-"; obj_name(tmpl, tn, sizeof tn); g_barr_tmpl = tmpl; logf_("bots: barricade template %s", tn); }
         }
     floormap_dump();
+    funnel_plan();   /* (plan only for now: written to omdu_funnelplan_<map>.txt) */
     /* the channel's barricades come first: other traps would take their spots; from round 2 also
        the barricades closing a fork */
     if (g_has_kz && (cuts_pending() || !g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
