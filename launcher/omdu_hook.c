@@ -3221,6 +3221,21 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             else if (!nl && !nr && g_nspots > 50) { if (g_row_on[r] && row_exact[r]) exact_ok--; row_ok[r] = 0; g_row_on[r] = 0; }
             logf_("bots: zigzag row %d: %d / %d walked spots at its ends%s", r, nl, nr, !row_ok[r] ? ": no way through seen, left out" : g_row_flip[r] ? ": gap moved to the other end" : "");
         }
+        /* no row in the narrow part (a map whose kill zone is out on open floor, Banquet Hall): start
+           the maze from the expansion row nearest the kill zone that minions walk through, and grow
+           it from there like any other maze */
+        if (!exact_ok && !g_ch_ok)
+        {
+            int b = -1; float stop = maze_stop();
+            for (int r = 0; r < ZZ_ROWS; r++)
+                if (row_ok[r] && g_row_exp[r] && row_exact[r] && ZZ_ALONG(r) <= stop && (g_row_nl[r] || g_row_nr[r] || g_nspots <= 50)
+                    && (b < 0 || fabsf(ZZ_ALONG(r)) < fabsf(ZZ_ALONG(b)))) b = r;
+            if (b >= 0)
+            {
+                g_row_on[b] = 1; g_row_exp[b] = 0; exact_ok = 1;
+                logf_("bots: no row in the narrow part: the maze starts at row %d (%.0f along, %.0f to %.0f across)", b, ZZ_ALONG(b), row_r[b], row_l[b]);
+            }
+        }
         if (exact_ok && !g_ch_ok)
         {
             /* the corridor's walls for the floor traps between the rows: the narrowest row's */
