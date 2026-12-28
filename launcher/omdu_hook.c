@@ -3527,6 +3527,9 @@ build:
                        logf_("bots: bot %d placed %s (maze, %d in the maze) at %.0f %.0f %.0f (%d placed)", i, bn, g_maze_placed, at.x, at.y, at.z, g_traps_placed[i]); }
             return;   /* a miss is a wall reached, not a failure */
         }
+        /* a barricade goes only in the zigzag or a fork, never on a trap spot (in a gap it closes
+           the way: the minions break through) */
+        if (strstr(bn, "Barricade")) return;
         /* the channel's lane first: floor traps where every minion walks */
         channel_setup();
         int role = strstr(bn, "Brimstone") || strstr(bn, "Fire") || strstr(bn, "Flame") || strstr(bn, "Lava") ? 0
