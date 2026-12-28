@@ -13,12 +13,13 @@ public static class Commands
     public static void Start()
     {
         if (Console.IsInputRedirected) return;
+        ConsoleLine.Install();
         Log.Info("Type \"help\" in this window for server commands.");
         Task.Run(() =>
         {
             while (true)
             {
-                string line = Console.ReadLine();
+                string line = ConsoleLine.ReadLine();
                 if (line == null) return;
                 try { Run(line.Trim()); }
                 catch (Exception e) { Log.Error($"Command failed: {e.Message}"); }

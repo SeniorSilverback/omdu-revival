@@ -2849,6 +2849,7 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
    and the kill zone goes there. RSingletonManager.HasValidPath(Start, End, out Distance) answers a
    path query; SnapToNavMesh(pos) puts a point onto the walkable floor. */
 static void *g_nav_obj, *g_nav_hvp, *g_nav_snap;
+static void *g_nav_tr; static int g_nav_te = -1, g_nav_ts, g_nav_tret;
 static void *g_nav_ft; static int g_nav_fe = -1, g_nav_fs, g_nav_fr;
 static int g_nav_hs = -1, g_nav_he, g_nav_hd, g_nav_hr, g_nav_sp = -1, g_nav_sl, g_nav_su, g_nav_sr;
 static int nav_init(void)
@@ -2866,6 +2867,8 @@ static int nav_init(void)
         g_nav_hs = fn_parm_off(f, L"Start"); g_nav_he = fn_parm_off(f, L"End"); g_nav_hd = fn_parm_off(f, L"Distance"); g_nav_hr = fn_parm_off(f, L"ReturnValue");
         g_nav_snap = find_func(o, L"SnapToNavMesh");
         if (g_nav_snap) { g_nav_sp = fn_parm_off(g_nav_snap, L"pos"); g_nav_sl = fn_parm_off(g_nav_snap, L"navLayer"); g_nav_su = fn_parm_off(g_nav_snap, L"usePath"); g_nav_sr = fn_parm_off(g_nav_snap, L"ReturnValue"); }
+        g_nav_tr = find_func(o, L"Trace");
+        if (g_nav_tr) { g_nav_te = fn_parm_off(g_nav_tr, L"TraceEnd"); g_nav_ts = fn_parm_off(g_nav_tr, L"TraceStart"); g_nav_tret = fn_parm_off(g_nav_tr, L"ReturnValue"); if (g_nav_te < 0 || g_nav_tret < 0) g_nav_tr = 0; }
         g_nav_ft = find_func(o, L"FastTrace");
         if (g_nav_ft) { g_nav_fe = fn_parm_off(g_nav_ft, L"TraceEnd"); g_nav_fs = fn_parm_off(g_nav_ft, L"TraceStart"); g_nav_fr = fn_parm_off(g_nav_ft, L"ReturnValue"); if (g_nav_fe < 0 || g_nav_fs < 0 || g_nav_fr < 0) g_nav_ft = 0; }
         logf_("funnel: wall traces %s", g_nav_ft ? "found" : "not found");
@@ -2878,8 +2881,31 @@ static int nav_init(void)
    whether the two points are on connected floor at all (any limit above 0 answered yes for far-apart
    points), so neighbouring cells with a wall between them looked linked: the trace tells them apart. */
 static float g_nav_fz = 100.f; static int g_nav_fuse;   /* trace height; whether traces are used */
+/* Actor.Trace gives the actor hit, so what blocks can be told apart: whatever is hit over ground
+   minions walk (a volume, a decoration) isn't a wall; those classes are ignored after the test. */
+static void *g_nav_ign[8]; static int g_nav_nign;
+static void *nav_hit(vec3 a, vec3 b)
+{
+    uint8_t q[256] = {0};
+    a.z += g_nav_fz; b.z += g_nav_fz;
+    *(vec3 *)(q + g_nav_te) = b; if (g_nav_ts >= 0) *(vec3 *)(q + g_nav_ts) = a;
+    static int o_loc = -2; if (o_loc == -2) o_loc = find_prop(g_nav_obj, L"Location");
+    vec3 keep = {0};
+    if (o_loc >= 0) { keep = *(vec3 *)((uint8_t *)g_nav_obj + o_loc); *(vec3 *)((uint8_t *)g_nav_obj + o_loc) = a; }
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_nav_obj, g_nav_tr, q, 0);
+    if (o_loc >= 0) *(vec3 *)((uint8_t *)g_nav_obj + o_loc) = keep;
+    return *(void **)(q + g_nav_tret);
+}
 static int nav_clear(vec3 a, vec3 b)
 {
+    if (g_nav_tr && g_nav_fuse)
+    {
+        void *h = nav_hit(a, b);
+        if (!h) return 1;
+        void *cls = *(void **)((uint8_t *)h + 0x50);
+        for (int k = 0; k < g_nav_nign; k++) if (g_nav_ign[k] == cls) return 1;
+        return 0;
+    }
     if (!g_nav_ft || !g_nav_fuse) return 1;
     uint8_t q[128] = {0};
     a.z += g_nav_fz; b.z += g_nav_fz;   /* about waist high: over kerbs, under walls */
@@ -3059,7 +3085,33 @@ static void funnel_plan(void)
         if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.5f && fabsf(s.y - p.y) <= step * 0.5f && fabsf(s.z - p.z) < 700.f) { g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++; }
     }
     /* the wall traces on ground minions walked (nothing in between): which height answers "clear" */
-    if (g_nav_ft)
+    if (g_nav_tr)
+    {
+        /* what the traces hit over walked ground, at waist height: those classes don't block */
+        g_nav_fz = 100.f; int tested = 0, hits = 0, geo = 0;
+        for (int k = 0; k < g_nspots && tested < 40; k += 5)
+            for (int j = 0; j < g_nspots; j++)
+            {
+                float dx = g_spots[j].x - g_spots[k].x, dy = g_spots[j].y - g_spots[k].y, d = dx * dx + dy * dy;
+                if (d < 250.f * 250.f || d > 450.f * 450.f || fabsf(g_spots[j].z - g_spots[k].z) > 40.f) continue;
+                void *h = nav_hit(g_spots[k], g_spots[j]);
+                tested++;
+                if (h)
+                {
+                    hits++;
+                    void *cls = *(void **)((uint8_t *)h + 0x50); int known = 0;
+                    for (int q = 0; q < g_nav_nign; q++) if (g_nav_ign[q] == cls) known = 1;
+                    char nm[64]; obj_name(h, nm, sizeof nm);
+                    /* the level itself (walls, floors) or a mesh: the trace is wrong, not the ground */
+                    if (!strncmp(nm, "WorldInfo", 9) || strstr(nm, "StaticMesh") || strstr(nm, "Terrain")) { geo++; if (geo <= 3) logf_("funnel: a trace over walked ground hit %s (the level itself)", nm); }
+                    else if (!known && g_nav_nign < 8) { g_nav_ign[g_nav_nign++] = cls; logf_("funnel: a trace over walked ground hit %s: its kind is ignored", nm); }
+                }
+                break;
+            }
+        g_nav_fuse = tested >= 5 && g_nav_nign < 4 && geo * 5 <= tested;
+        logf_("funnel: wall traces (Trace) over walked ground: %d of %d hit something, %d kinds ignored%s", hits, tested, g_nav_nign, g_nav_fuse ? "" : ": not used");
+    }
+    else if (g_nav_ft)
     {
         static const float hz[4] = { 50.f, 100.f, 200.f, 300.f };
         int clear[4] = {0}, tested = 0;
@@ -3130,7 +3182,7 @@ static void funnel_plan(void)
     int bars = 0;
     /* without working wall traces the grid can't see thin walls: a cut planned on it could close a
        way in for real. Then no cuts (the grid still finds where the ways in meet). */
-    if (!g_nav_fuse) { logf_("funnel: no wall traces: no cuts"); bars = 99; }
+    if (!g_nav_fuse) { logf_("funnel: no wall traces: the floor grid can't see thin walls, not used"); g_fn_ready = 0; return; }
     for (int round = 0; round < FN_MAXCUT && bars < 18; round++)
     {
         static int seg[16], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[12]; float bestm = m + 1000.f, bestd = 1e30f;
