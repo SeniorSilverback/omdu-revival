@@ -3363,6 +3363,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
 }
 
 static char g_rb_barr[8][16], g_rb_skip[8][16];   /* which of a bot's trap kinds is a barricade / left out */
+static int g_forks_done;   /* the forks are closed (or can't be) */
 static char g_rb_val[8][16];   /* how much a kind is worth to a bot: 3 kills, 2 unknown, 1 slows, 0 left out */
 /* A player buys the traps that kill (spikes, brimstone, arrow walls) and only a little of what slows
    (tar, ice); pushers, launchers and the coin and mana traps only pay off placed with thought. */
@@ -3434,8 +3435,9 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         }
         barr_known[i] = 1;
     }
-    /* the channel's barricades come first: other traps would take their spots */
-    if (g_has_kz && !g_maze_full)
+    /* the channel's barricades come first: other traps would take their spots; from round 2 also
+       the barricades closing a fork */
+    if (g_has_kz && (!g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
         for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 14) { ri = c; break; }
     /* then the best kind that may still go this round: killers first (up to 8 a round), others (4)
        and slowers (2) once those are placed or failing; same worth: in turn */
@@ -3506,15 +3508,15 @@ build:
     {
         char bn[64]; arch_name(item, bn, sizeof bn); if (!strcmp(bn, "-")) class_name(item, bn, sizeof bn);
         g_rb_barr[i][ri] = strstr(bn, "Barricade") != 0;
-        static int forks_done;
-        if (strstr(bn, "Barricade") && !forks_done)
+        /* a fork waits for round 2: closing it first left no coin for traps in the first round */
+        if (strstr(bn, "Barricade") && !g_forks_done && g_bot_last_wave >= 1)
         {
             vec3 at; void *bar = place_fork_block(pawn, place, p_item, p_loc, p_ret, item, &at);
             g_trap_tries[i]++;
             if (bar) { g_trap_fails[i][ri] = 0; g_type_placed[i][ri]++; g_traps_placed[i]++;
                        logf_("bots: bot %d placed %s (closing a fork) at %.0f %.0f %.0f (%d placed)", i, bn, at.x, at.y, at.z, g_traps_placed[i]); return; }
             int left = 0; for (int f = 0; f < g_nforks; f++) if (g_fork_state[f] != 2) left++;
-            if (!left || g_nforks <= 0) { forks_done = 1; if (g_nforks > 0) logf_("bots: forks closed as far as the game allows"); }
+            if (!left || g_nforks <= 0) { g_forks_done = 1; if (g_nforks > 0) logf_("bots: forks closed as far as the game allows"); }
             else return;
         }
         if (strstr(bn, "Barricade") && !g_maze_full)
