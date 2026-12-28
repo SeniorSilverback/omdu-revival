@@ -30,6 +30,8 @@ public static class Log
 
     public static void Info(string text) => Write("INFO ", text, ConsoleColor.Gray);
     public static void Warn(string text) => Write("WARN ", text, ConsoleColor.Yellow);
+    // a line meant to stand out in the server window (e.g. an autotest series finished)
+    public static void Notice(string text) => Write("INFO ", text, ConsoleColor.Green);
     public static void Error(string text) => Write("ERROR", text, ConsoleColor.Red);
 
     public static void Message(string dir, BotNetMessage m) =>

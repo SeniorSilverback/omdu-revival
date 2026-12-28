@@ -4557,6 +4557,20 @@ static int floor_spot_at(int q, float *along, float *side, int *order, int *outs
    line of fire, so slowed minions take more shots; spikes and the rest (role 2) the last spots
    inside the maze, before the next gap. Spots outside the maze only once those are taken. Each
    spot is tried once per build stop (g_ch_floor_next = 0 clears them). */
+/* A floor trap there would take a funnel block's or maze wall's barricade spot (built later, or to be
+   rebuilt): the game then shifts or refuses that barricade and the wall gets a gap the minions walk
+   through, past the traps (Banquet Hall, autotest: maze wall 2 got one at a trap). */
+static int near_cut(vec3 c)
+{
+    for (int k = 0; k < g_ncuts; k++)
+        for (int q = 0; q < g_cuts[k].n; q++)
+        {
+            vec3 w = g_fn_pos[g_cuts[k].cell[q]];
+            float dx = w.x - c.x, dy = w.y - c.y;
+            if (dx * dx + dy * dy < 420.f * 420.f && fabsf(w.z - c.z) < 400.f) return 1;
+        }
+    return 0;
+}
 static int channel_floor_spot_role(vec3 *v, int role)
 {
     static unsigned char tried[64];
@@ -4570,6 +4584,7 @@ static int channel_floor_spot_role(vec3 *v, int role)
         {
             if (tried[q]) continue;
             vec3 c = g_fn_pos[g_fm_path[2 * q]];
+            if (near_cut(c)) { tried[q] = 1; continue; }
             float score = role == 0 ? (float)q : role == 2 ? -(float)q : 1e9f;
             if (role == 1)
             {
@@ -4983,6 +4998,7 @@ build:
                 float side = 250.f * ((q % 3) - 1); v.x += -dy * side; v.y += dx * side; v.z -= 40.f;
             }
             else { fnext[i] = k + 1; v = g_spots[k]; v.z -= 40.f; }
+            if (g_fm_n > 0 && near_cut(v)) continue;
             if (g_ch_ready)
             {
                 float ex = v.x - g_kz.x, ey = v.y - g_kz.y, along = ex * g_kz_dx + ey * g_kz_dy, side = ex * -g_kz_dy + ey * g_kz_dx;

@@ -392,8 +392,8 @@ public static class Dedicated
                 catch (Exception e) { Log.Warn($"Autotest: keeping the logs: {e.Message}"); }
                 await Task.Delay(3000);
             }
-            Log.Info($"Autotest done ({lines.Count} run(s)); results in {dir}\\results.txt");
-            foreach (string x in lines) Log.Info("  " + x);
+            Log.Notice($"Autotest done ({lines.Count} run(s)); results in {dir}\\results.txt");
+            foreach (string x in lines) Log.Notice("  " + x);
             Release(ports);
             foreach (Lobby.Member x in members) GameLaunch.Ended(x.JoinKey, "unknown");
         });
