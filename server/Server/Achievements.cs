@@ -8,8 +8,8 @@
 //
 // Progress is worked out from what the server knows: the player's records (stars, traps, parts,
 // heroes, logins, chests) and the in-match counters the game reports at the end of each match
-// (MatchStats). Achievements that need something the game doesn't report (kills by minion type,
-// ability-specific counts, Endless waves, Chaos Trials, ...) are listed but stay at 0 for now.
+// (MatchStats), plus the game's own achievement counters (its feattasks, which the hook writes into
+// the match log as OMDU-TASK lines): kills by minion type, hero ability counts and the like.
 //
 // Rewards: the titles named in the descriptions are locked until earned and arrive in the inbox.
 // The avatars and backgrounds those descriptions mention aren't named anywhere in the game files,
