@@ -284,7 +284,7 @@ public static class GameLaunch
                     for (int i = 0; i < TestBots + (l.IsSabotage ? TestBotsTheirs : 0) && i < heroes.Count; i++)
                     {
                         string id = $"OMDUBOT{i + 1}";
-                        List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0);
+                        List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0, tierShift: BotTierShift(BotDifficulty));
                         loadout[0] = $"PlayerName={BotPlayerName(heroes[i].Name)}";
                         loadout.RemoveAll(x => x.StartsWith("AccountSUID="));
                         Ini.ReplaceSection(charData, $"RCharacterData_{id} RCharacterData", loadout);
@@ -294,7 +294,7 @@ public static class GameLaunch
                             if (g.Success && !g.Groups[1].Value.StartsWith("SpitfireGame.") && !preload.Contains(g.Groups[1].Value)) preload.Add(g.Groups[1].Value);
                         }
                         BotIds.Add(id);
-                        Log.Info($"Test bot {id}: {heroes[i].Name}");
+                        Log.Info($"Test bot {id}: {heroes[i].Name}" + (BotDifficulty <= 0 ? ", traps at their first tier" : BotDifficulty > 1 ? $", traps {BotDifficulty - 1} tier(s) above the leader's" : ""));
                         // The game doesn't fill a bot's guardian slots from its loadout; the hook does, from this list.
                         if (i == 0)
                         {
@@ -419,7 +419,12 @@ public static class GameLaunch
     // Template names only (the Sabotage card packages to load at map start).
     public static List<string> SabotageCards(List<Decks.Card> cards) => SabotageCollection().Select(x => x.Template).ToList();
 
-    private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false)
+    // Bots' traps by the difficulty number ("bots <ours> <theirs> <difficulty>"): 0 every trap at its
+    // first tier without parts; 1 (the default) the leader's own tiers and parts, as a player of that
+    // account would have them; each step above one more tier, up to the top tier.
+    public static int BotTierShift(int difficulty) => difficulty <= 0 ? int.MinValue : difficulty - 1;
+
+    private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false, int tierShift = 0)
     {
         ServerConfig cfg = ServerConfig.Current;
         var bySlot = cards
@@ -463,10 +468,13 @@ public static class GameLaunch
             GameData.ItemInfo it = hotbar[i].Info;
             if (it.Kind == GameData.ItemKind.Trap)
             {
-                var parts = (noParts ? Enumerable.Empty<ulong>() : PlayerState.SlotsFor(it.Guid).Skip(1))
+                bool baseOnly = tierShift == int.MinValue;
+                var parts = (noParts || baseOnly ? Enumerable.Empty<ulong>() : PlayerState.SlotsFor(it.Guid).Skip(1))
                     .Select(p => p != 0 && GameData.Items.TryGetValue(p, out var part) ? part.Template : "")
                     .ToList();
                 int strength = trapTier.HasValue ? Math.Clamp(trapTier.Value, 1, 7) - 1 : (int)Progression.TrapStrength(it.Guid);
+                if (baseOnly) strength = 0;
+                else if (tierShift > 0) strength = Math.Min((int)Progression.MaxStrength(it.Guid), strength + tierShift);
                 lines.Add($"EquippableInventory={Item(it.Template, strength: strength, parts: parts)}");
             }
             else lines.Add($"EquippableInventory={Item(it.Template)}");
