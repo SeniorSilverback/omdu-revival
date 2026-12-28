@@ -3180,6 +3180,9 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
    Each spot is tried once per build stop (g_ch_floor_next = 0 clears them). */
 static int g_ch_floor_next;
 static vec3 g_walltraps[32]; static int g_nwalltraps;
+/* The floor spots on the minions' way through the zigzag, nothing off it: the cell in front of the
+   first row's gap, each row's gap, the corridor between two rows (wall to wall: minions cross it from
+   one gap to the other), and the cell behind the last row's gap. Without a zigzag, the lane line. */
 static int floor_spot_at(int q, float *along, float *side)
 {
     if (!g_ch_ok)
@@ -3187,20 +3190,29 @@ static int floor_spot_at(int q, float *along, float *side)
         if (q >= 12) return 0;
         *along = -2750.f + 500.f * q; *side = g_ch_lane; return 1;
     }
-    if (q < ZZ_ROWS)
+    int first = -1, last = -1;
+    for (int r = 0; r < ZZ_ROWS; r++) if (g_row_ok[r]) { if (first < 0) first = r; last = r; }
+    if (first < 0) return 0;
+    #define ROW_ALONG(r) (-1000.f + 1000.f * (r))
+    #define GAP_SIDE(r) (g_row_l[r] ? (row_gap_left(r) ? g_row_l[r] - 250.f : g_row_r[r] + 250.f) : ((r) & 1 ? g_ch_wl - 250.f : g_ch_wr + 250.f))
+    int n = 0;
+    if (q == n++) { *along = ROW_ALONG(first) - 500.f; *side = GAP_SIDE(first); return 1; }
+    for (int r = first; r <= last; r++)
     {
-        if (!g_row_ok[q]) return -1;
-        *along = -1000.f + 1000.f * q;
-        int gl = g_row_l[q] ? row_gap_left(q) : (q & 1) != 0;
-        float to = g_row_l[q] ? (gl ? g_row_l[q] : g_row_r[q]) : (q & 1 ? g_ch_wl : g_ch_wr);
-        *side = to + (to > 0 ? -250.f : 250.f);
-        return 1;
+        if (!g_row_ok[r]) continue;
+        if (q == n++) { *along = ROW_ALONG(r); *side = GAP_SIDE(r); return 1; }
+        if (r < last && g_row_ok[r + 1])
+        {
+            float wl = g_row_l[r] && g_row_l[r + 1] ? fminf(g_row_l[r], g_row_l[r + 1]) : g_ch_wl;
+            float wr = g_row_r[r] && g_row_r[r + 1] ? fmaxf(g_row_r[r], g_row_r[r + 1]) : g_ch_wr;
+            for (float sd = wr + 250.f; sd <= wl - 249.f; sd += 500.f)
+                if (q == n++) { *along = ROW_ALONG(r) + 500.f; *side = sd; return 1; }
+        }
     }
-    q -= ZZ_ROWS;
-    int cols = (int)((g_ch_wl - g_ch_wr) / 500.f); if (cols < 1) cols = 1;
-    if (q >= 4 * cols) return 0;
-    *along = -1500.f + 1000.f * (q / cols); *side = g_ch_wr + 250.f + 500.f * (q % cols);
-    return 1;
+    if (q == n++) { *along = ROW_ALONG(last) + 500.f; *side = GAP_SIDE(last); return 1; }
+    return 0;
+    #undef ROW_ALONG
+    #undef GAP_SIDE
 }
 static int channel_floor_spot_role(vec3 *v, int role)
 {
@@ -3259,8 +3271,11 @@ static float grid_dist2(vec3 g)
         if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
             for (int r = 0; r < ZZ_ROWS; r++)
                 if (g_row_ok[r]) { float r0 = -1000.f + 1000.f * r, c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
+        /* only the maze's own walls: a wall further out to the side is in another room */
+        float sd0 = side + g_ch_lane;
+        if (sd0 > g_ch_wl + 300.f || sd0 < g_ch_wr - 300.f) return 1e12f;
         /* and the nearer the maze's entrance the better: the traps start on the minions sooner */
-        float early = (along + 3000.f) * 400.f;
+        float early = (along + 3000.f) * 100.f;
         if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side + early;
         return over * over * 4.f + 0.05f * side * side + early;   /* either wall along the zone */
     }
