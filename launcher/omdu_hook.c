@@ -4252,7 +4252,7 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
             if (surface == 1 && g_grids[surface][g].loc.z - g_kz.z > 700.f) continue;   /* a wall section up high: nothing walks there */
             if (d < bd && fabsf(g_grids[surface][g].loc.z - g_kz.z) < 900.f) { bd = d; bestg = g; }
         }
-        if (bestg < 0) { if (maze_expand()) return 0; if (g_kz_grow < 4000.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
+        if (bestg < 0) { if (maze_expand()) return 0; if (g_kz_grow < 1200.f) { g_kz_grow += 600.f; logf_("grids: the kill zone is full, widening to %.0f", 2200.f + g_kz_grow); } return 0; }
         int t = g_grids[surface][bestg].tries++;
         vec3 c = g_grids[surface][bestg].loc;
         if (surface == 1 && wall_blocked(c, t)) continue;
@@ -4306,6 +4306,19 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (g_kz_team < 0) g_kz_team = call_int(bot, L"GetTeamNum", 0, 0) & 0xff;
     pick_kill_zone();
     if (g_nspots <= 0 || g_trap_tries[i] > 400) return;
+    /* the team shares one trap limit (85): the bots leave room for the players (the user hit the limit
+       while the bots spread floor traps), at most 55 for the team, and 25 a bot */
+    {
+        static int told[8];
+        int o = find_prop(bot, L"PlayerReplicationInfo");
+        void *pri = o > 0 ? *(void **)((uint8_t *)bot + o) : 0;
+        int team = pri ? call_int(pri, L"GetTeamPlacedTrapCount", 0, 0) : -1;
+        if (g_traps_placed[i] >= 25 || team >= 55)
+        {
+            if (!told[i]++) logf_("bots: bot %d stops placing traps (%d placed, the team has %d): room left for the players", i, g_traps_placed[i], team);
+            return;
+        }
+    }
     int off_rbs = find_prop(bot, L"ResponsiveBehaviors");
     if (off_rbs < 0) return;
     TArray *a = (TArray *)((uint8_t *)bot + off_rbs);
@@ -4551,7 +4564,7 @@ build:
         }
         g_trap_fails[i][ri]++;
         if (g_trap_fails[i][ri] >= 3 && maze_expand()) g_trap_fails[i][ri] = 0;
-        else if (g_trap_fails[i][ri] >= 3 && g_kz_grow < 4000.f) { g_kz_grow += 600.f; g_trap_fails[i][ri] = 0; logf_("bots: the kill zone floor is full, widening to %.0f", 1200.f + g_kz_grow); }
+        else if (g_trap_fails[i][ri] >= 3 && g_kz_grow < 1200.f) { g_kz_grow += 600.f; g_trap_fails[i][ri] = 0; logf_("bots: the kill zone floor is full, widening to %.0f", 1200.f + g_kz_grow); }
         return;
     }
     if (g_has_kz && surface && g_ngrids[surface] > 0)
