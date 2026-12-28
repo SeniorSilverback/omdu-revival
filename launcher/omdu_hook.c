@@ -2943,7 +2943,7 @@ static void pick_kill_zone(void)
    minions all walk that lane, over the floor traps put in it, past the wall traps beside it and
    under the ceiling traps over it. Barricades are 500 wide (as floor traps); the lane is never
    built on, so the way stays open (a closed way makes the minions break barricades instead). */
-#define CH_ROWS 6
+#define CH_ROWS 8
 #define CH_STEPS 16
 static unsigned char g_maze_tried[CH_ROWS][CH_STEPS];
 static int g_maze_placed, g_maze_full, g_ch_ready;
@@ -2980,26 +2980,59 @@ static void channel_setup(void)
    maze proper (the narrow part); the others (and a row 2-4 out in a wider room) are its expansion,
    built one at a time once the maze's trap spots are full (the user's build: a bigger maze before
    spreading traps around). g_row_ok: the row can be built; g_row_on: it is part of the maze now. */
-#define ZZ_ROWS 6
+#define ZZ_ROWS 8
 /* each row's place along the kill zone: every 1000 from 3000 before its middle, unless the floor
    there doesn't make a row (a door frame, the start of a room): then up to 500 further out */
-static float g_row_along[6] = { -3000.f, -2000.f, -1000.f, 0.f, 1000.f, 2000.f };
+static float g_row_along[ZZ_ROWS] = { -3000.f, -2000.f, -1000.f, 0.f, 1000.f, 2000.f, 3000.f, 4000.f };
 #define ZZ_ALONG(r) (g_row_along[r])
-#define ZZ_CORRIDOR(r) (0.5f * (g_row_along[r] + g_row_along[(r) + 1]))   /* between row r and the next */
-static unsigned char g_row_ok[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_on[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_exp[ZZ_ROWS], g_row_flip[ZZ_ROWS];
+#define ZZ_CORRIDOR2(r, r2) (0.5f * (g_row_along[r] + g_row_along[r2]))   /* between row r and the next one in the maze */
+static unsigned char g_row_ok[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0, 0, 0 }, g_row_on[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0, 0, 0 }, g_row_exp[ZZ_ROWS], g_row_flip[ZZ_ROWS];
+static int g_row_nl[ZZ_ROWS], g_row_nr[ZZ_ROWS];   /* walked spots at each row's ends */
+/* the next row after r that is in the maze (rows out in a room in between are stepped over), or -1 */
+static int next_on(int r) { for (int k = r + 1; k < ZZ_ROWS; k++) if (g_row_on[k]) return k; return -1; }
 static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
 /* Opens the next expansion row, next to the maze, the entrance side first. 1 if one opened. */
 static int g_maze_full;
+static int row_gap_left(int r);
+static vec3 entry_point(float t, float *dx, float *dy);
 static int maze_expand(void)
 {
-    static const int order[] = { 1, 4, 0, 5 };
-    for (int k = 0; k < 4; k++)
+    /* the entrance side first, then on towards the rift (the user: room to maze backwards too) */
+    static const int order[] = { 1, 4, 0, 5, 6, 7 };
+    /* not up to the rift, nor into a fork the bots close (a row there could shut the last way) */
+    float stop = 1e9f;
+    if (g_kz_rift >= 0)
+    {
+        float *rl = g_rift_loc[g_kz_rift];
+        stop = (rl[0] - g_kz.x) * g_kz_dx + (rl[1] - g_kz.y) * g_kz_dy - 1500.f;
+    }
+    for (int f = 0; f < g_nforks; f++)
+    {
+        float dx, dy; vec3 c = entry_point(g_forks[f].t0, &dx, &dy);
+        float a = (c.x - g_kz.x) * g_kz_dx + (c.y - g_kz.y) * g_kz_dy - 800.f;
+        if (a > 0.f && a < stop) stop = a;
+    }
+    for (int k = 0; k < (int)(sizeof order / sizeof order[0]); k++)
     {
         int r = order[k];
         if (!g_row_ok[r] || !g_row_exp[r] || g_row_on[r]) continue;
-        if (!((r > 0 && g_row_on[r - 1]) || (r + 1 < ZZ_ROWS && g_row_on[r + 1]))) continue;
+        if (ZZ_ALONG(r) > stop) continue;
+        /* next to the maze: the nearest row that can be built on either side is in it. A row out in a
+           room (can't be built) is stepped over, so the maze goes on past it */
+        int nb = -1;
+        for (int d = -1; d <= 1 && nb < 0; d += 2)
+            for (int q = r + d; q >= 0 && q < ZZ_ROWS; q += d)
+            {
+                if (!g_row_ok[q]) continue;
+                if (g_row_on[q] && fabsf(ZZ_ALONG(q) - ZZ_ALONG(r)) <= 2600.f) nb = q;
+                break;
+            }
+        if (nb < 0) continue;
+        /* rows alternate their gap: over a stepped-over row both may be odd or even. Flip this one's
+           gap when minions walk both its ends (a gap where none walk would close the way) */
+        if (row_gap_left(r) == row_gap_left(nb) && g_row_nl[r] && g_row_nr[r]) g_row_flip[r] ^= 1;
         g_row_on[r] = 1; g_maze_full = 0;
-        logf_("bots: the maze's spots are full: adding row %d (%.0f to %.0f across)", r, g_row_r[r], g_row_l[r]);
+        logf_("bots: the maze's spots are full: adding row %d (%.0f to %.0f across, next to row %d)", r, g_row_r[r], g_row_l[r], nb);
         return 1;
     }
     return 0;
@@ -3054,25 +3087,29 @@ static int row_opening(float along, float *lo, float *hi)
 }
 static int row_opening1(float along, float *lo, float *hi)
 {
+    /* 4500 to either side: a room after the narrow part can be close to 4000 wide (The Baths' main
+       room), and an opening with no wall seen on a side is open floor, not a row */
+    #define RO_N 37
     float px = -g_kz_dy, py = g_kz_dx;
-    int free_[25]; int any = 0;
-    for (int k = 0; k < 25; k++)
+    int free_[RO_N]; int any = 0;
+    for (int k = 0; k < RO_N; k++)
     {
-        float side = -3000.f + 250.f * k;
+        float side = -4500.f + 250.f * k;
         vec3 c = g_kz; c.x += g_kz_dx * along + px * side; c.y += g_kz_dy * along + py * side; c.z -= 40.f;
         free_[k] = spot_free(c);
         if (free_[k] < 0) return 0;
         any |= free_[k];
     }
     if (!any) return 0;
-    int mid = 12;   /* side 0: the minions' line */
-    if (!free_[mid]) { int b = -1; for (int d = 1; d < 13 && b < 0; d++) { if (mid - d >= 0 && free_[mid - d]) b = mid - d; else if (mid + d < 25 && free_[mid + d]) b = mid + d; } if (b < 0) return 0; mid = b; }
+    int mid = RO_N / 2;   /* side 0: the minions' line */
+    if (!free_[mid]) { int b = -1; for (int d = 1; d < 13 && b < 0; d++) { if (mid - d >= 0 && free_[mid - d]) b = mid - d; else if (mid + d < RO_N && free_[mid + d]) b = mid + d; } if (b < 0) return 0; mid = b; }
     int a = mid, z = mid;
     while (a > 0 && free_[a - 1]) a--;
-    while (z < 24 && free_[z + 1]) z++;
-    if (a == 0 || z == 24) return 0;   /* no wall found on a side: open floor */
-    *lo = -3000.f + 250.f * a; *hi = -3000.f + 250.f * z;
+    while (z < RO_N - 1 && free_[z + 1]) z++;
+    if (a == 0 || z == RO_N - 1) return 0;   /* no wall found on a side: open floor */
+    *lo = -4500.f + 250.f * a; *hi = -4500.f + 250.f * z;
     return 1;
+    #undef RO_N
 }
 static int row_walls(float along, float *wl, float *wr)
 {
@@ -3144,6 +3181,7 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             cl.x += g_kz_dx * along + px * (row_l[r] - 250.f); cl.y += g_kz_dy * along + py * (row_l[r] - 250.f);
             cr.x += g_kz_dx * along + px * (row_r[r] + 250.f); cr.y += g_kz_dy * along + py * (row_r[r] + 250.f);
             int nl = walked_near(cl, 450.f), nr = walked_near(cr, 450.f);
+            g_row_nl[r] = nl; g_row_nr[r] = nr;
             int want_left = (r & 1) != 0;
             if (want_left && !nl && nr) g_row_flip[r] = 1;
             else if (!want_left && !nr && nl) g_row_flip[r] = 1;
@@ -3232,18 +3270,19 @@ static int floor_spot_at(int q, float *along, float *side, int *order, int *outs
         if (!g_row_on[r]) continue;
         if (q == n++) { *along = ROW_ALONG(r); *side = GAP_SIDE(r); *order = ord; return 1; }
         ord++;
-        if (r < last && g_row_on[r + 1])
+        int r2 = next_on(r);
+        if (r < last && r2 > 0)
         {
-            float wl = g_row_l[r] && g_row_l[r + 1] ? fminf(g_row_l[r], g_row_l[r + 1]) : g_ch_wl;
-            float wr = g_row_r[r] && g_row_r[r + 1] ? fmaxf(g_row_r[r], g_row_r[r + 1]) : g_ch_wr;
+            float wl = g_row_l[r] && g_row_l[r2] ? fminf(g_row_l[r], g_row_l[r2]) : g_ch_wl;
+            float wr = g_row_r[r] && g_row_r[r2] ? fmaxf(g_row_r[r], g_row_r[r2]) : g_ch_wr;
             /* across the corridor from this row's gap to the next one's */
-            float from = GAP_SIDE(r), to = GAP_SIDE(r + 1), step = to > from ? 500.f : -500.f;
+            float from = GAP_SIDE(r), to = GAP_SIDE(r2), step = to > from ? 500.f : -500.f;
             int cells = (int)((wl - wr) / 500.f + 0.01f);
             for (int k = 0; k < cells; k++)
             {
                 float sd = from + step * k;
                 if (sd > wl - 249.f || sd < wr + 249.f) break;
-                if (q == n++) { *along = ZZ_CORRIDOR(r); *side = sd; *order = ord + k; return 1; }
+                if (q == n++) { *along = ZZ_CORRIDOR2(r, r2); *side = sd; *order = ord + k; return 1; }
             }
             ord += cells;
         }
@@ -3312,7 +3351,7 @@ static float grid_dist2(vec3 g)
            has them in front of it for its whole reach (a trap beside a gap is only passed) */
         float bestc = 1e9f; int have = 0;
         for (int r = 0; r + 1 < ZZ_ROWS; r++)
-            if (g_row_on[r] && g_row_on[r + 1]) { float c = fabsf(along - ZZ_CORRIDOR(r)); if (c < bestc) bestc = c; have = 1; }
+            if (g_row_on[r] && next_on(r) > 0) { float c = fabsf(along - ZZ_CORRIDOR2(r, next_on(r))); if (c < bestc) bestc = c; have = 1; }
         if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
             for (int r = 0; r < ZZ_ROWS; r++)
                 if (g_row_on[r]) { float r0 = ZZ_ALONG(r), c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
