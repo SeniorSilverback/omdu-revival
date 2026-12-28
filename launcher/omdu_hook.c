@@ -1741,6 +1741,28 @@ static void bots_check(void)
     {
         static int bots_only = -1;
         if (bots_only < 0) bots_only = wcsstr(GetCommandLineW(), L"PlayerReadyCount=0") != 0;
+        /* The game counts only RPlayerControllers when it checks whether everyone is ready (CheckGoReady,
+           via AllPlayerPRIControllers), and a break with nobody ends at once. One stand-in player
+           controller that never readies makes every break run its time. */
+        static int stand_in;
+        if (bots_only && !stand_in)
+        {
+            stand_in = 1;
+            void *mgr = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RSingletonManager_0", 0);
+            void *fn = mgr ? find_func(mgr, L"Spawn") : 0;
+            void *cls = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RPlayerController", 0);
+            int o_c = fn ? fn_parm_off(fn, L"SpawnClass") : -1, o_r = fn ? fn_parm_off(fn, L"ReturnValue") : -1;
+            void *pc = 0;
+            if (fn && cls && o_c >= 0 && o_r >= 0)
+            {
+                uint8_t q[256] = {0};
+                *(void **)(q + o_c) = cls;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mgr, fn, q, 0);
+                pc = *(void **)(q + o_r);
+            }
+            char nm[64] = "-"; if (pc) obj_name(pc, nm, sizeof nm);
+            logf_("autotest: stand-in player controller %s (spawn %p, class %p)", pc ? nm : "NOT spawned", fn, cls);
+        }
         if (bots_only)
             for (int i = 0; i < 8; i++)
             {
