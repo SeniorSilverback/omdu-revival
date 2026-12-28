@@ -204,6 +204,9 @@ The server window takes a few commands (type them and press Enter; "help" lists 
                                   their own trap deck (barricade, brimstone, tar, spikes, arrow
                                   wall, wall blades, ceiling ballista) and the leader's guardians
                                   (default 1, kept until changed; bots 0 = off; experimental)
+  autotest <runs>                 test: the next match you start runs that many bot-only matches
+                                  back to back instead (nobody joins; needs match servers and bots);
+                                  results in the server window and server\logs\autotest (autotest stop)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating
   sabotage reset all              the same for every account

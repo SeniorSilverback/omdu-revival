@@ -25,6 +25,7 @@ public static class Admin
         "unlockheroes <name or number>   unlock every hero for a player",
         "resetachievement <id> <name or number>   clear one achievement's progress for a player",
         "bots <yours> [theirs]   test: bot players in the next matches, on your team and the other Sabotage team (0 = off)",
+        "autotest <runs>   test: the next match launch runs that many bot-only matches back to back (autotest stop)",
     };
 
     // Runs a moderation command; null if w[0] isn't one.
@@ -112,6 +113,16 @@ public static class Admin
                 Log.Info($"All heroes unlocked for {a.Name} by {by} ({added} new)");
                 if (added == 0) return new() { $"{a.Name} already has every hero." };
                 return new() { $"{a.Name} now has all {Progression.Heroes.Count} heroes ({added} new). Restart the Dashboard to see them." };
+            }
+            case "autotest":
+            {
+                if (w.Length > 1 && w[1].Equals("stop", StringComparison.OrdinalIgnoreCase)) { Dedicated.AutoTestStop = true; Dedicated.AutoTestRuns = 0; return new() { "Autotest: stops after the current run." }; }
+                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int runs) || runs < 1 || runs > 50) return new() { "Use: autotest <runs 1-50> (or autotest stop)" };
+                if (!ServerConfig.Current.DedicatedMatches) return new() { "Autotest needs match servers: set DedicatedMatches (and DedicatedSabotage for Sabotage) in config.json." };
+                if (GameLaunch.TestBots + GameLaunch.TestBotsTheirs == 0) return new() { "Set the bots first: bots <team 1> <team 2> [difficulty]." };
+                Dedicated.AutoTestRuns = runs;
+                Log.Info($"Autotest: the next launch runs {runs} bot-only match(es), by {by}");
+                return new() { $"The next match you start (pick the map, ready up) runs {runs} bot-only match(es) back to back instead; nobody joins. Results in the server window and server\\logs\\autotest." };
             }
             case "bots":
             {

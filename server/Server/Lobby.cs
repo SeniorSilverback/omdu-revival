@@ -412,6 +412,13 @@ public sealed class Lobby
             if (x.Account != null) Social.PresenceChanged(x.Account, ePlayerPresence.PlayerPresence_InGame);
         }
         // Dedicated match: this server starts a game server and sends everyone to it once it's up.
+        if (dedicated && Dedicated.AutoTestRuns > 0)
+        {
+            int runs = Dedicated.AutoTestRuns; Dedicated.AutoTestRuns = 0;
+            Dedicated.StartAutoTest(l, members, GameData.FindMap(l.MapId).MapName, matchPorts, runs);
+            Log.Info($"Lobby {l.Id}: autotest, {runs} bot-only match(es); nobody joins");
+            yield break;
+        }
         if (dedicated)
         {
             Dedicated.Start(l, members, GameData.FindMap(l.MapId).MapName, matchPorts);

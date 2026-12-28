@@ -54,6 +54,7 @@ public static class Dedicated
         public List<Lobby.Member> Members = new();
         public readonly ConcurrentDictionary<int, bool> Open = new();   // join keys not settled yet
         public volatile bool Over;
+        public bool AutoTest;                     // bots only, nobody joins (the autotest command)
         public IEnumerable<int> Ports => Servers.Select(s => s.Port);
     }
 
@@ -126,7 +127,7 @@ public static class Dedicated
             {
                 // Starting coin is the map's coin shared by the team size the server expects; each
                 // server reads it from DefaultGame.ini when it starts.
-                bool leadersTeam = m.Members.Count == 0 || s.Members.Contains(m.Members[0]) || m.Servers.Count == 1;
+                bool leadersTeam = m.Members.Count == 0 ? s == m.Servers[0] : s.Members.Contains(m.Members[0]) || m.Servers.Count == 1;
                 int bots = s.Bots = GameLaunch.SetServerBots(leadersTeam);
                 if (bots > 0) Log.Info($"Lobby {m.LobbyId}: {s.Name} gets {bots} test bot(s)");
                 // Sabotage: the other team's bots can't use cards, so this server's hook spawns that many
@@ -179,7 +180,7 @@ public static class Dedicated
             if (m.Servers.All(s => s.Result != null)) break;
             if (firstDone != null && DateTime.UtcNow - firstDone > TimeSpan.FromSeconds(20)) break;
             if (firstDone == null && m.Servers.Any(s => s.Proc.HasExited)) break;
-            if (m.Open.IsEmpty) { Log.Info($"Lobby {m.LobbyId}: every player has left; closing the match server(s)"); break; }
+            if (!m.AutoTest && m.Open.IsEmpty) { Log.Info($"Lobby {m.LobbyId}: every player has left; closing the match server(s)"); break; }
         }
         if (m.Servers.Any(s => s.Result != null))
         {
@@ -317,6 +318,66 @@ public static class Dedicated
                 catch (Exception e) { Log.Error($"Lobby {m.LobbyId}: results for {x.Account?.Name}: {e.Message}"); }
             }
         }
+    }
+
+    // ---- Autotest: bot-only matches back to back (admin command "autotest <runs>"; the next Sabotage
+    // or match launch runs them instead of sending the players in). Nobody has to start the game each
+    // time: each run's result is logged, and its logs are kept in server\logs\autotest.
+    public static int AutoTestRuns;
+    public static volatile bool AutoTestStop;
+    public static void StartAutoTest(Lobby l, List<Lobby.Member> members, string mapName, List<int> ports, int runs)
+    {
+        AutoTestStop = false;
+        _ = Task.Run(async () =>
+        {
+            var lines = new List<string>();
+            string dir = Path.Combine(AppContext.BaseDirectory, "logs", "autotest", DateTime.Now.ToString("yyyy-MM-dd_HHmm"));
+            try { Directory.CreateDirectory(dir); } catch { }
+            for (int i = 1; i <= runs && !AutoTestStop; i++)
+            {
+                var m = new Match { LobbyId = l.Id, Map = mapName, Sabotage = l.IsSabotage, AutoTest = true };
+                if (l.IsSabotage)
+                {
+                    m.Servers.Add(NewSrv(l, ports[0], "team 1 server (bots)", new List<Lobby.Member>()));
+                    m.Servers.Add(NewSrv(l, ports[1], "team 2 server (bots)", new List<Lobby.Member>()));
+                }
+                else m.Servers.Add(NewSrv(l, ports[0], "match server (bots)", new List<Lobby.Member>()));
+                foreach (Srv s in m.Servers) ByPort[s.Port] = m;
+                Log.Info($"Autotest {i}/{runs} on {mapName}: starting");
+                try { string hook0 = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", "omdu_hook_server.txt"); if (File.Exists(hook0)) File.Delete(hook0); } catch { }   /* each run's own hook log */
+                var t0 = DateTime.Now;
+                await Run(m);
+                var parts = new List<string>();
+                foreach (Srv s in m.Servers)
+                {
+                    MatchLog r = s.Result;
+                    if (r == null) { parts.Add($"{s.Name}: no result"); continue; }
+                    double traps = r.Players.Sum(p => p.Stats.Has("TrapKills") ? p.Stats.Values["TrapKills"] : 0);
+                    double kills = r.Players.Sum(p => p.Stats.Has("MinionKills") ? p.Stats.Values["MinionKills"] : 0);
+                    int waves = r.Game.Has("WaveCount") ? (int)r.Game.Values["WaveCount"] : -1;
+                    parts.Add($"{s.Name}: {r.Result}, wave {waves}, rift {r.RiftLeft}/{r.RiftStart}, trap kills {traps}, kills {kills}");
+                }
+                string line = $"run {i}: {(int)(DateTime.Now - t0).TotalMinutes} min; " + string.Join("; ", parts);
+                lines.Add(line);
+                Log.Info("Autotest " + line);
+                // the run's logs: the match logs and the hook's
+                try
+                {
+                    foreach (Srv s in m.Servers) if (File.Exists(s.LogPath)) File.Copy(s.LogPath, Path.Combine(dir, $"run{i}_{Path.GetFileName(s.LogPath)}"), true);
+                    string hook = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", "omdu_hook_server.txt");
+                    if (File.Exists(hook)) File.Copy(hook, Path.Combine(dir, $"run{i}_omdu_hook_server.txt"), true);
+                    foreach (string f in Directory.GetFiles(Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64"), "omdu_build_*.txt"))
+                        File.Copy(f, Path.Combine(dir, $"run{i}_{Path.GetFileName(f)}"), true);
+                    File.WriteAllLines(Path.Combine(dir, "results.txt"), lines);
+                }
+                catch (Exception e) { Log.Warn($"Autotest: keeping the logs: {e.Message}"); }
+                await Task.Delay(3000);
+            }
+            Log.Info($"Autotest done ({lines.Count} run(s)); results in {dir}\\results.txt");
+            foreach (string x in lines) Log.Info("  " + x);
+            Release(ports);
+            foreach (Lobby.Member x in members) GameLaunch.Ended(x.JoinKey, "unknown");
+        });
     }
 
     // A player's launcher says their game has closed. Returns false when the key is not from a
