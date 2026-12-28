@@ -2261,6 +2261,8 @@ static void bots_aim(void)
 }
 
 static int g_bot_melee[8];   /* the bot's attack is a melee one (set once it has attacked) */
+/* a minion a melee bot couldn't reach (behind a barricade, across a gap) is left alone for a while */
+static void *g_bot_skip[8]; static ULONGLONG g_bot_skip_until[8], g_bot_chase_since[8]; static void *g_bot_chase[8];
 static int bot_fight(int i, void *bot, void *pawn)
 {
     int ri = -1; for (int r = 0; r < g_nrifts; r++) if (!g_rift_wc[r]) { ri = r; break; }
@@ -2282,6 +2284,7 @@ static int bot_fight(int i, void *bot, void *pawn)
         {
             void *m = ((void **)a->data)[k];
             if (!m) continue;
+            if (m == g_bot_skip[i] && GetTickCount64() < g_bot_skip_until[i]) continue;
             float *p = (float *)((uint8_t *)m + off_loc);
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
             float dx = p[0] - bp[0], dy = p[1] - bp[1], d = dx * dx + dy * dy;
@@ -2321,6 +2324,21 @@ static int bot_fight(int i, void *bot, void *pawn)
             float rx = p[0] - g_rift_loc[ri][0], ry = p[1] - g_rift_loc[ri][1];
             float tx = p[0] - bp[0], ty = p[1] - bp[1];
             if (rx * rx + ry * ry <= 6000.f * 6000.f || tx * tx + ty * ty <= 3000.f * 3000.f) best = g_bot_fighting[i];
+        }
+    }
+    /* a melee bot chasing one minion for 3 s without getting within reach: it can't get there (a
+       barricade between them) or keeps losing it; leave it 6 s and take another */
+    if (best && g_bot_melee[i])
+    {
+        ULONGLONG tn = GetTickCount64();
+        if (best != g_bot_chase[i]) { g_bot_chase[i] = best; g_bot_chase_since[i] = tn; }
+        float *p = (float *)((uint8_t *)best + off_loc);
+        float cx = p[0] - bp[0], cy = p[1] - bp[1];
+        if (cx * cx + cy * cy < 450.f * 450.f) g_bot_chase_since[i] = tn;   /* in reach: fine */
+        else if (tn > g_bot_chase_since[i] + 3000)
+        {
+            g_bot_skip[i] = best; g_bot_skip_until[i] = tn + 6000; g_bot_chase[i] = 0;
+            g_bot_fighting[i] = 0; best = 0;
         }
     }
     if (!best)
@@ -2440,7 +2458,9 @@ static int bot_fight(int i, void *bot, void *pawn)
             {
                 char an[64]; class_name(atk, an, sizeof an);
                 g_bot_melee[i] = strstr(an, "Melee") != 0;
-                if (strstr(an, "Melee") && dx * dx + dy * dy > 380.f * 380.f)
+                /* swing from a little out (600): the minion walks on while the bot closes in, and a
+                   bot that only swings once stopped right at it keeps missing */
+                if (strstr(an, "Melee") && dx * dx + dy * dy > 600.f * 600.f)
                 {
                     if (firing[i]) bot_release(i);
                     firing[i] = 0; atk = 0;
