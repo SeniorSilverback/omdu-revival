@@ -3576,8 +3576,10 @@ static int cut_due(int k)
     /* a maze wall goes up in a build break only: mid-fight the minions and heroes standing on its line
        push a barricade sideways (the game won't place on them) and the wall gets a gap (autotest) */
     if (g_bot_on_break != 1 && g_cut_state[k] == 0) return 0;
+    /* two walls in the first break, one more each break after: without the second wall the minions
+       skipped the whole trap loop in wave 1 (autotest), so it can't wait for the second break */
     int j = 0; for (int q = 0; q < k; q++) if (g_cuts[q].partial) j++;
-    return j <= w;
+    return j <= w + 1;
 }
 static float g_cut_back_t(int k) { return g_cut_first[k] - 512.f; }
 /* Decoys (the user): zappers go for the nearest barricade on their way, so two spare barricades a few
