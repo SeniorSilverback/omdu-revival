@@ -1795,7 +1795,10 @@ static void bots_check(void)
                     if (sl) snprintf(sl, sf + sizeof sf - sl, "\\omdu_botskill.txt");
                     FILE *f = fopen(sf, "r"); int want = -1;
                     if (f) { if (fscanf(f, "%d", &want) != 1) want = -1; fclose(f); }
-                    if (want >= 0 && want <= 9 && want != (int)(uint32_t)raw)
+                    /* the game has four skill levels (RBotDifficultySettings_0-3: easy to nightmare);
+                       a higher number finds none, so above 3 only the coin and trap tiers go up */
+                    if (want > 3) want = 3;
+                    if (want >= 0 && want != (int)(uint32_t)raw)
                     {
                         *(int32_t *)((uint8_t *)bot + o) = want;
                         logf_("bots: %ls BotDifficulty set to %d", nm, want);
