@@ -1687,6 +1687,7 @@ static int lane_minions(void)
     }
     return minions;
 }
+static void leak_report(void);
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1787,7 +1788,7 @@ static void bots_check(void)
         int rp = *(int32_t *)((uint8_t *)g_bot_gri + o_rp);
         if (rp != last_rift)
         {
-            if (last_rift >= 0) logf_("rift: %d left (was %d), wave %d, %s", rp, last_rift, wave, on_break ? "build break" : "fighting");
+            if (last_rift >= 0) { logf_("rift: %d left (was %d), wave %d, %s", rp, last_rift, wave, on_break ? "build break" : "fighting"); leak_report(); }
             last_rift = rp;
         }
     }
@@ -3037,6 +3038,43 @@ static int g_funnel;   /* cuts chosen: the minions will walk where the grid says
 static int g_funnel_dry = 0;
 static int g_fn_cut_wave = 1;   /* the round (0-based) the funnel's cuts are due from */
 static int g_fn_planned;   /* the funnel has been planned (or found not needed) */
+/* When the rift loses points: which minions are near it and where they stand, so a run's log shows
+   which way they got in. */
+static void leak_report(void)
+{
+    if (g_fn_rift < 0) return;
+    vec3 r = g_fn_pos[g_fn_rift];
+    char out[600]; int len = 0, shown = 0, nnear = 0;
+    for (int l = 0; l < 16; l++)
+    {
+        wchar_t ln[24]; swprintf(ln, 24, L"RLane_%d", l);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
+        int om = lane ? find_prop(lane, L"Minions") : -1;
+        if (om <= 0) continue;
+        TArray *ar = (TArray *)((uint8_t *)lane + om);
+        for (int i = 0; i < ar->num && i < 200; i++)
+        {
+            void *m = ((void **)ar->data)[i];
+            if (!m) continue;
+            int op = find_prop(m, L"Pawn");
+            void *pw = op > 0 ? *(void **)((uint8_t *)m + op) : m;
+            if (!pw) continue;
+            int ol = find_prop(pw, L"Location");
+            if (ol <= 0) continue;
+            vec3 a = *(vec3 *)((uint8_t *)pw + ol);
+            float dx = a.x - r.x, dy = a.y - r.y;
+            if (dx * dx + dy * dy > 3000.f * 3000.f) continue;
+            nnear++;
+            if (shown < 5 && len < (int)sizeof out - 80)
+            {
+                char nm[64] = "?"; obj_name(pw, nm, sizeof nm);
+                len += snprintf(out + len, sizeof out - len, " %s@%.0f,%.0f", nm, a.x, a.y);
+                shown++;
+            }
+        }
+    }
+    logf_("leak: %d minions within 3000 of the rift (%.0f %.0f):%s", nnear, r.x, r.y, len ? out : " none");
+}
 /* how many ways in (sets of warcamps 3000+ apart) */
 static int fn_doors(void)
 {
@@ -3641,8 +3679,10 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             }
             {
                 vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * t; c.y += g_cut_uy[k] * t;
-                logf_("funnel: %s %d: no barricade fits %.0f along (at %.0f %.0f %.0f, the game says %d): a hole is left",
-                      g_cuts[k].partial ? "wall" : "cut", k, t, c.x, c.y, c.z, spot_code(g_barr_tmpl, c));
+                int code = spot_code(g_barr_tmpl, c);
+                logf_("funnel: %s %d: no barricade fits %.0f along (at %.0f %.0f %.0f, the game says %d): %s",
+                      g_cuts[k].partial ? "wall" : "cut", k, t, c.x, c.y, c.z, code,
+                      code >= 3 && code <= 6 ? "the wall's there (no gap)" : code == 7 ? "it would close the last way to the rift: a gap is left" : "a gap is left");
             }
             g_cut_t[k] = t + 512.f;
         }
