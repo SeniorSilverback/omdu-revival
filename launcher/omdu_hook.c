@@ -1557,6 +1557,7 @@ static char g_botwaves_file[MAX_PATH];
 static int g_botwaves = -1;
 
 static int read_bool(void *obj, const wchar_t *name);
+static void write_bool(void *obj, const wchar_t *name, int v);
 static void sample_minions(void);
 static void spots_from_walk(void);
 /* Returns 0 while no warcamp is open (the waves wait, as RAEInstSpawnWave.SendWave does), else 1. */
@@ -1707,6 +1708,10 @@ static void bots_check(void)
     /* not during a build phase (GRI.mOnGoBreak): ~8 s into the wave itself, like a played card */
     static ULONGLONG wave_since;
     int on_break = read_bool(g_bot_gri, L"mOnGoBreak");
+    {
+        static int lw = -2, lb = -2;
+        if (wave != lw || on_break != lb) { logf_("match: wave %d, %s", wave, on_break == 1 ? "build break" : "fighting"); lw = wave; lb = on_break; }
+    }
     g_bot_on_break = on_break;
     /* the clock starts once the wave's own minions are out (the door is down): the build phase
        can end some seconds before the door opens */
@@ -1728,6 +1733,26 @@ static void bots_check(void)
     {
         if (!card_at[k] || now < card_at[k] || on_break == 1) continue;
         if (g_bot_ncards < 1 || spawn_bot_waves(wave + 1, 1) || now > card_at[k] + 60000) card_at[k] = 0;   /* sent, or gave up */
+    }
+    /* A match server with only bots (the autotest): the game ends a build break once everyone is ready,
+       and the bots count as ready from the start, so wave 1 came at once with nothing built (run 1:
+       lost in a minute). Here the bots are kept "not ready", so every break runs its full time (150 s
+       before wave 1, 30 s after each), as with players who don't press ready. */
+    {
+        static int bots_only = -1;
+        if (bots_only < 0) bots_only = wcsstr(GetCommandLineW(), L"PlayerReadyCount=0") != 0;
+        if (bots_only)
+            for (int i = 0; i < 8; i++)
+            {
+                wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
+                void *b2 = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+                int o = b2 ? find_prop(b2, L"PlayerReplicationInfo") : -1;
+                void *pri = o > 0 ? *(void **)((uint8_t *)b2 + o) : 0;
+                if (!pri) continue;
+                static int told;
+                if (!told++) logf_("autotest: bots only here; bot %d's go-break ready was %d, kept not ready", i, read_bool(pri, L"mGoBreakReady"));
+                write_bool(pri, L"mGoBreakReady", 0);
+            }
     }
     static ULONGLONG status_at;
     if (now >= status_at)
@@ -1938,6 +1963,18 @@ static int read_bool(void *obj, const wchar_t *name)
     return (*(uint32_t *)((uint8_t *)obj + off) & mask) != 0;
 }
 
+static void write_bool(void *obj, const wchar_t *name, int v)
+{
+    int off = find_prop(obj, name);
+    if (off < 0) return;
+    void *cls = *(void **)((uint8_t *)obj + 0x50), *bp = 0;
+    for (int d = 0; cls && d < 16 && !bp; d++) { bp = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, cls, name, 0); if (!bp) cls = *(void **)((uint8_t *)cls + 0x78); }
+    uint32_t mask = 0;
+    for (int o = 0x90; bp && o < 0xe0 && !mask; o += 4) { uint32_t w = *(uint32_t *)((uint8_t *)bp + o); if (w && !(w & (w - 1))) mask = w; }
+    if (!mask) mask = 1;
+    uint32_t *wp = (uint32_t *)((uint8_t *)obj + off);
+    *wp = v ? (*wp | mask) : (*wp & ~mask);
+}
 /* Walked spots are kept per map (omdu_botspots_<map>.txt next to SpitfireGame.exe; both servers add
    theirs at the end of a match), so the next match on that map builds on the real route from round 1. */
 static char g_spotfile[MAX_PATH];
