@@ -3193,6 +3193,43 @@ static int fn_at(float x, float y)
     if (i < 0 || j < 0 || i >= g_fn_w || j >= g_fn_h) return -1;
     return j * g_fn_w + i;
 }
+/* Where minions have walked on this map over all runs so far (omdu_walked_<map>.txt, "x y count",
+   the trails added up). Floor the game won't take a barricade on (the strips beside a corridor, a
+   stage, decoration) and no minion has ever walked is a wall to the planner: the funnel's blocks
+   then close a corridor as a player would (Throne Room: two barricades, the user). */
+#define WALKED_MAX 6000
+static float g_wk_x[WALKED_MAX], g_wk_y[WALKED_MAX]; static int g_wk_c[WALKED_MAX], g_wk_n = -1; static long g_wk_total;
+static int walked_file(char *out, size_t n)
+{
+    spotfile_name();
+    if (!g_spotfile[0]) return 0;
+    snprintf(out, n, "%s", g_spotfile);
+    char *b = strstr(out, "omdu_botspots_"); if (!b) return 0;
+    char map[96]; snprintf(map, sizeof map, "%s", b + 14); char *dot = strrchr(map, '.'); if (dot) *dot = 0;
+    snprintf(b, n - (b - out), "omdu_walked_%s.txt", map);
+    return 1;
+}
+static void walked_load(void)
+{
+    if (g_wk_n >= 0) return;
+    g_wk_n = 0; g_wk_total = 0;
+    char fn[MAX_PATH]; if (!walked_file(fn, sizeof fn)) return;
+    FILE *f = fopen(fn, "r"); if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof line, f) && g_wk_n < WALKED_MAX)
+    {
+        float x, y; int c;
+        if (line[0] == '#' || sscanf(line, "%f %f %d", &x, &y, &c) != 3) continue;
+        g_wk_x[g_wk_n] = x; g_wk_y[g_wk_n] = y; g_wk_c[g_wk_n] = c; g_wk_n++; g_wk_total += c;
+    }
+    fclose(f);
+}
+static int walked_at(float x, float y, float r)
+{
+    int best = 0;
+    for (int i = 0; i < g_wk_n; i++) { float dx = g_wk_x[i] - x, dy = g_wk_y[i] - y; if (dx * dx + dy * dy <= r * r && g_wk_c[i] > best) best = g_wk_c[i]; }
+    return best;
+}
 /* Where the minions really walk: every 2 s of fighting each minion's floor-grid point gets counted,
    written to omdu_trail_<map>_<port>.txt ("x y count") each wave. Drawn over the floor map it shows
    the route they take, the kill zone or not. */
@@ -3236,6 +3273,24 @@ static void trail_sample(int wave)
     fprintf(f, "# minion counts per floor point (every 2 s of fighting), up to wave %d\n", wave);
     for (int c = 0; c < g_fn_n; c++) if (g_trail[c]) fprintf(f, "%.0f %.0f %d\n", g_fn_pos[c].x, g_fn_pos[c].y, g_trail[c]);
     fclose(f);
+    /* and this run's added to the map's walked record */
+    walked_load();
+    char wf[MAX_PATH];
+    if (walked_file(wf, sizeof wf) && (f = fopen(wf, "w")))
+    {
+        static unsigned char used[WALKED_MAX];
+        memset(used, 0, sizeof used);
+        fprintf(f, "# where minions walked on this map, all runs (x y count)\n");
+        for (int c = 0; c < g_fn_n; c++)
+        {
+            if (!g_trail[c]) continue;
+            int add = g_trail[c];
+            for (int i = 0; i < g_wk_n; i++) { float dx = g_wk_x[i] - g_fn_pos[c].x, dy = g_wk_y[i] - g_fn_pos[c].y; if (!used[i] && dx * dx + dy * dy <= 125.f * 125.f) { used[i] = 1; add += g_wk_c[i]; break; } }
+            fprintf(f, "%.0f %.0f %d\n", g_fn_pos[c].x, g_fn_pos[c].y, add);
+        }
+        for (int i = 0; i < g_wk_n; i++) if (!used[i]) fprintf(f, "%.0f %.0f %d\n", g_wk_x[i], g_wk_y[i], g_wk_c[i]);
+        fclose(f);
+    }
 }
 /* How much of the stretch around c (1500 either way along the walk) is a corridor a zigzag maze fits
    in: walls on both sides 1000-2600 apart. 0..7. A kill zone out on open floor builds no rows (Banquet
@@ -3388,6 +3443,21 @@ static void funnel_plan(void)
             if (!g_fn_code[c]) nfree++;
         }
     }
+    /* floor that takes no barricade and no minion has ever walked (with enough runs on record): a wall */
+    walked_load();
+    int nwall = 0;
+    if (g_wk_total >= 300)
+        for (int c = 0; c < g_fn_n; c++)
+        {
+            if (!g_fn_ok[c] || g_fn_code[c] == 0 || g_fn_code[c] == 8) continue;
+            vec3 a = g_fn_pos[c];
+            int nearkey = 0;
+            { float dx = a.x - g_rift_loc[g_kz_rift][0], dy = a.y - g_rift_loc[g_kz_rift][1]; if (dx * dx + dy * dy < 1500.f * 1500.f) nearkey = 1; }
+            for (int j = 0; j < ng && !nearkey; j++) { float dx = a.x - gx[j], dy = a.y - gy[j]; if (dx * dx + dy * dy < 1500.f * 1500.f) nearkey = 1; }
+            if (nearkey || walked_at(a.x, a.y, 180.f) > 0) continue;
+            g_fn_ok[c] = 0; nfree -= 0; nok--; nwall++;
+        }
+    if (nwall) logf_("funnel: %d floor points take no barricade and no minion has walked them (%ld steps on record): walls to the plan", nwall, g_wk_total);
     /* neighbouring floor points are linked (a wall between two is at least a point thick: off the floor) */
     for (int c = 0; c < g_fn_n; c++)
     {
