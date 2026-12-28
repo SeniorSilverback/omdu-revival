@@ -1692,6 +1692,7 @@ static int lane_minions(void)
     return minions;
 }
 static void leak_report(void);
+static void trail_sample(int wave);
 static void bots_check(void)
 {
     static ULONGLONG next;
@@ -1783,6 +1784,10 @@ static void bots_check(void)
                 if (!told++) logf_("autotest: bots only here; bot %d's go-break ready was %d, kept not ready", i, read_bool(pri, L"mGoBreakReady"));
                 write_bool(pri, L"mGoBreakReady", 0);
             }
+    }
+    {
+        static ULONGLONG trail_at;
+        if (on_break == 0 && now >= trail_at) { trail_at = now + 2000; trail_sample(wave); }
     }
     /* every rift point lost, with the time and the wave: the autotest's account of where a run went wrong */
     static int o_rp = -2;
@@ -3143,6 +3148,50 @@ static int fn_at(float x, float y)
     if (i < 0 || j < 0 || i >= g_fn_w || j >= g_fn_h) return -1;
     return j * g_fn_w + i;
 }
+/* Where the minions really walk: every 2 s of fighting each minion's floor-grid point gets counted,
+   written to omdu_trail_<map>_<port>.txt ("x y count") each wave. Drawn over the floor map it shows
+   the route they take, the kill zone or not. */
+static unsigned short g_trail[FN_MAX];
+static void trail_sample(int wave)
+{
+    if (!g_fn_n) return;
+    for (int l = 0; l < 16; l++)
+    {
+        wchar_t ln[24]; swprintf(ln, 24, L"RLane_%d", l);
+        void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
+        int om = lane ? find_prop(lane, L"Minions") : -1;
+        if (om <= 0) continue;
+        TArray *ar = (TArray *)((uint8_t *)lane + om);
+        for (int i = 0; i < ar->num && i < 200; i++)
+        {
+            void *m = ((void **)ar->data)[i];
+            if (!m) continue;
+            int op = find_prop(m, L"Pawn");
+            void *pw = op > 0 ? *(void **)((uint8_t *)m + op) : m;
+            int ol = pw ? find_prop(pw, L"Location") : -1;
+            if (ol <= 0) continue;
+            vec3 a = *(vec3 *)((uint8_t *)pw + ol);
+            int c = fn_at(a.x, a.y);
+            if (c >= 0 && g_trail[c] < 60000) g_trail[c]++;
+        }
+    }
+    static int written = -1;
+    static ULONGLONG wr_at;
+    ULONGLONG now = GetTickCount64();
+    if (written == wave && now < wr_at) return;
+    written = wave; wr_at = now + 20000;
+    spotfile_name();
+    if (!g_spotfile[0]) return;
+    char fnm[MAX_PATH]; snprintf(fnm, sizeof fnm, "%s", g_spotfile);
+    char *b = strstr(fnm, "omdu_botspots_"); if (!b) return;
+    char map[96]; snprintf(map, sizeof map, "%s", b + 14); char *dot = strrchr(map, '.'); if (dot) *dot = 0;
+    snprintf(b, sizeof fnm - (b - fnm), "omdu_trail_%s_%d.txt", map, g_log_port);
+    FILE *f = fopen(fnm, "w");
+    if (!f) return;
+    fprintf(f, "# minion counts per floor point (every 2 s of fighting), up to wave %d\n", wave);
+    for (int c = 0; c < g_fn_n; c++) if (g_trail[c]) fprintf(f, "%.0f %.0f %d\n", g_fn_pos[c].x, g_fn_pos[c].y, g_trail[c]);
+    fclose(f);
+}
 /* How much of the stretch around c (1500 either way along the walk) is a corridor a zigzag maze fits
    in: walls on both sides 1000-2600 apart. 0..7. A kill zone out on open floor builds no rows (Banquet
    Hall: one row, the rest of the coin spread as floor traps). */
@@ -4177,7 +4226,8 @@ static void build_dump(int wave)
     char map[96]; snprintf(map, sizeof map, "%s", b + 14); char *dot = strrchr(map, '.'); if (dot) *dot = 0;
     const char *port = g_sab_file[0] && strrchr(g_sab_file, '_') ? strrchr(g_sab_file, '_') + 1 : "x";
     char pt[16]; snprintf(pt, sizeof pt, "%s", port); dot = strrchr(pt, '.'); if (dot) *dot = 0;
-    snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_team%d.txt", map, g_kz_team);   /* (one per match server: each runs one team) */
+    if (g_log_port) snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_%d.txt", map, g_log_port);   /* (both match servers run "team 1" in their own world) */
+    else snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_team%d.txt", map, g_kz_team);
     FILE *f = fopen(fn, "w");
     if (!f) return;
     static const wchar_t *kinds[] = { L"RTrapBarricade", L"RTrapBarricadeGreatWall", L"RTrapSpikes", L"RTrapTar", L"RTrapBrimstone",

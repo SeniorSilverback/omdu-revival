@@ -355,7 +355,14 @@ public static class Dedicated
                 else m.Servers.Add(NewSrv(l, ports[0], "match server (bots)", new List<Lobby.Member>()));
                 foreach (Srv s in m.Servers) ByPort[s.Port] = m;
                 Log.Info($"Autotest {i}/{runs} on {mapName}: starting");
-                try { string hook0 = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", "omdu_hook_server.txt"); if (File.Exists(hook0)) File.Delete(hook0); } catch { }   /* each run's own hook log */
+                try
+                {
+                    string w64 = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64");
+                    string hook0 = Path.Combine(w64, "omdu_hook_server.txt"); if (File.Exists(hook0)) File.Delete(hook0);   /* each run's own hook log */
+                    foreach (string pat in new[] { "omdu_build_*.txt", "omdu_trail_*.txt" })   /* and its own builds and minion trails */
+                        foreach (string f in Directory.GetFiles(w64, pat)) File.Delete(f);
+                }
+                catch { }
                 var t0 = DateTime.Now;
                 await Run(m);
                 var parts = new List<string>();
@@ -377,8 +384,9 @@ public static class Dedicated
                     foreach (Srv s in m.Servers) if (File.Exists(s.LogPath)) File.Copy(s.LogPath, Path.Combine(dir, $"run{i}_{Path.GetFileName(s.LogPath)}"), true);
                     string hook = Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64", "omdu_hook_server.txt");
                     if (File.Exists(hook)) File.Copy(hook, Path.Combine(dir, $"run{i}_omdu_hook_server.txt"), true);
-                    foreach (string f in Directory.GetFiles(Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64"), "omdu_build_*.txt"))
-                        File.Copy(f, Path.Combine(dir, $"run{i}_{Path.GetFileName(f)}"), true);
+                    foreach (string pat in new[] { "omdu_build_*.txt", "omdu_trail_*.txt" })
+                        foreach (string f in Directory.GetFiles(Path.Combine(GameLaunch.MatchRoot, "Binaries", "Win64"), pat))
+                            File.Copy(f, Path.Combine(dir, $"run{i}_{Path.GetFileName(f)}"), true);
                     File.WriteAllLines(Path.Combine(dir, "results.txt"), lines);
                 }
                 catch (Exception e) { Log.Warn($"Autotest: keeping the logs: {e.Message}"); }
