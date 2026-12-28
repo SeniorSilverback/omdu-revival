@@ -3320,6 +3320,11 @@ static float grid_dist2(vec3 g)
         float sd0 = side + g_ch_lane, mwl = g_ch_wl, mwr = g_ch_wr;
         for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r] && g_row_l[r]) { if (g_row_l[r] > mwl) mwl = g_row_l[r]; if (g_row_r[r] < mwr) mwr = g_row_r[r]; }
         if (sd0 > mwl + 300.f || sd0 < mwr - 300.f) return 1e12f;
+        /* nor past either end of the maze: wall and ceiling traps further out only see minions walking
+           by (36 ceiling ballistas spread round the rooms at difficulty 5) */
+        float amin = 1e9f, amax = -1e9f;
+        for (int r = 0; r < ZZ_ROWS; r++) if (g_row_on[r]) { if (ZZ_ALONG(r) < amin) amin = ZZ_ALONG(r); if (ZZ_ALONG(r) > amax) amax = ZZ_ALONG(r); }
+        if (amin < 1e8f && (along < amin - 1000.f || along > amax + 1000.f)) return 1e12f;
         /* and the nearer the maze's entrance the better: the traps start on the minions sooner */
         float early = (along + 3000.f) * 100.f;
         if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side + early;
