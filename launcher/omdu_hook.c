@@ -1144,9 +1144,13 @@ static int g_mw_logged;
 static void move_watch_start(void *item, const char *what)
 {
     if (g_mw_logged >= 60 || !item) return;
+    /* an RAbility isn't an actor: its hero is mInstigator (an item's is Instigator) */
     int oi = find_prop(item, L"Instigator");
+    if (oi <= 0) oi = find_prop(item, L"mInstigator");
     void *pawn = oi > 0 ? *(void **)((uint8_t *)item + oi) : 0;
-    if (!pawn || !looks_like_object((uint64_t)(uintptr_t)pawn)) return;
+    if (!pawn || !looks_like_object((uint64_t)(uintptr_t)pawn)) { static int told; if (told++ < 3) logf_("move: %s has no hero to watch", what); return; }
+    int opw = find_prop(pawn, L"Pawn");   /* (a controller: its pawn) */
+    if (opw > 0) { void *p2 = *(void **)((uint8_t *)pawn + opw); if (p2 && looks_like_object((uint64_t)(uintptr_t)p2)) pawn = p2; }
     int ol = find_prop(pawn, L"Location");
     if (ol <= 0) return;
     for (int i = 0; i < 4; i++)
