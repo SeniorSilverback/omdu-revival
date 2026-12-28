@@ -2849,6 +2849,7 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
    and the kill zone goes there. RSingletonManager.HasValidPath(Start, End, out Distance) answers a
    path query; SnapToNavMesh(pos) puts a point onto the walkable floor. */
 static void *g_nav_obj, *g_nav_hvp, *g_nav_snap;
+static void *g_nav_ft; static int g_nav_fe = -1, g_nav_fs, g_nav_fr;
 static int g_nav_hs = -1, g_nav_he, g_nav_hd, g_nav_hr, g_nav_sp = -1, g_nav_sl, g_nav_su, g_nav_sr;
 static int nav_init(void)
 {
@@ -2865,10 +2866,25 @@ static int nav_init(void)
         g_nav_hs = fn_parm_off(f, L"Start"); g_nav_he = fn_parm_off(f, L"End"); g_nav_hd = fn_parm_off(f, L"Distance"); g_nav_hr = fn_parm_off(f, L"ReturnValue");
         g_nav_snap = find_func(o, L"SnapToNavMesh");
         if (g_nav_snap) { g_nav_sp = fn_parm_off(g_nav_snap, L"pos"); g_nav_sl = fn_parm_off(g_nav_snap, L"navLayer"); g_nav_su = fn_parm_off(g_nav_snap, L"usePath"); g_nav_sr = fn_parm_off(g_nav_snap, L"ReturnValue"); }
+        g_nav_ft = find_func(o, L"FastTrace");
+        if (g_nav_ft) { g_nav_fe = fn_parm_off(g_nav_ft, L"TraceEnd"); g_nav_fs = fn_parm_off(g_nav_ft, L"TraceStart"); g_nav_fr = fn_parm_off(g_nav_ft, L"ReturnValue"); if (g_nav_fe < 0 || g_nav_fs < 0 || g_nav_fr < 0) g_nav_ft = 0; }
+        logf_("funnel: wall traces %s", g_nav_ft ? "found" : "not found");
         logf_("funnel: path checks on %ls (start@%d end@%d dist@%d ret@%d; snap %s)", names[k], g_nav_hs, g_nav_he, g_nav_hd, g_nav_hr, g_nav_snap ? "found" : "not found");
     }
     if (!g_nav_hvp || g_nav_hs < 0 || g_nav_he < 0 || g_nav_hd < 0 || g_nav_hr < 0) { g_nav_hvp = 0; logf_("funnel: no path checks found"); }
     return g_nav_hvp != 0;
+}
+/* Actor.FastTrace(TraceEnd, TraceStart): True when no wall is in between. HasValidPath only tells
+   whether the two points are on connected floor at all (any limit above 0 answered yes for far-apart
+   points), so neighbouring cells with a wall between them looked linked: the trace tells them apart. */
+static int nav_clear(vec3 a, vec3 b)
+{
+    if (!g_nav_ft) return 1;
+    uint8_t q[128] = {0};
+    a.z += 100.f; b.z += 100.f;   /* about waist high: over kerbs, under walls */
+    *(vec3 *)(q + g_nav_fe) = b; *(vec3 *)(q + g_nav_fs) = a;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_nav_obj, g_nav_ft, q, 0);
+    return (q[g_nav_fr] & 1) != 0;
 }
 /* HasValidPath's Distance goes in, not out (execHasValidPath passes it by value to the path query):
    a path no longer than that, it seems (0 answered no to everything). */
@@ -3020,7 +3036,7 @@ static void funnel_plan(void)
     g_fn_step = step; g_fn_x0 = x0; g_fn_y0 = y0;
     g_fn_w = (int)((x1 - x0) / step + 1); g_fn_h = (int)((y1 - y0) / step + 1); g_fn_n = g_fn_w * g_fn_h;
     LARGE_INTEGER f0, t0, t1; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
-    int nok = 0, ned = 0, nq = 0;
+    int nok = 0, ned = 0, nq = 0, nwall = 0;
     for (int c = 0; c < g_fn_n; c++)
     {
         vec3 p = { x0 + step * (c % g_fn_w), y0 + step * (c / g_fn_w), g_rift_loc[g_kz_rift][2] };
@@ -3049,12 +3065,12 @@ static void funnel_plan(void)
     {
         if (!g_fn_ok[c]) continue;
         int x = c % g_fn_w, y = c / g_fn_w;
-        if (x + 1 < g_fn_w && g_fn_ok[c + 1]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + 1], step * 1.6f)) { g_fn_edge[c] |= 1; ned++; } }
-        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + g_fn_w], step * 1.6f)) { g_fn_edge[c] |= 2; ned++; } }
+        if (x + 1 < g_fn_w && g_fn_ok[c + 1]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + 1], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[c + 1])) { g_fn_edge[c] |= 1; ned++; } else nwall++; }
+        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + g_fn_w], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[c + g_fn_w])) { g_fn_edge[c] |= 2; ned++; } else nwall++; }
     }
     QueryPerformanceCounter(&t1);
-    logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links (%d path checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
-    if (ned < nok / 2) { logf_("funnel: too few links to trust the floor grid: not used"); return; }
+    logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links, %d walls between (%d checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nwall, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
+    if (ned < nok / 3) { logf_("funnel: too few links to trust the floor grid: not used"); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
