@@ -3248,7 +3248,20 @@ static float grid_dist2(vec3 g)
     if (!g_ch_ready) return dx * dx + dy * dy;
     float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx - g_ch_lane;
     float over = fabsf(along) > 1250.f ? fabsf(along) - 1250.f : 0.f;
-    if (g_ch_ok) return over * over * 4.f + 0.05f * side * side;   /* zigzag: either wall along the zone */
+    if (g_ch_ok)
+    {
+        /* zigzag: the walls of the corridors between the rows. There minions walk from one row's gap
+           across to the next row's gap, straight at or away from the side walls, so a wall trap there
+           has them in front of it for its whole reach (a trap beside a gap is only passed) */
+        float bestc = 1e9f; int have = 0;
+        for (int r = 0; r + 1 < ZZ_ROWS; r++)
+            if (g_row_ok[r] && g_row_ok[r + 1]) { float c = fabsf(along - (-500.f + 1000.f * r)); if (c < bestc) bestc = c; have = 1; }
+        if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
+            for (int r = 0; r < ZZ_ROWS; r++)
+                if (g_row_ok[r]) { float r0 = -1000.f + 1000.f * r, c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
+        if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side;
+        return over * over * 4.f + 0.05f * side * side;   /* either wall along the zone */
+    }
     return over * over + side * side;
 }
 /* A wall trap shoots straight out from its wall: behind a zigzag row's barricades (the row starts at
