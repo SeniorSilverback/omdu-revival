@@ -1666,6 +1666,7 @@ static int bot_skill(void)
     return skill;
 }
 static void bot_place_trap(int i, void *bot, void *pawn);
+static void build_dump(int wave);
 static void bot_place_guardian(int i, void *bot);
 static int bot_fight(int i, void *bot, void *pawn);
 static int g_bot_on_break = -1;
@@ -1750,6 +1751,7 @@ static void bots_check(void)
         }
         logf_("bots: status (port %s): wave %d, break %d, %d bots (%d set up), %d minions in the lanes, rifts %d",
               g_sab_file[0] ? strrchr(g_sab_file, '_') ? strrchr(g_sab_file, '_') + 1 : "?" : "-", wave, on_break, nb, ready, minions, g_nrifts);
+        build_dump(wave);
     }
     for (int i = 0; i < 8; i++)
     {
@@ -3724,6 +3726,46 @@ static int spot_free(vec3 c)
 /* The floor map for working out the ways in offline (omdu_floormap_<map>.txt next to the walked
    spots): every 250 over the walked area, the game's answer for a barricade there and whether it is on
    its walkable floor. Written once per map and server run, at the first trap a bot places. */
+/* What has been built on this map (omdu_build_<map>_<port>.txt): every placed trap of the common
+   kinds with its spot and team, rewritten as the match goes on. A player's own funnel and maze show
+   the bots how it's done (the user: "I blocked off an area to funnel them"). */
+static void build_dump(int wave)
+{
+    static int last = -1;
+    if (wave == last) return;
+    last = wave;
+    spotfile_name();
+    if (!g_spotfile[0]) return;
+    char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_spotfile);
+    char *b = strstr(fn, "omdu_botspots_"); if (!b) return;
+    char map[96]; snprintf(map, sizeof map, "%s", b + 14); char *dot = strrchr(map, '.'); if (dot) *dot = 0;
+    const char *port = g_sab_file[0] && strrchr(g_sab_file, '_') ? strrchr(g_sab_file, '_') + 1 : "x";
+    char pt[16]; snprintf(pt, sizeof pt, "%s", port); dot = strrchr(pt, '.'); if (dot) *dot = 0;
+    snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_%s.txt", map, pt);
+    FILE *f = fopen(fn, "w");
+    if (!f) return;
+    static const wchar_t *kinds[] = { L"RTrapBarricade", L"RTrapBarricadeGreatWall", L"RTrapSpikes", L"RTrapTar", L"RTrapBrimstone",
+                                      L"RTrapArrowWall", L"RTrapWallBlades", L"RTrapBallistaCeiling", L"RTrapGrinder", L"RTrapSpikeWall",
+                                      L"RTrapAcidSprayer", L"RTrapNapthaSprayer", L"RTrapTeslaCoil", L"RTrapFloorScorcher", L"RTrapFlip" };
+    int off_loc = -1, n = 0;
+    fprintf(f, "# wave %d, the bots' team here %d\n", wave, g_kz_team);
+    for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++)
+        for (int i = 0, miss = 0; i < 400 && miss < 40; i++)
+        {
+            wchar_t nm[64]; swprintf(nm, 64, L"%ls_%d", kinds[k], i);
+            void *t = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (!t) { miss++; continue; }
+            miss = 0;
+            if (off_loc < 0) off_loc = find_prop(t, L"Location");
+            if (off_loc < 0) break;
+            vec3 l = *(vec3 *)((uint8_t *)t + off_loc);
+            if (l.x == 0.f && l.y == 0.f) continue;   /* a template or not placed */
+            fprintf(f, "%ls %.0f %.0f %.0f %d\n", kinds[k] + 5, l.x, l.y, l.z, call_int(t, L"GetTeamNum", 0, 0) & 0xff);
+            n++;
+        }
+    fclose(f);
+    logf_("build: %d traps written to %s", n, fn);
+}
 static void floormap_dump(void)
 {
     static int done;
@@ -3746,6 +3788,24 @@ static void floormap_dump(void)
     LARGE_INTEGER f0, t0, t1; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
     fprintf(f, "# x y zguess | snapped x y z (0 0 0: off the walkable floor) | barricade code at zguess-40 | at snapped z-40\n");
     for (int i = 0; i < g_nrifts; i++) fprintf(f, "# %s %.0f %.0f %.0f\n", g_rift_wc[i] ? "warcamp" : "rift", g_rift_loc[i][0], g_rift_loc[i][1], g_rift_loc[i][2]);
+    /* our team's guardian spots and the wall and ceiling trap grids (what a route passes counts) */
+    {
+        int off_loc = -1, off_team = -1;
+        for (int z = 0; z < 48; z++)
+        {
+            wchar_t nm[32]; swprintf(nm, 32, L"RGuardianZone_%d", z);
+            void *zone = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (!zone) continue;
+            if (off_loc < 0) { off_loc = find_prop(zone, L"Location"); off_team = find_prop(zone, L"GuardianTeam"); }
+            if (off_loc < 0) break;
+            vec3 zp = *(vec3 *)((uint8_t *)zone + off_loc);
+            fprintf(f, "# guardian %.0f %.0f %.0f %d\n", zp.x, zp.y, zp.z, off_team >= 0 ? *(int32_t *)((uint8_t *)zone + off_team) : -1);
+        }
+        fprintf(f, "# team %d\n", g_kz_team);
+        load_grids();
+        for (int sf = 0; sf < 3; sf++) for (int g = 0; g < g_ngrids[sf]; g++)
+            fprintf(f, "# grid %d %.0f %.0f %.0f\n", sf, g_grids[sf][g].loc.x, g_grids[sf][g].loc.y, g_grids[sf][g].loc.z);
+    }
     int n = 0;
     for (float y = y0; y <= y1; y += step)
         for (float x = x0; x <= x1; x += step)
