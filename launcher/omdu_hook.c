@@ -1134,6 +1134,46 @@ static void list_fields(void *obj, const char *why)
    UseableFired -> Use_<item>, TotemSpawned -> Spawn_<totem>, MobDisabled -> Disable_<by>,
    Unchained start/end -> UnchainedSeconds, RiftPointSaved -> RiftPointsSaved.
    The first few of each are logged in full (actor, data, owner). */
+/* ---- Movement abilities (Gabby's blink failed mid-fight, "teleports in place"): for each hero
+ * ability fired, where its hero is for the next 1.5 s, logged once: the furthest it got from the
+ * start and where it ended. Moved then back = pulled back (the server disagreed); never moved = the
+ * move itself didn't happen. */
+typedef struct { float x, y, z; } mv3_t;
+static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; } g_mw[4];
+static int g_mw_logged;
+static void move_watch_start(void *item, const char *what)
+{
+    if (g_mw_logged >= 60 || !item) return;
+    int oi = find_prop(item, L"Instigator");
+    void *pawn = oi > 0 ? *(void **)((uint8_t *)item + oi) : 0;
+    if (!pawn || !looks_like_object((uint64_t)(uintptr_t)pawn)) return;
+    int ol = find_prop(pawn, L"Location");
+    if (ol <= 0) return;
+    for (int i = 0; i < 4; i++)
+        if (!g_mw[i].pawn)
+        {
+            g_mw[i].pawn = pawn; g_mw[i].off_loc = ol; g_mw[i].start = *(mv3_t *)((uint8_t *)pawn + ol);
+            g_mw[i].maxd = 0; g_mw[i].t0 = GetTickCount64(); snprintf(g_mw[i].what, sizeof g_mw[i].what, "%s", what);
+            return;
+        }
+}
+static void move_watch_check(void)
+{
+    ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 4; i++)
+    {
+        if (!g_mw[i].pawn) continue;
+        mv3_t a = *(mv3_t *)((uint8_t *)g_mw[i].pawn + g_mw[i].off_loc);
+        float dx = a.x - g_mw[i].start.x, dy = a.y - g_mw[i].start.y, d = sqrtf(dx * dx + dy * dy);
+        if (d > g_mw[i].maxd) g_mw[i].maxd = d;
+        if (now - g_mw[i].t0 >= 1500)
+        {
+            if (g_mw[i].maxd > 150.f || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress"))
+                if (g_mw_logged++ < 60) logf_("move: %s, furthest %.0f from the start, ended %.0f from it", g_mw[i].what, g_mw[i].maxd, d);
+            g_mw[i].pawn = 0;
+        }
+    }
+}
 static void on_game_event(uint8_t id, void *actor, void *data)
 {
     static int logged[256];
@@ -1235,6 +1275,7 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     case ESN_USEABLE_FIRED:
         snprintf(k, sizeof k, "Use_%s", what); stat_count(pri, k, 1);
         if (strncmp(what, "RItemTrap", 9) && strncmp(what, "Weapon_", 7)) burst_use(pri, what);   /* abilities */
+        if (strncmp(what, "RItemTrap", 9) && strncmp(what, "Weapon_", 7)) move_watch_start(actor, what);
         if (is_data) { snprintf(k, sizeof k, "Use_%s_m%d", what, ((uint8_t *)data)[0x70]); stat_count(pri, k, 1); }   /* FireMode at 0x70 */
         break;
     case ESN_TOTEM_SPAWNED: snprintf(k, sizeof k, "Spawn_%s", what); stat_count(pri, k, 1); break;
@@ -5286,6 +5327,7 @@ static engine_tick_fn_t g_tick_tramp;
 static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
+    move_watch_check();
     par_check();
     bots_check();
     bots_aim();
