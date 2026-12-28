@@ -1489,6 +1489,10 @@ static int fn_parm_off(void *fn, const wchar_t *name)
 
 /* Rifts on the map: which are warcamps (where waves come from) and which is the team's rift. */
 static int read_bool(void *obj, const wchar_t *name);
+/* The game's mercenary bosses (the iMages, Humanimage and the like, sent in by waves) are
+   RBotControllers too, flagged BossBot. They are not our test bots: setting them up as ours (hero
+   behaviours, coin, traps) crashed the game a few seconds after they spawned. */
+static int is_boss_bot(void *bot) { return bot && read_bool(bot, L"BossBot") == 1; }
 static void *g_rifts[16]; static int g_nrifts = -1, g_rift_wc[16]; static float g_rift_loc[16][3];
 static void scan_rifts(void)
 {
@@ -1771,6 +1775,7 @@ static void bots_check(void)
             {
                 wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
                 void *b2 = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+                if (is_boss_bot(b2)) continue;
                 int o = b2 ? find_prop(b2, L"PlayerReplicationInfo") : -1;
                 void *pri = o > 0 ? *(void **)((uint8_t *)b2 + o) : 0;
                 if (!pri) continue;
@@ -1809,7 +1814,7 @@ static void bots_check(void)
         {
             wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
             void *b2 = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-            if (!b2) continue;
+            if (!b2 || is_boss_bot(b2)) continue;
             nb++;
             void *pw = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)b2 + g_off_ctrl_pawn) : 0;
             if (pw && g_bot_done[i] == pw) ready++;
@@ -1823,6 +1828,7 @@ static void bots_check(void)
         wchar_t nm[32]; swprintf(nm, 32, L"RBotController_%d", i);
         void *bot = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
         if (!bot) continue;
+        if (is_boss_bot(bot)) { static int told; if (!told++) logf_("bots: %ls is one of the game's mercenary bosses, left alone", nm); continue; }
         if (round_coin) { bot_give_coin(bot, round_coin); logf_("bots: %ls gets %d coin (round %d)", nm, round_coin, wave + 1); }
         if (g_off_ctrl_pawn < 0) g_off_ctrl_pawn = find_prop(bot, L"Pawn");
         void *pawn = g_off_ctrl_pawn > 0 ? *(void **)((uint8_t *)bot + g_off_ctrl_pawn) : 0;
