@@ -3259,8 +3259,10 @@ static float grid_dist2(vec3 g)
         if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
             for (int r = 0; r < ZZ_ROWS; r++)
                 if (g_row_ok[r]) { float r0 = -1000.f + 1000.f * r, c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
-        if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side;
-        return over * over * 4.f + 0.05f * side * side;   /* either wall along the zone */
+        /* and the nearer the maze's entrance the better: the traps start on the minions sooner */
+        float early = (along + 3000.f) * 400.f;
+        if (have) return bestc * bestc * 4.f + over * over * 4.f + 0.05f * side * side + early;
+        return over * over * 4.f + 0.05f * side * side + early;   /* either wall along the zone */
     }
     return over * over + side * side;
 }
