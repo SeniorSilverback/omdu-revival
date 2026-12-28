@@ -168,6 +168,8 @@ public static class Dedicated
         // Watch the logs for the end of the match; give up after DedicatedMaxMinutes. Sabotage's two
         // servers end together; the second gets up to 20 s after the first.
         var end = DateTime.UtcNow.AddMinutes(Math.Max(5, ServerConfig.Current.DedicatedMaxMinutes));
+        if (m.AutoTest) end = DateTime.UtcNow.AddMinutes(45);   /* a bot-only match that hangs doesn't hold the batch for hours */
+        DateTime nextNote = DateTime.UtcNow.AddMinutes(2);
         DateTime? firstDone = null;
         while (!m.Over && DateTime.UtcNow < end)
         {
@@ -178,6 +180,15 @@ public static class Dedicated
                 if (MatchLog.HasEndStats(text)) { s.Result = MatchLog.Parse(text); firstDone ??= DateTime.UtcNow; }
             }
             if (m.Servers.All(s => s.Result != null)) break;
+            if (m.AutoTest && DateTime.UtcNow >= nextNote)
+            {
+                nextNote = DateTime.UtcNow.AddMinutes(2);
+                foreach (Srv s in m.Servers)
+                {
+                    var wv = System.Text.RegularExpressions.Regex.Matches(ReadLog(s.LogPath), @"WaveCount = (\d+)");
+                    Log.Info($"Autotest: {s.Name} running" + (wv.Count > 0 ? $", wave {wv[^1].Groups[1].Value}" : ""));
+                }
+            }
             if (firstDone != null && DateTime.UtcNow - firstDone > TimeSpan.FromSeconds(20)) break;
             if (firstDone == null && m.Servers.Any(s => s.Proc.HasExited)) break;
             if (!m.AutoTest && m.Open.IsEmpty) { Log.Info($"Lobby {m.LobbyId}: every player has left; closing the match server(s)"); break; }
@@ -378,6 +389,31 @@ public static class Dedicated
             Release(ports);
             foreach (Lobby.Member x in members) GameLaunch.Ended(x.JoinKey, "unknown");
         });
+    }
+
+    // Autotest straight from the server window: a lobby of one (the first account, its first owned hero
+    // and deck; the bots take their tiers and guardians from it), nobody sent in.
+    public static string AutoTestDirect(GameMap map, int runs)
+    {
+        Accounts.Account a = Accounts.All().FirstOrDefault();
+        if (a == null) return "no account on this server yet";
+        var l = new Lobby { Id = (ulong)(900000 + Environment.TickCount % 90000), GameType = eGameType.DirectSabotage, MapId = map.MapID };
+        var mem = new Lobby.Member { Account = a, MemberId = 1, JoinKey = 424242, Team = 1, HeroSelected = true, Ready = true };
+        Accounts.With(a, () =>
+        {
+            mem.HeroGuid = Progression.Heroes.Values.Select(h => h.Guid).FirstOrDefault(g => PlayerState.Current.Owned.ContainsKey(g));
+            mem.DeckId = Decks.FirstId();
+            return 0;
+        });
+        if (mem.HeroGuid == 0) return "the first account owns no hero";
+        lock (l.Members) l.Members.Add(mem);
+        string e = Reserve(l, out List<int> ports);
+        if (e != null) return e;
+        e = GameLaunch.Prepare(l);
+        if (e != null) { Release(ports); return e; }
+        Log.Info($"Autotest: {runs} run(s) on {map.MapName} from the server window");
+        StartAutoTest(l, new List<Lobby.Member>(), map.MapName, ports, runs);
+        return null;
     }
 
     // A player's launcher says their game has closed. Returns false when the key is not from a

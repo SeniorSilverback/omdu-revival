@@ -6,6 +6,7 @@
 // <who> is an account number or name. A banned account is refused at login (and kicked now);
 // a banned IP can't connect.
 using System;
+using NetworkProtocols;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -117,7 +118,20 @@ public static class Admin
             case "autotest":
             {
                 if (w.Length > 1 && w[1].Equals("stop", StringComparison.OrdinalIgnoreCase)) { Dedicated.AutoTestStop = true; Dedicated.AutoTestRuns = 0; return new() { "Autotest: stops after the current run." }; }
-                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int runs) || runs < 1 || runs > 50) return new() { "Use: autotest <runs 1-50> (or autotest stop)" };
+                if (!int.TryParse(w.Length > 1 ? w[1] : "", out int runs) || runs < 1 || runs > 50) return new() { "Use: autotest <runs 1-50> [Sabotage map, e.g. BanquetHall] (or autotest stop)" };
+                if (w.Length > 2)
+                {
+                    // straight from here: a Sabotage match on that map, the first account's loadout for the bots
+                    if (!ServerConfig.Current.DedicatedMatches || !ServerConfig.Current.DedicatedSabotage) return new() { "Autotest needs match servers: set DedicatedMatches and DedicatedSabotage in config.json." };
+                    if (GameLaunch.TestBots + GameLaunch.TestBotsTheirs == 0) return new() { "Set the bots first: bots <team 1> <team 2> [difficulty]." };
+                    string want = string.Join("", w[2..]).Replace(" ", "");
+                    GameMap map = GameData.Maps.FirstOrDefault(x => GameData.IsSabotageMap(x.MapID) &&
+                        (x.MapName.Equals(want, StringComparison.OrdinalIgnoreCase) || x.MapName.Equals("PvE_" + want, StringComparison.OrdinalIgnoreCase)));
+                    if (map == null) return new() { $"No Sabotage map \"{want}\" (try BanquetHall, Baths, Sewers, Gap ...)." };
+                    string err = Dedicated.AutoTestDirect(map, runs);
+                    if (err != null) return new() { "Autotest: " + err };
+                    return new() { $"Autotest: {runs} bot-only match(es) on {map.MapName}, starting now. Each run's result shows here; logs in server\\logs\\autotest." };
+                }
                 if (!ServerConfig.Current.DedicatedMatches) return new() { "Autotest needs match servers: set DedicatedMatches (and DedicatedSabotage for Sabotage) in config.json." };
                 if (GameLaunch.TestBots + GameLaunch.TestBotsTheirs == 0) return new() { "Set the bots first: bots <team 1> <team 2> [difficulty]." };
                 Dedicated.AutoTestRuns = runs;
