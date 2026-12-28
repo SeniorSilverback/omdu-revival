@@ -2870,12 +2870,13 @@ static int nav_init(void)
     if (!g_nav_hvp || g_nav_hs < 0 || g_nav_he < 0 || g_nav_hd < 0 || g_nav_hr < 0) { g_nav_hvp = 0; logf_("funnel: no path checks found"); }
     return g_nav_hvp != 0;
 }
-static int nav_path(vec3 a, vec3 b, float *dist)
+/* HasValidPath's Distance goes in, not out (execHasValidPath passes it by value to the path query):
+   a path no longer than that, it seems (0 answered no to everything). */
+static int nav_path(vec3 a, vec3 b, float maxd)
 {
     uint8_t q[128] = {0};
-    *(vec3 *)(q + g_nav_hs) = a; *(vec3 *)(q + g_nav_he) = b;
+    *(vec3 *)(q + g_nav_hs) = a; *(vec3 *)(q + g_nav_he) = b; *(float *)(q + g_nav_hd) = maxd;
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_nav_obj, g_nav_hvp, q, 0);
-    *dist = *(float *)(q + g_nav_hd);
     return (q[g_nav_hr] & 1) != 0;
 }
 static int nav_snap(vec3 p, vec3 *out)
@@ -3031,16 +3032,29 @@ static void funnel_plan(void)
         g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0;
         if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.5f && fabsf(s.y - p.y) <= step * 0.5f && fabsf(s.z - p.z) < 700.f) { g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++; }
     }
+    /* what Distance does: a few answers for two neighbouring cells and for far apart ones */
+    {
+        int a = -1, far_ = -1;
+        for (int c = 0; c + 1 < g_fn_n && a < 0; c++) if (g_fn_ok[c] && g_fn_ok[c + 1] && (c + 1) % g_fn_w) a = c;
+        for (int c = g_fn_n - 1; c >= 0 && far_ < 0; c--) if (g_fn_ok[c]) far_ = c;
+        if (a >= 0 && far_ >= 0)
+        {
+            const float ds[5] = { 0.f, 400.f, step * 1.6f, 50000.f, 1e7f };
+            char buf[200]; int n = 0;
+            for (int k = 0; k < 5; k++) n += snprintf(buf + n, sizeof buf - n, " %.0f: %d/%d", ds[k], nav_path(g_fn_pos[a], g_fn_pos[a + 1], ds[k]), nav_path(g_fn_pos[a], g_fn_pos[far_], ds[k]));
+            logf_("funnel: path check answers (limit: neighbours/far apart)%s", buf);
+        }
+    }
     for (int c = 0; c < g_fn_n; c++)
     {
         if (!g_fn_ok[c]) continue;
         int x = c % g_fn_w, y = c / g_fn_w;
-        float d;
-        if (x + 1 < g_fn_w && g_fn_ok[c + 1]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + 1], &d) && d < step * 1.6f) { g_fn_edge[c] |= 1; ned++; } }
-        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + g_fn_w], &d) && d < step * 1.6f) { g_fn_edge[c] |= 2; ned++; } }
+        if (x + 1 < g_fn_w && g_fn_ok[c + 1]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + 1], step * 1.6f)) { g_fn_edge[c] |= 1; ned++; } }
+        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + g_fn_w], step * 1.6f)) { g_fn_edge[c] |= 2; ned++; } }
     }
     QueryPerformanceCounter(&t1);
     logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links (%d path checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
+    if (ned < nok / 2) { logf_("funnel: too few links to trust the floor grid: not used"); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
@@ -3178,8 +3192,8 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         /* closed: do the ways in still reach the rift? */
         for (int g = 0; g < g_fn_ng; g++)
         {
-            float d; int okp = nav_path(g_fn_pos[g_fn_start[g]], g_fn_pos[g_fn_rift], &d);
-            logf_("funnel: cut %d done: way in %d %s (%.0f)", k, g, okp ? "still reaches the rift" : "CAN'T REACH THE RIFT", d);
+            int okp = nav_path(g_fn_pos[g_fn_start[g]], g_fn_pos[g_fn_rift], 1e7f);
+            logf_("funnel: cut %d done: way in %d %s", k, g, okp ? "still reaches the rift" : "CAN'T REACH THE RIFT");
         }
     }
     return 0;
