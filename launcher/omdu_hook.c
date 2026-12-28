@@ -1667,6 +1667,7 @@ static int bot_skill(void)
 }
 static void bot_place_trap(int i, void *bot, void *pawn);
 static void build_dump(int wave);
+static void lane_seen(int l, void *lane, int wave);
 static void bot_place_guardian(int i, void *bot);
 static int bot_fight(int i, void *bot, void *pawn);
 static int g_bot_on_break = -1;
@@ -1739,6 +1740,7 @@ static void bots_check(void)
             void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
             int om = lane ? find_prop(lane, L"Minions") : -1;
             if (om > 0) minions += ((TArray *)((uint8_t *)lane + om))->num;
+            if (om > 0 && ((TArray *)((uint8_t *)lane + om))->num > 0) lane_seen(l, lane, wave);
         }
         for (int i = 0; i < 8; i++)
         {
@@ -3729,6 +3731,48 @@ static int spot_free(vec3 c)
 /* What has been built on this map (omdu_build_<map>_<port>.txt): every placed trap of the common
    kinds with its spot and team, rewritten as the match goes on. A player's own funnel and maze show
    the bots how it's done (the user: "I blocked off an area to funnel them"). */
+/* Which way in sends minions from which wave (omdu_lanes_<map>.txt, the earliest wave kept): the
+   doors open one after another (Banquet Hall's second door later), and the bots build for the open
+   ones first (the user: "prioritize what gates go down first and from where the enemy spawns"). */
+static void lane_seen(int l, void *lane, int wave)
+{
+    static int first[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, loaded;
+    spotfile_name();
+    if (!g_spotfile[0] || l < 0 || l >= 16) return;
+    char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_spotfile);
+    char *b = strstr(fn, "omdu_botspots_"); if (!b) return;
+    char map[96]; snprintf(map, sizeof map, "%s", b + 14);
+    snprintf(b, sizeof fn - (b - fn), "omdu_lanes_%s", map);
+    float lx[16] = {0}, ly[16] = {0};
+    if (!loaded)
+    {
+        loaded = 1;
+        FILE *f = fopen(fn, "r");
+        if (f) { int ll, w; float x, y; while (fscanf(f, "lane %d wave %d from %f %f\n", &ll, &w, &x, &y) == 4) if (ll >= 0 && ll < 16 && (first[ll] < 0 || w < first[ll])) first[ll] = w; fclose(f); }
+    }
+    if (first[l] >= 0 && first[l] <= wave) return;
+    first[l] = wave;
+    /* where the lane comes in: its path end away from our rift */
+    for (int k = 0; k < 16; k++)
+    {
+        wchar_t ln[24]; swprintf(ln, 24, L"RLane_%d", k);
+        void *ln_o = k == l ? lane : ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
+        int on = ln_o ? find_prop(ln_o, L"PathNodes") : -1;
+        if (on < 0) continue;
+        TArray *a = (TArray *)((uint8_t *)ln_o + on);
+        if (a->num < 1 || !a->data) continue;
+        void *n0 = ((void **)a->data)[0], *n1 = ((void **)a->data)[a->num - 1];
+        int ol = n0 ? find_prop(n0, L"Location") : -1;
+        if (ol < 0 || !n1) continue;
+        vec3 p0 = *(vec3 *)((uint8_t *)n0 + ol), p1 = *(vec3 *)((uint8_t *)n1 + ol);
+        float *r = g_kz_rift >= 0 ? g_rift_loc[g_kz_rift] : 0;
+        int far1 = r && (p1.x - r[0]) * (p1.x - r[0]) + (p1.y - r[1]) * (p1.y - r[1]) > (p0.x - r[0]) * (p0.x - r[0]) + (p0.y - r[1]) * (p0.y - r[1]);
+        lx[k] = far1 ? p1.x : p0.x; ly[k] = far1 ? p1.y : p0.y;
+    }
+    FILE *f = fopen(fn, "w");
+    if (f) { for (int k = 0; k < 16; k++) if (first[k] >= 0) fprintf(f, "lane %d wave %d from %.0f %.0f\n", k, first[k], lx[k], ly[k]); fclose(f); }
+    logf_("route: lane %d (from %.0f %.0f) has minions from wave %d", l, lx[l], ly[l], wave);
+}
 static void build_dump(int wave)
 {
     static int last = -1;
