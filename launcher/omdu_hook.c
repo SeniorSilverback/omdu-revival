@@ -3474,7 +3474,12 @@ static vec3 g_cut_pos[FN_MAXCUT][16]; static int g_cut_np[FN_MAXCUT];   /* where
 static int cut_due(int k)
 {
     int w = g_bot_last_wave < 0 ? 0 : g_bot_last_wave;
-    if (!g_cuts[k].partial) return w >= g_fn_cut_wave;
+    /* The funnel's blocks go down first, before any maze wall: the game refuses a barricade that
+       closes the last way to the rift, and with a maze wall already standing that refused one was the
+       block's last piece (a gap left in the block). Built first, a refused piece is a maze wall's, and
+       a gap in a maze wall costs little. A block is a few barricades, so round 1's coin isn't all gone. */
+    if (!g_cuts[k].partial) return 1;
+    for (int q = 0; q < g_ncuts; q++) if (!g_cuts[q].partial && g_cut_state[q] != 2) return 0;
     int j = 0; for (int q = 0; q < k; q++) if (g_cuts[q].partial) j++;
     return j <= w;
 }
