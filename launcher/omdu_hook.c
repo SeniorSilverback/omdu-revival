@@ -3559,7 +3559,7 @@ static int spot_free(vec3 c);
    and a line starts flush with its wall: after the first barricade one more is tried towards the wall,
    so no half-block strip is left where no trap fits (the user). */
 static vec3 g_cut_s[FN_MAXCUT]; static float g_cut_ux[FN_MAXCUT], g_cut_uy[FN_MAXCUT], g_cut_len[FN_MAXCUT], g_cut_t[FN_MAXCUT];
-static int g_cut_back[FN_MAXCUT]; static float g_cut_first[FN_MAXCUT];
+static int g_cut_back[FN_MAXCUT]; static float g_cut_first[FN_MAXCUT]; static ULONGLONG g_cut_wait[FN_MAXCUT];
 static vec3 g_cut_pos[FN_MAXCUT][16]; static int g_cut_np[FN_MAXCUT];   /* where each barricade really went (to patch holes) */
 /* When a cut or wall is due, so round 1's coin isn't all barricades (the user): the funnel's cuts
    from the round before the second door opens (round 2 if that's not known yet), the maze walls one
@@ -3573,6 +3573,9 @@ static int cut_due(int k)
        a gap in a maze wall costs little. A block is a few barricades, so round 1's coin isn't all gone. */
     if (!g_cuts[k].partial) return 1;
     for (int q = 0; q < g_ncuts; q++) if (!g_cuts[q].partial && g_cut_state[q] != 2) return 0;
+    /* a maze wall goes up in a build break only: mid-fight the minions and heroes standing on its line
+       push a barricade sideways (the game won't place on them) and the wall gets a gap (autotest) */
+    if (g_bot_on_break != 1 && g_cut_state[k] == 0) return 0;
     int j = 0; for (int q = 0; q < k; q++) if (g_cuts[q].partial) j++;
     return j <= w;
 }
@@ -3584,7 +3587,10 @@ static vec3 g_decoy_pos[FN_MAXCUT][2]; static int g_decoy_n[FN_MAXCUT], g_decoy_
 static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int k, float t, float *tact, vec3 *where)
 {
     static const float sl[5] = { 0.f, 128.f, -128.f, 256.f, -256.f };
-    for (int i = 0; i < 5; i++)
+    /* the first one may slide to fit the opening; the rest go right next to the last (a 256 slide
+       lands on the next 512 step and leaves a half-block gap the minions walk through) */
+    int nsl = g_cut_np[k] > 0 ? 3 : 5;
+    for (int i = 0; i < nsl; i++)
     {
         vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * (t + sl[i]); c.y += g_cut_uy[k] * (t + sl[i]);
         uint8_t pp[96] = {0};
@@ -3725,8 +3731,17 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         {
             float t = g_cut_t[k];
             void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, t, &tact, where);
+            ULONGLONG nw = GetTickCount64();
+            if (!bar && g_cut_np[k] > 0 && t <= g_cut_len[k] && (!g_cut_wait[k] || nw < g_cut_wait[k]))
+            {
+                /* inside the line and refused for something in the way (a hero, a minion): try again
+                   on later passes before calling it a gap */
+                vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * t; c.y += g_cut_uy[k] * t;
+                if (spot_code(g_barr_tmpl, c) == 8) { if (!g_cut_wait[k]) g_cut_wait[k] = nw + 20000; return 0; }
+            }
             if (bar)
             {
+                g_cut_wait[k] = 0;
                 if (g_cut_np[k] < 16) g_cut_pos[k][g_cut_np[k]++] = *where;
                 if (!g_cut_back[k]) { g_cut_back[k] = 1; g_cut_first[k] = tact; }
                 g_cut_t[k] = tact + 512.f;
