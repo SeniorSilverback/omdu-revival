@@ -2884,7 +2884,15 @@ static int nav_clear(vec3 a, vec3 b)
     uint8_t q[128] = {0};
     a.z += g_nav_fz; b.z += g_nav_fz;   /* about waist high: over kerbs, under walls */
     *(vec3 *)(q + g_nav_fe) = b; *(vec3 *)(q + g_nav_fs) = a;
+    /* called this way, execFastTrace takes TraceStart as left out and starts at the actor's own
+       Location (seen in the game's code: every trace started at the manager, so all hit). The
+       manager is a bookkeeping actor that never moves: its Location is set to the start for the
+       call and put back after. */
+    static int o_loc = -2; if (o_loc == -2) o_loc = find_prop(g_nav_obj, L"Location");
+    vec3 keep = {0};
+    if (o_loc >= 0) { keep = *(vec3 *)((uint8_t *)g_nav_obj + o_loc); *(vec3 *)((uint8_t *)g_nav_obj + o_loc) = a; }
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(g_nav_obj, g_nav_ft, q, 0);
+    if (o_loc >= 0) *(vec3 *)((uint8_t *)g_nav_obj + o_loc) = keep;
     return (q[g_nav_fr] & 1) != 0;
 }
 /* HasValidPath's Distance goes in, not out (execHasValidPath passes it by value to the path query):
@@ -3120,6 +3128,9 @@ static void funnel_plan(void)
        rift), 1000+ longer; among nearly as good ones the fewest barricades, then the one nearest its
        way in's start (closing a branch where it leaves, so minions don't walk in and turn back) */
     int bars = 0;
+    /* without working wall traces the grid can't see thin walls: a cut planned on it could close a
+       way in for real. Then no cuts (the grid still finds where the ways in meet). */
+    if (!g_nav_fuse) { logf_("funnel: no wall traces: no cuts"); bars = 99; }
     for (int round = 0; round < FN_MAXCUT && bars < 18; round++)
     {
         static int seg[16], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[12]; float bestm = m + 1000.f, bestd = 1e30f;
