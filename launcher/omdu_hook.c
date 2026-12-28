@@ -2955,8 +2955,9 @@ static unsigned char g_fn_ok[FN_MAX], g_fn_edge[FN_MAX], g_fn_blk[FN_MAX]; stati
 static float g_fn_dr[FN_MAX], g_fn_dg[4][FN_MAX];
 static int g_fn_pr[FN_MAX], g_fn_start[4], g_fn_ng, g_fn_rift = -1;
 static unsigned char g_fn_common[FN_MAX];
-#define FN_MAXCUT 6
-static struct { int n, horiz; int cell[16]; } g_cuts[FN_MAXCUT];
+#define FN_MAXCUT 16
+static struct { int n, horiz, partial; int cell[24]; } g_cuts[FN_MAXCUT];   /* partial: a wall from one side (cell[0] at the wall) */
+static int g_fm_path[400], g_fm_n;   /* the shared route through the kill zone (after the funnel and its walls) */
 static int g_ncuts, g_cut_state[FN_MAXCUT], g_cut_next[FN_MAXCUT], g_cut_nb[FN_MAXCUT];
 static vec3 g_cut_bar[FN_MAXCUT][14];
 static int g_funnel;   /* cuts chosen: the minions will walk where the grid says, not where they did */
@@ -3232,6 +3233,71 @@ static void funnel_plan(void)
     }
     m = fn_eval();
     for (int g = 0; g < g_fn_ng; g++) logf_("funnel: door %d walks %.0f to the rift, the last %.0f shared", g, g_fn_dr[g_fn_start[g]], m);
+    /* The kill zone's maze where the halls are too wide for zigzag rows (Banquet Hall): walls of
+       barricades from one side partway across, leaving a gap, so the shared route turns round them
+       (the user's U-turns). On the first stretch of the shared route (up to 9000 of walk, not within
+       1500 of the rift); each wall 3+ barricades and 500+ more walk a barricade; up to 20. */
+    {
+        int mb = 0;
+        for (int round = 0; round < 10 && mb < 20 && g_ncuts < FN_MAXCUT; round++)
+        {
+            float m0 = fn_eval();
+            int mc = -1; for (int c = 0; c < g_fn_n; c++) if (g_fn_common[c] && !g_fn_blk[c] && (mc < 0 || g_fn_dr[c] > g_fn_dr[mc])) mc = c;
+            if (mc < 0) break;
+            static int st[FN_MAX]; int ns = 0;
+            for (int c = mc; c >= 0 && ns < FN_MAX && g_fn_dr[mc] - g_fn_dr[c] <= 9000.f; c = g_fn_pr[c]) if (!fn_near_end(c)) st[ns++] = c;
+            float best = 0; int bn = 0, bh = 0, bseg[24];
+            static unsigned char tried[FN_MAX][2]; memset(tried, 0, sizeof tried[0] * g_fn_n);
+            for (int k = 0; k < ns; k++)
+            {
+                int c = st[k];
+                for (int h = 0; h < 2; h++)
+                {
+                    if (tried[c][h]) continue;
+                    /* the whole run of floor across the route here */
+                    int run[64], n = 0, a = c, dp = h ? 0 : 2, dn = h ? 1 : 3;
+                    for (int z = 0; z < 40; z++) { int v = fn_nb(a, dn); if (v < 0 || g_fn_blk[v]) break; a = v; }
+                    for (int v = a; v >= 0 && n < 64 && !g_fn_blk[v]; v = fn_nb(v, dp)) run[n++] = v;
+                    int pos = -1; for (int q = 0; q < n; q++) { tried[run[q]][h] = 1; if (run[q] == c) pos = q; }
+                    if (pos < 0 || n < 9) continue;
+                    for (int side = 0; side < 2; side++)
+                        for (int len = 6; len <= n - 3 && len * g_fn_step <= 3500.f; len += 2)
+                        {
+                            int s0 = side ? n - len : 0;
+                            if (pos < s0 || pos >= s0 + len) continue;
+                            int bad = 0; for (int q = s0; q < s0 + len; q++) if (g_fn_code[run[q]] != 0) bad = 1;
+                            if (bad) continue;
+                            int nb_ = fn_bars(len);
+                            if (mb + nb_ > 20) break;
+                            for (int q = s0; q < s0 + len; q++) g_fn_blk[run[q]] = 1;
+                            float m2 = fn_eval();
+                            for (int q = s0; q < s0 + len; q++) g_fn_blk[run[q]] = 0;
+                            if (m2 < 0) continue;
+                            float gain = (m2 - m0) / nb_;
+                            if (gain > best)
+                            {
+                                best = gain; bn = len; bh = h;
+                                for (int q = 0; q < len; q++) bseg[q] = side ? run[n - 1 - q] : run[q];   /* from the wall out */
+                            }
+                        }
+                }
+            }
+            fn_eval();
+            if (best < 500.f || !bn) break;
+            for (int q = 0; q < bn; q++) g_fn_blk[bseg[q]] = 1;
+            g_cuts[g_ncuts].n = bn; g_cuts[g_ncuts].horiz = bh; g_cuts[g_ncuts].partial = 1; memcpy(g_cuts[g_ncuts].cell, bseg, sizeof(int) * bn);
+            float m2 = fn_eval();
+            logf_("funnel: maze wall %d: %d barricades from %.0f %.0f to %.0f %.0f: the shared walk %.0f (+%.0f a barricade)", g_ncuts, fn_bars(bn),
+                  g_fn_pos[bseg[0]].x, g_fn_pos[bseg[0]].y, g_fn_pos[bseg[bn - 1]].x, g_fn_pos[bseg[bn - 1]].y, m2, best);
+            g_ncuts++; mb += fn_bars(bn);
+        }
+        /* the route through it, for the floor and wall traps */
+        float mm = fn_eval();
+        int mc = -1; for (int c = 0; c < g_fn_n; c++) if (g_fn_common[c] && !g_fn_blk[c] && (mc < 0 || g_fn_dr[c] > g_fn_dr[mc])) mc = c;
+        g_fm_n = 0;
+        for (int c = mc; c >= 0 && g_fm_n < 400 && g_fn_dr[mc] - g_fn_dr[c] <= 12000.f; c = g_fn_pr[c]) if (!fn_near_end(c)) g_fm_path[g_fm_n++] = c;
+        logf_("funnel: the kill zone's route: %d points, the shared walk %.0f", g_fm_n, mm);
+    }
     /* the plan next to the floor map, for drawing it offline (omdu_funnelplan_<map>.txt) */
     spotfile_name();
     if (g_spotfile[0])
@@ -3284,6 +3350,17 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cut_state[k] == 2) continue;
+        if (g_cut_state[k] == 0 && g_cuts[k].partial)
+        {
+            /* a wall from one side: barricades every 500 from the wall end (two points each) */
+            g_cut_state[k] = 1; int nb = 0;
+            for (int q = 0; q + 1 < g_cuts[k].n && nb < 14; q += 2)
+            {
+                vec3 a = g_fn_pos[g_cuts[k].cell[q]], b = g_fn_pos[g_cuts[k].cell[q + 1]];
+                g_cut_bar[k][nb].x = 0.5f * (a.x + b.x); g_cut_bar[k][nb].y = 0.5f * (a.y + b.y); g_cut_bar[k][nb].z = 0.5f * (a.z + b.z) - 40.f; nb++;
+            }
+            g_cut_nb[k] = nb; g_cut_next[k] = 0;
+        }
         if (g_cut_state[k] == 0)
         {
             g_cut_state[k] = 1;
@@ -4149,9 +4226,31 @@ static int floor_spot_at(int q, float *along, float *side, int *order, int *outs
    spot is tried once per build stop (g_ch_floor_next = 0 clears them). */
 static int channel_floor_spot_role(vec3 *v, int role)
 {
-    if (!g_ch_ready) return 0;
     static unsigned char tried[64];
     if (g_ch_floor_next == 0) { memset(tried, 0, sizeof tried); g_ch_floor_next = 1; }   /* a new build stop */
+    if (g_fm_n > 0 && !g_ch_ok)
+    {
+        /* no zigzag rows: the funnel's route through the kill zone, every 500 in walking order
+           (brimstone earliest, tar by a wall trap, the rest last), off the maze walls */
+        int best = -1; float bscore = 1e30f;
+        for (int q = 0; q < 64 && 2 * q < g_fm_n; q++)
+        {
+            if (tried[q]) continue;
+            vec3 c = g_fn_pos[g_fm_path[2 * q]];
+            float score = role == 0 ? (float)q : role == 2 ? -(float)q : 1e9f;
+            if (role == 1)
+            {
+                for (int w = 0; w < g_nwalltraps; w++) { float dx = g_walltraps[w].x - c.x, dy = g_walltraps[w].y - c.y, d = dx * dx + dy * dy; if (fabsf(g_walltraps[w].z - c.z) < 900.f && d < score) score = d; }
+                if (score > 1200.f * 1200.f) score = 1e8f + (float)q;
+            }
+            if (score < bscore) { bscore = score; best = q; }
+        }
+        if (best < 0) return 0;
+        tried[best] = 1;
+        *v = g_fn_pos[g_fm_path[2 * best]]; v->z -= 40.f;
+        return 1;
+    }
+    if (!g_ch_ready) return 0;
     float px = -g_kz_dy, py = g_kz_dx;
     int best = -1; float bscore = 1e30f, ba = 0, bs = 0;
     for (int q = 0; q < 64; q++)
@@ -4190,6 +4289,14 @@ static void channel_setup(void);
    through the kill zone), else the kill zone's middle. */
 static float grid_dist2(vec3 g)
 {
+    if (g_fm_n > 0 && !g_ch_ok)
+    {
+        /* beside the funnel's route through the kill zone, the earlier on it the better */
+        float bd = 1e30f; int bi = 0;
+        for (int k = 0; k < g_fm_n; k++) { vec3 p = g_fn_pos[g_fm_path[k]]; float ex = p.x - g.x, ey = p.y - g.y, d = ex * ex + ey * ey; if (fabsf(p.z - g.z) < 900.f && d < bd) { bd = d; bi = k; } }
+        if (bd > 900.f * 900.f) return 1e12f;   /* not beside the route */
+        return bd + 4000.f * bi;
+    }
     float dx = g.x - g_kz.x, dy = g.y - g_kz.y;
     if (!g_ch_ready) return dx * dx + dy * dy;
     float along = dx * g_kz_dx + dy * g_kz_dy, side = dx * -g_kz_dy + dy * g_kz_dx - g_ch_lane;
