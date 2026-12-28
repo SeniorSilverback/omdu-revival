@@ -2960,7 +2960,20 @@ static struct { int n, horiz; int cell[16]; } g_cuts[FN_MAXCUT];
 static int g_ncuts, g_cut_state[FN_MAXCUT], g_cut_next[FN_MAXCUT], g_cut_nb[FN_MAXCUT];
 static vec3 g_cut_bar[FN_MAXCUT][14];
 static int g_funnel;   /* cuts chosen: the minions will walk where the grid says, not where they did */
-static int g_funnel_dry = 1;   /* plan and write it down, build nothing (until a plan is checked) */
+static int g_funnel_dry = 0;
+static int g_fn_planned;   /* the funnel has been planned (or found not needed) */
+/* how many ways in (sets of warcamps 3000+ apart) */
+static int fn_doors(void)
+{
+    float gx[8], gy[8]; int ng = 0;
+    for (int i = 0; i < g_nrifts; i++)
+    {
+        if (!g_rift_wc[i]) continue;
+        int j = 0; for (; j < ng; j++) { float dx = g_rift_loc[i][0] - gx[j], dy = g_rift_loc[i][1] - gy[j]; if (dx * dx + dy * dy < 3000.f * 3000.f) break; }
+        if (j == ng && ng < 8) { gx[ng] = g_rift_loc[i][0]; gy[ng] = g_rift_loc[i][1]; ng++; }
+    }
+    return ng;
+}   /* plan and write it down, build nothing (until a plan is checked) */
 static int fn_nb(int c, int d)   /* neighbour in direction d (0 +x, 1 -x, 2 +y, 3 -y) through an edge, or -1 */
 {
     int x = c % g_fn_w, y = c / g_fn_w;
@@ -3060,7 +3073,7 @@ static void funnel_plan(void)
 {
     static int done;
     if (done || !g_barr_tmpl) return;   /* (the barricade's template comes with a bot's first trap) */
-    done = 1;
+    done = 1; g_fn_planned = 1;
     if (!nav_init() || g_kz_rift < 0) return;
     /* the sets of warcamps (each a way in; 3000 apart or more) */
     float gx[4], gy[4], gz[4]; int ng = 0;
@@ -3129,89 +3142,65 @@ static void funnel_plan(void)
     if (g_fn_ng < 2) { logf_("funnel: under two ways in reach the rift on the grid"); g_fn_ready = 0; return; }
     float m = fn_eval();
     logf_("funnel: as built, every way in shares the last %.0f to the rift", m);
-    /* cuts, best first: the one that makes the shared walk longest (all ways in still reaching the
-       rift), 1000+ longer; among nearly as good ones the fewest barricades, then the one nearest its
-       way in's start (closing a branch where it leaves, so minions don't walk in and turn back) */
+    /* Funnel (the user's way of making fights easier): close ways in only so the doors end up in one
+       corridor. A cut counts by how much more of their walk the doors share, per barricade (not by
+       how much longer they walk: lengthening is the kill zone's job); full cuts wall to wall only, no
+       one-barricade nudges; of the cuts nearly as good as the best, the one nearest the route the
+       doors take afterwards, so a closed way is closed where it leaves the route, not deep inside it
+       (minions walk in and turn back). */
     int bars = 0;
-    /* without working wall traces the grid can't see thin walls: a cut planned on it could close a
-       way in for real. Then no cuts (the grid still finds where the ways in meet). */
     for (int round = 0; round < FN_MAXCUT && bars < 18; round++)
     {
-        static int seg[FN_SEGMAX], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[FN_SEGMAX]; float bestm = m + 1000.f, bestd = 1e30f;
-        memset(tried, 0, sizeof(int) * 2 * g_fn_n);
-        int path[FN_MAX];
-        static struct { int n, h, seg[FN_SEGMAX]; float m2; } cl[256]; int ncl = 0;
-        for (int g = 0; g < g_fn_ng; g++)
-        {
-            /* this way in's walk to the rift as things stand */
-            int np = 0;
-            for (int c = g_fn_start[g]; c >= 0 && np < FN_MAX; c = g_fn_pr[c]) path[np++] = c;
-            for (int k = 0; k < np; k++)
-            {
-                int c = path[k];
-                if (fn_near_end(c)) continue;   /* (a shared cell too: closing it can send a way in round to join earlier) */
-                for (int h = 0; h < 2; h++)
-                {
-                    if (tried[c][h]) continue;
-                    int n = fn_segment(c, h, seg);
-                    if (n <= 0 || bars + fn_bars(n) > 18) continue;
-                    for (int q = 0; q < n; q++) tried[seg[q]][h] = 1;
-                    int bad = 0; for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
-                    if (bad) continue;
-                    for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 1;
-                    float m2 = fn_eval();
-                    for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 0;
-                    if (m2 < 0) continue;
-                    if (ncl < 256) { cl[ncl].n = n; cl[ncl].h = h; memcpy(cl[ncl].seg, seg, sizeof(int) * n); cl[ncl].m2 = m2; ncl++; }
-                    float dstart = (float)k;   /* cells from its way in's start */
-                    int better = m2 > bestm + 250.f || (m2 > bestm - 250.f && (fn_bars(n) < fn_bars(bestn) || (n == bestn && dstart < bestd)));
-                    if (!bestn ? m2 >= bestm : better) { bestm = m2; bestn = n; besth = h; bestd = dstart; memcpy(bestseg, seg, sizeof(int) * n); }
-                }
-            }
-            fn_eval();   /* the paths again as they stand (the trials changed them) */
-        }
-        if (!bestn && ncl >= 2)
-        {
-            /* no single cut helps: two together often do (both links between two halls) */
-            for (int a = 0; a < ncl; a++) for (int b = a + 1; b < ncl; b++) if (cl[b].m2 > cl[a].m2) { __typeof__(cl[0]) t = cl[a]; cl[a] = cl[b]; cl[b] = t; }
-            int top = ncl < 40 ? ncl : 40, pa = -1, pb = -1; float pm = m + 1000.f;
-            for (int a = 0; a < top; a++)
-                for (int b = a + 1; b < top; b++)
-                {
-                    if (bars + fn_bars(cl[a].n) + fn_bars(cl[b].n) > 18) continue;
-                    int clash = 0;
-                    for (int u = 0; u < cl[a].n; u++) for (int v = 0; v < cl[b].n; v++) if (cl[a].seg[u] == cl[b].seg[v]) clash = 1;
-                    if (clash) continue;
-                    for (int u = 0; u < cl[a].n; u++) g_fn_blk[cl[a].seg[u]] = 1;
-                    for (int v = 0; v < cl[b].n; v++) g_fn_blk[cl[b].seg[v]] = 1;
-                    float m2 = fn_eval();
-                    for (int u = 0; u < cl[a].n; u++) g_fn_blk[cl[a].seg[u]] = 0;
-                    for (int v = 0; v < cl[b].n; v++) g_fn_blk[cl[b].seg[v]] = 0;
-                    if (m2 >= pm + (pa >= 0 ? 250.f : 0.f)) { pm = m2; pa = a; pb = b; }
-                }
-            fn_eval();
-            if (pa >= 0 && g_ncuts + 2 <= FN_MAXCUT)
-            {
-                for (int w = 0; w < 2; w++)
-                {
-                    int x = w ? pb : pa;
-                    for (int q = 0; q < cl[x].n; q++) g_fn_blk[cl[x].seg[q]] = 1;
-                    g_cuts[g_ncuts].n = cl[x].n; g_cuts[g_ncuts].horiz = cl[x].h; memcpy(g_cuts[g_ncuts].cell, cl[x].seg, sizeof(int) * cl[x].n);
-                    bars += fn_bars(cl[x].n); g_ncuts++;
-                }
-                m = fn_eval();
-                logf_("funnel: cuts %d and %d together: every way in now shares the last %.0f", g_ncuts - 2, g_ncuts - 1, m);
-                continue;
-            }
-        }
-        if (!bestn) break;
-        for (int q = 0; q < bestn; q++) g_fn_blk[bestseg[q]] = 1;
         m = fn_eval();
-        g_cuts[g_ncuts].n = bestn; g_cuts[g_ncuts].horiz = besth; memcpy(g_cuts[g_ncuts].cell, bestseg, sizeof(int) * bestn);
-        logf_("funnel: cut %d: %d cells across at %.0f %.0f .. %.0f %.0f: every way in now shares the last %.0f", g_ncuts, bestn,
-              g_fn_pos[bestseg[0]].x, g_fn_pos[bestseg[0]].y, g_fn_pos[bestseg[bestn - 1]].x, g_fn_pos[bestseg[bestn - 1]].y, m);
-        g_ncuts++; bars += fn_bars(bestn);
+        float u0 = 0; for (int g = 0; g < g_fn_ng; g++) u0 += g_fn_dr[g_fn_start[g]] - m;
+        if (u0 < 1.f) break;   /* every door already shares its whole walk */
+        static int path[FN_MAX], tried[FN_MAX][2]; int np = 0;
+        static unsigned char seen[FN_MAX]; memset(seen, 0, g_fn_n); memset(tried, 0, sizeof(int) * 2 * g_fn_n);
+        for (int g = 0; g < g_fn_ng; g++) for (int c = g_fn_start[g]; c >= 0 && np < FN_MAX; c = g_fn_pr[c]) if (!seen[c]) { seen[c] = 1; path[np++] = c; }
+        static struct { int n, h, seg[FN_SEGMAX]; float gain, dist; } cl[512]; int ncl = 0; float best = 0;
+        for (int k = 0; k < np; k++)
+        {
+            int c = path[k];
+            if (fn_near_end(c)) continue;
+            for (int h = 0; h < 2; h++)
+            {
+                if (tried[c][h]) continue;
+                int seg[FN_SEGMAX]; int n = fn_segment(c, h, seg);
+                if (n <= 0) continue;
+                for (int q = 0; q < n; q++) tried[seg[q]][h] = 1;
+                int nb_ = fn_bars(n), bad = 0;
+                for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
+                if (bad || bars + nb_ > 18) continue;
+                for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 1;
+                float m2 = fn_eval();
+                float u2 = 0, dmin = 1e30f;
+                if (m2 >= 0)
+                {
+                    for (int g = 0; g < g_fn_ng; g++) u2 += g_fn_dr[g_fn_start[g]] - m2;
+                    for (int g = 0; g < g_fn_ng; g++) for (int r = g_fn_start[g], z = 0; r >= 0 && z < FN_MAX; r = g_fn_pr[r], z++)
+                        for (int q = 0; q < n; q++) { float dx = g_fn_pos[r].x - g_fn_pos[seg[q]].x, dy = g_fn_pos[r].y - g_fn_pos[seg[q]].y, d = dx * dx + dy * dy; if (d < dmin) dmin = d; }
+                }
+                for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 0;
+                if (m2 < 0) continue;   /* a door would be shut out */
+                float gain = (u0 - u2) / nb_;
+                if (gain < 400.f || ncl >= 512) continue;
+                cl[ncl].n = n; cl[ncl].h = h; memcpy(cl[ncl].seg, seg, sizeof(int) * n); cl[ncl].gain = gain; cl[ncl].dist = dmin; ncl++;
+                if (gain > best) best = gain;
+            }
+        }
+        int bi = -1;
+        for (int k = 0; k < ncl; k++) if (cl[k].gain >= best * 0.8f && (bi < 0 || cl[k].dist < cl[bi].dist)) bi = k;
+        if (bi < 0) break;
+        for (int q = 0; q < cl[bi].n; q++) g_fn_blk[cl[bi].seg[q]] = 1;
+        m = fn_eval();
+        g_cuts[g_ncuts].n = cl[bi].n; g_cuts[g_ncuts].horiz = 0; memcpy(g_cuts[g_ncuts].cell, cl[bi].seg, sizeof(int) * cl[bi].n);
+        g_cuts[g_ncuts].horiz = cl[bi].h;
+        logf_("funnel: cut %d: %d points across at %.0f %.0f .. %.0f %.0f (%d barricades): the doors now share the last %.0f", g_ncuts, cl[bi].n,
+              g_fn_pos[cl[bi].seg[0]].x, g_fn_pos[cl[bi].seg[0]].y, g_fn_pos[cl[bi].seg[cl[bi].n - 1]].x, g_fn_pos[cl[bi].seg[cl[bi].n - 1]].y, fn_bars(cl[bi].n), m);
+        g_ncuts++; bars += fn_bars(cl[bi].n);
     }
+    m = fn_eval();
+    for (int g = 0; g < g_fn_ng; g++) logf_("funnel: door %d walks %.0f to the rift, the last %.0f shared", g, g_fn_dr[g_fn_start[g]], m);
     /* the plan next to the floor map, for drawing it offline (omdu_funnelplan_<map>.txt) */
     spotfile_name();
     if (g_spotfile[0])
@@ -3396,6 +3385,9 @@ static int lane_merge(unsigned char *common)
 static void pick_kill_zone(void)
 {
     if (g_has_kz || g_nspots <= 0) return;
+    /* several ways in: the kill zone goes where the funnel sends them, so the funnel first (it needs
+       the barricade's template, which comes with a bot's first trap) */
+    if (!g_fn_planned && g_nrifts > 0 && fn_doors() >= 2) return;
     load_grids();
     if (g_ngrids[0] + g_ngrids[1] + g_ngrids[2] <= 0) return;
     load_lanes();
@@ -3785,7 +3777,7 @@ static void build_dump(int wave)
     char map[96]; snprintf(map, sizeof map, "%s", b + 14); char *dot = strrchr(map, '.'); if (dot) *dot = 0;
     const char *port = g_sab_file[0] && strrchr(g_sab_file, '_') ? strrchr(g_sab_file, '_') + 1 : "x";
     char pt[16]; snprintf(pt, sizeof pt, "%s", port); dot = strrchr(pt, '.'); if (dot) *dot = 0;
-    snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_%s.txt", map, pt);
+    snprintf(b, sizeof fn - (b - fn), "omdu_build_%s_team%d.txt", map, g_kz_team);   /* (one per match server: each runs one team) */
     FILE *f = fopen(fn, "w");
     if (!f) return;
     static const wchar_t *kinds[] = { L"RTrapBarricade", L"RTrapBarricadeGreatWall", L"RTrapSpikes", L"RTrapTar", L"RTrapBrimstone",
@@ -4336,7 +4328,9 @@ static void bot_place_trap(int i, void *bot, void *pawn)
             if (tmpl) { char tn[96] = "-"; obj_name(tmpl, tn, sizeof tn); g_barr_tmpl = tmpl; logf_("bots: barricade template %s", tn); }
         }
     floormap_dump();
-    funnel_plan();   /* (plan only for now: written to omdu_funnelplan_<map>.txt) */
+    funnel_plan();
+    pick_kill_zone();   /* (waited for the funnel on maps with several ways in) */
+    if (!g_has_kz) return;
     /* the channel's barricades come first: other traps would take their spots; from round 2 also
        the barricades closing a fork */
     if (g_has_kz && (cuts_pending() || !g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
