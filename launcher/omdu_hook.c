@@ -3271,6 +3271,20 @@ static void *place_on_grid(void *pawn, void *place, int p_item, int p_loc, int p
 }
 
 static char g_rb_barr[8][16], g_rb_skip[8][16];   /* which of a bot's trap kinds is a barricade / left out */
+static char g_rb_val[8][16];   /* how much a kind is worth to a bot: 3 kills, 2 unknown, 1 slows, 0 left out */
+/* A player buys the traps that kill (spikes, brimstone, arrow walls) and only a little of what slows
+   (tar, ice); pushers, launchers and the coin and mana traps only pay off placed with thought. */
+static int trap_value(const char *n)
+{
+    static const char *kill[] = { "Spike", "Brimstone", "Arrow", "Blade", "Grinder", "Saw", "Acid", "Lava", "Shock", "Zapper",
+                                  "Dart", "Boom", "Mace", "Ballista", "Cannon", "Flame", "Fire", "Poison", "Lightning", "Crusher" };
+    static const char *slow[] = { "Tar", "Ice", "Frost", "Freeze", "Slow", "Web", "Snare" };
+    static const char *skip[] = { "Flip", "Push", "Spring", "Steam", "Haymaker", "Coin", "Mana", "Heal", "Decoy", "Vent", "Launch" };
+    for (size_t k = 0; k < sizeof skip / sizeof *skip; k++) if (strstr(n, skip[k])) return 0;
+    for (size_t k = 0; k < sizeof slow / sizeof *slow; k++) if (strstr(n, slow[k])) return 1;
+    for (size_t k = 0; k < sizeof kill / sizeof *kill; k++) if (strstr(n, kill[k])) return 3;
+    return 2;
+}
 static void bot_place_trap(int i, void *bot, void *pawn)
 {
     if (g_nspots < 0) find_spots();
@@ -3321,15 +3335,28 @@ static void bot_place_trap(int i, void *bot, void *pawn)
             void *it = *(void **)(q + o_r); char nmb[64] = "-";
             if (it) { arch_name(it, nmb, sizeof nmb); if (!strcmp(nmb, "-")) class_name(it, nmb, sizeof nmb); }
             g_rb_barr[i][c] = strstr(nmb, "Barricade") != 0;
-            /* flip traps only help aimed at a hazard, which the bots can't do: left out */
-            g_rb_skip[i][c] = strstr(nmb, "Flip") != 0;
+            g_rb_val[i][c] = g_rb_barr[i][c] ? 2 : trap_value(nmb);
+            /* flip traps and the like only help aimed at a hazard, which the bots can't do: left out */
+            g_rb_skip[i][c] = !g_rb_barr[i][c] && g_rb_val[i][c] == 0;
+            logf_("bots: bot %d trap kind %d: %s, %s", i, c, nmb, g_rb_barr[i][c] ? "barricade" : g_rb_val[i][c] == 3 ? "kills (first)" : g_rb_val[i][c] == 1 ? "slows (a few)" : g_rb_val[i][c] == 0 ? "left out" : "other");
         }
         barr_known[i] = 1;
     }
     /* the channel's barricades come first: other traps would take their spots */
     if (g_has_kz && !g_maze_full)
         for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 14) { ri = c; break; }
-    for (int t = 0; t < nrb && ri < 0; t++) { int c = g_trap_rb_next[i]++ % nrb; if (!g_rb_skip[i][c] && !(g_rb_barr[i][c] && (g_maze_full || g_has_kz)) && g_trap_fails[i][c] < 6 && g_type_placed[i][c] < (g_rb_barr[i][c] ? 14 : 3)) { ri = c; break; } }
+    /* then the best kind that may still go this round: killers first (up to 8 a round), others (4)
+       and slowers (2) once those are placed or failing; same worth: in turn */
+    for (int want = 3; want >= 1 && ri < 0; want--)
+        for (int t = 0; t < nrb && ri < 0; t++)
+        {
+            int c = (g_trap_rb_next[i] + t) % nrb;
+            if (g_rb_skip[i][c] || g_rb_barr[i][c] || g_rb_val[i][c] != want) continue;
+            int cap = want == 3 ? 8 : want == 2 ? 4 : 2;
+            if (g_trap_fails[i][c] < 6 && g_type_placed[i][c] < cap) { ri = c; g_trap_rb_next[i] = c + 1; }
+        }
+    /* without a kill zone, barricades as before (a few in the open) */
+    for (int t = 0; t < nrb && ri < 0 && !g_has_kz && !g_maze_full; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_rb_barr[i][c] && g_trap_fails[i][c] < 6 && g_type_placed[i][c] < 14) { ri = c; break; } }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
