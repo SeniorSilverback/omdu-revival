@@ -1765,7 +1765,7 @@ static void bots_check(void)
             void *lane = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, ln, 0);
             int om = lane ? find_prop(lane, L"Minions") : -1;
             if (om > 0) minions += ((TArray *)((uint8_t *)lane + om))->num;
-            if (om > 0 && ((TArray *)((uint8_t *)lane + om))->num > 0) lane_seen(l, lane, wave);
+            if (om > 0 && ((TArray *)((uint8_t *)lane + om))->num > 0 && g_botwaves <= 0) lane_seen(l, lane, wave);   /* (not with the bots' cards: they spawn at any warcamp, a closed door's too) */
         }
         for (int i = 0; i < 8; i++)
         {
