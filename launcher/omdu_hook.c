@@ -5547,7 +5547,7 @@ static void install_remote_rift_hud(void)
 /* The game window's title shows the OMDU Revival version, so a player can check at a glance that the
    game and the server (/version in chat) are on the same release. Raise with each release, with the
    server's BuildInfo.Version. */
-#define OMDU_VERSION L"0.4.9"
+#define OMDU_VERSION L"0.4.10"
 static int g_title_test;   /* the second game window of a Sabotage test */
 static BOOL CALLBACK title_one(HWND w, LPARAM lp)
 {
