@@ -3018,6 +3018,37 @@ static void fn_dijkstra(int s, float *D, int *pr)
         }
     }
 }
+static int fn_at(float x, float y)
+{
+    int i = (int)floorf((x - g_fn_x0) / g_fn_step + 0.5f), j = (int)floorf((y - g_fn_y0) / g_fn_step + 0.5f);
+    if (i < 0 || j < 0 || i >= g_fn_w || j >= g_fn_h) return -1;
+    return j * g_fn_w + i;
+}
+/* How much of the stretch around c (1500 either way along the walk) is a corridor a zigzag maze fits
+   in: walls on both sides 1000-2600 apart. 0..7. A kill zone out on open floor builds no rows (Banquet
+   Hall: one row, the rest of the coin spread as floor traps). */
+static int fn_corridor(int c)
+{
+    int e = c; for (int k = 0; k < 4 && g_fn_pr[e] >= 0; k++) e = g_fn_pr[e];
+    float ax = g_fn_pos[e].x - g_fn_pos[c].x, ay = g_fn_pos[e].y - g_fn_pos[c].y, l = sqrtf(ax * ax + ay * ay);
+    if (l < 1.f) return 0;
+    ax /= l; ay /= l;
+    int good = 0;
+    for (int t = -3; t <= 3; t++)
+    {
+        float cx = g_fn_pos[c].x + ax * 500.f * t, cy = g_fn_pos[c].y + ay * 500.f * t, w = 0;
+        int open = 1;
+        for (int sd = -1; sd <= 1; sd += 2)
+            for (float d = 125.f; d <= 3000.f; d += 125.f)
+            {
+                int q = fn_at(cx - ay * d * sd, cy + ax * d * sd);
+                if (q < 0 || !g_fn_ok[q]) { w += d; break; }
+                if (d >= 3000.f) open = 0;
+            }
+        if (open && w >= 1000.f && w <= 2600.f) good++;
+    }
+    return good;
+}
 static int fn_cell_near(float x, float y, int need_dr)
 {
     int b = -1; float bd = 1e30f;
@@ -3296,11 +3327,21 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         }
         while (g_cut_next[k] < g_cut_nb[k])
         {
-            vec3 c = g_cut_bar[k][g_cut_next[k]++];
-            uint8_t pp[96] = {0};
-            *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
-            ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
-            if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
+            vec3 c0 = g_cut_bar[k][g_cut_next[k]++];
+            /* the game snaps barricades to its grid: one that won't go on its spot is tried a little to
+               either side along the cut (a skipped one left a hole: Banquet Hall, 3 of 5 placed) */
+            static const float sl[5] = { 0.f, 125.f, -125.f, 250.f, -250.f };
+            for (int t = 0; t < 5; t++)
+            {
+                vec3 c = c0;
+                if (g_cuts[k].horiz) c.x += sl[t]; else c.y += sl[t];
+                uint8_t pp[96] = {0};
+                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+                if (*(void **)(pp + p_ret)) { *where = c; return *(void **)(pp + p_ret); }
+                if (t == 0) { vec3 q = c; int code = spot_code(g_barr_tmpl, q); if (code > 0) logf_("funnel: cut %d: barricade at %.0f %.0f refused (code %d), trying beside it", k, c.x, c.y, code); }
+            }
+            logf_("funnel: cut %d: no barricade fits at %.0f %.0f: a hole is left", k, c0.x, c0.y);
         }
         g_cut_state[k] = 2;
         /* closed: do the ways in still reach the rift? */
@@ -3474,7 +3515,7 @@ static void pick_kill_zone(void)
                 float ex = g_grids[s][g].loc.x - cand[k].x, ey = g_grids[s][g].loc.y - cand[k].y, ez = g_grids[s][g].loc.z - cand[k].z;
                 if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
             }
-        if (merged == 2) score += fminf(g_fn_dr[cand_cell[k]], 4000.f) / 400.f;
+        if (merged == 2) score += fminf(g_fn_dr[cand_cell[k]], 4000.f) / 800.f + 2.5f * fn_corridor(cand_cell[k]);
         else if (merged) { int q = nearest_spot(cand[k].x, cand[k].y, 10.f); if (q >= 0) score += fminf(g_wdr[q], 4000.f) / 400.f; }   /* earlier: room for the maze (up to 4000 of walk) */
         else score -= fabsf(pr - 0.5f) * 6.f;
         /* next to one of our guardian zones in front of the rift: the guardian becomes part of the maze */
