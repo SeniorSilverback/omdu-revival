@@ -24,19 +24,21 @@ public static class ConsoleLine
         Console.SetOut(new Wrap());
     }
 
+    // The whole line is wiped (not only what we think is on it: a stray prompt left two letters
+    // behind, "BanquetHallll"), and the prompt always starts at the line's beginning.
     private static void Clear()
     {
         if (!_active) return;
         int width = 80;
         try { width = Math.Max(10, Console.BufferWidth - 1); } catch { }
-        _out.Write("\r" + new string(' ', Math.Min(Typed.Length + 2, width)) + "\r");
+        _out.Write("\r" + new string(' ', width) + "\r");
     }
 
     private static void Redraw()
     {
         if (!_active) return;
         Console.ResetColor();
-        _out.Write("> " + Typed);
+        _out.Write("\r> " + Typed);
         _out.Flush();
     }
 

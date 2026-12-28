@@ -125,9 +125,10 @@ public static class Admin
                     if (!ServerConfig.Current.DedicatedMatches || !ServerConfig.Current.DedicatedSabotage) return new() { "Autotest needs match servers: set DedicatedMatches and DedicatedSabotage in config.json." };
                     if (GameLaunch.TestBots + GameLaunch.TestBotsTheirs == 0) return new() { "Set the bots first: bots <team 1> <team 2> [difficulty]." };
                     string want = string.Join("", w[2..]).Replace(" ", "");
+                    static string Bare(string n) => (n ?? "").Replace(".umap", "", StringComparison.OrdinalIgnoreCase).Replace("PvE_", "", StringComparison.OrdinalIgnoreCase).Replace(" ", "").Replace("_", "");
                     GameMap map = GameData.Maps.FirstOrDefault(x => GameData.IsSabotageMap(x.MapID) &&
-                        (x.MapName.Equals(want, StringComparison.OrdinalIgnoreCase) || x.MapName.Equals("PvE_" + want, StringComparison.OrdinalIgnoreCase)));
-                    if (map == null) return new() { $"No Sabotage map \"{want}\" (try BanquetHall, Baths, Sewers, Gap ...)." };
+                        (Bare(x.MapName).Equals(Bare(want), StringComparison.OrdinalIgnoreCase) || Bare(x.MapDisplayName).Equals(Bare(want), StringComparison.OrdinalIgnoreCase)));
+                    if (map == null) return new() { $"No Sabotage map \"{want}\". Sabotage maps: " + string.Join(", ", GameData.Maps.Where(x => GameData.IsSabotageMap(x.MapID)).Select(x => Bare(x.MapName))) };
                     string err = Dedicated.AutoTestDirect(map, runs);
                     if (err != null) return new() { "Autotest: " + err };
                     return new() { $"Autotest: {runs} bot-only match(es) on {map.MapName}, starting now. Each run's result shows here; logs in server\\logs\\autotest." };
