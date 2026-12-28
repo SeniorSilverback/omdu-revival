@@ -2985,7 +2985,7 @@ static float fn_eval(void)
     for (int g = 0; g < g_fn_ng; g++)
     {
         fn_dijkstra(g_fn_start[g], g_fn_dg[g], 0);
-        float lim = g_fn_dr[g_fn_start[g]] + 2.f * g_fn_step;
+        float lim = g_fn_dr[g_fn_start[g]] + 0.5f * g_fn_step;   /* on one of its shortest walks (a grid has many of equal length) */
         for (int c = 0; c < g_fn_n; c++) if (g_fn_dg[g][c] + g_fn_dr[c] > lim) g_fn_common[c] = 0;
     }
     float m = 0;
@@ -3011,6 +3011,7 @@ static int fn_segment(int c, int horiz, int *out)
     for (int v = a; ; v = fn_nb(v, dpos)) { out[k++] = v; if (v == b || k >= 8) break; }
     return k <= 7 ? k : 0;
 }
+static int walked_near(vec3 c, float rad);
 static void funnel_plan(void)
 {
     static int done;
@@ -3063,7 +3064,7 @@ static void funnel_plan(void)
                 for (int h = 0; h < 4; h++) { g_nav_fz = hz[h]; clear[h] += nav_clear(g_spots[k], g_spots[j]); }
                 tested++; break;
             }
-        int best = -1; for (int h = 0; h < 4; h++) if (clear[h] * 10 >= tested * 8 && (best < 0 || clear[h] > clear[best])) best = h;
+        int best = -1; for (int h = 0; h < 4 && tested >= 5; h++) if (clear[h] * 10 >= tested * 8 && (best < 0 || clear[h] > clear[best])) best = h;
         logf_("funnel: wall traces over walked ground (%d pairs): clear at 50: %d, 100: %d, 200: %d, 300: %d%s", tested, clear[0], clear[1], clear[2], clear[3], best < 0 ? ": they don't work here, not used" : "");
         g_nav_fuse = best >= 0; if (best >= 0) g_nav_fz = hz[best];
     }
@@ -3084,12 +3085,21 @@ static void funnel_plan(void)
     {
         if (!g_fn_ok[c]) continue;
         int x = c % g_fn_w, y = c / g_fn_w;
-        if (x + 1 < g_fn_w && g_fn_ok[c + 1]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + 1], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[c + 1])) { g_fn_edge[c] |= 1; ned++; } else nwall++; }
-        if (y + 1 < g_fn_h && g_fn_ok[c + g_fn_w]) { nq++; if (nav_path(g_fn_pos[c], g_fn_pos[c + g_fn_w], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[c + g_fn_w])) { g_fn_edge[c] |= 2; ned++; } else nwall++; }
+        /* linked: on connected floor and no wall between, or minions have walked right across */
+        for (int d = 0; d < 2; d++)
+        {
+            int o = d ? c + g_fn_w : c + 1;
+            if (d ? y + 1 >= g_fn_h : x + 1 >= g_fn_w) continue;
+            if (!g_fn_ok[o]) continue;
+            nq++;
+            vec3 mid = { 0.5f * (g_fn_pos[c].x + g_fn_pos[o].x), 0.5f * (g_fn_pos[c].y + g_fn_pos[o].y), 0.5f * (g_fn_pos[c].z + g_fn_pos[o].z) };
+            int walked = walked_near(mid, 200.f) > 0;
+            if (walked || (nav_path(g_fn_pos[c], g_fn_pos[o], 100.f) && nav_clear(g_fn_pos[c], g_fn_pos[o]))) { g_fn_edge[c] |= d ? 2 : 1; ned++; } else nwall++;
+        }
     }
     QueryPerformanceCounter(&t1);
     logf_("funnel: floor grid %dx%d at %.0f: %d cells on the floor, %d links, %d walls between (%d checks, %.0f ms)", g_fn_w, g_fn_h, step, nok, ned, nwall, nq, 1000.0 * (t1.QuadPart - t0.QuadPart) / f0.QuadPart);
-    if (ned < nok / 3 || (g_nav_fuse && nwall * 20 < ned)) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
+    if (ned < nok / 3) { logf_("funnel: the floor grid doesn't look right (%d links, %d walls): not used", ned, nwall); return; }
     g_fn_ready = 1;
     for (int c = 0; c < g_fn_n; c++) g_fn_dr[c] = 0;
     g_fn_rift = fn_cell_near(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 0);
@@ -3114,7 +3124,8 @@ static void funnel_plan(void)
     {
         static int seg[16], tried[FN_MAX][2]; int bestn = 0, besth = 0, bestseg[12]; float bestm = m + 1000.f, bestd = 1e30f;
         memset(tried, 0, sizeof(int) * 2 * g_fn_n);
-        int path[FN_MAX]; 
+        int path[FN_MAX];
+        static struct { int n, h, seg[8]; float m2; } cl[256]; int ncl = 0;
         for (int g = 0; g < g_fn_ng; g++)
         {
             /* this way in's walk to the rift as things stand */
@@ -3123,7 +3134,7 @@ static void funnel_plan(void)
             for (int k = 0; k < np; k++)
             {
                 int c = path[k];
-                if (g_fn_common[c] || fn_near_end(c)) continue;
+                if (fn_near_end(c)) continue;   /* (a shared cell too: closing it can send a way in round to join earlier) */
                 for (int h = 0; h < 2; h++)
                 {
                     if (tried[c][h]) continue;
@@ -3136,12 +3147,47 @@ static void funnel_plan(void)
                     float m2 = fn_eval();
                     for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 0;
                     if (m2 < 0) continue;
+                    if (ncl < 256) { cl[ncl].n = n; cl[ncl].h = h; memcpy(cl[ncl].seg, seg, sizeof(int) * n); cl[ncl].m2 = m2; ncl++; }
                     float dstart = (float)k;   /* cells from its way in's start */
                     int better = m2 > bestm + 250.f || (m2 > bestm - 250.f && (n < bestn || (n == bestn && dstart < bestd)));
                     if (!bestn ? m2 >= bestm : better) { bestm = m2; bestn = n; besth = h; bestd = dstart; memcpy(bestseg, seg, sizeof(int) * n); }
                 }
             }
             fn_eval();   /* the paths again as they stand (the trials changed them) */
+        }
+        if (!bestn && ncl >= 2)
+        {
+            /* no single cut helps: two together often do (both links between two halls) */
+            for (int a = 0; a < ncl; a++) for (int b = a + 1; b < ncl; b++) if (cl[b].m2 > cl[a].m2) { __typeof__(cl[0]) t = cl[a]; cl[a] = cl[b]; cl[b] = t; }
+            int top = ncl < 40 ? ncl : 40, pa = -1, pb = -1; float pm = m + 1000.f;
+            for (int a = 0; a < top; a++)
+                for (int b = a + 1; b < top; b++)
+                {
+                    if (bars + cl[a].n + cl[b].n > 18) continue;
+                    int clash = 0;
+                    for (int u = 0; u < cl[a].n; u++) for (int v = 0; v < cl[b].n; v++) if (cl[a].seg[u] == cl[b].seg[v]) clash = 1;
+                    if (clash) continue;
+                    for (int u = 0; u < cl[a].n; u++) g_fn_blk[cl[a].seg[u]] = 1;
+                    for (int v = 0; v < cl[b].n; v++) g_fn_blk[cl[b].seg[v]] = 1;
+                    float m2 = fn_eval();
+                    for (int u = 0; u < cl[a].n; u++) g_fn_blk[cl[a].seg[u]] = 0;
+                    for (int v = 0; v < cl[b].n; v++) g_fn_blk[cl[b].seg[v]] = 0;
+                    if (m2 >= pm + (pa >= 0 ? 250.f : 0.f)) { pm = m2; pa = a; pb = b; }
+                }
+            fn_eval();
+            if (pa >= 0 && g_ncuts + 2 <= FN_MAXCUT)
+            {
+                for (int w = 0; w < 2; w++)
+                {
+                    int x = w ? pb : pa;
+                    for (int q = 0; q < cl[x].n; q++) g_fn_blk[cl[x].seg[q]] = 1;
+                    g_cuts[g_ncuts].n = cl[x].n; g_cuts[g_ncuts].horiz = cl[x].h; memcpy(g_cuts[g_ncuts].cell, cl[x].seg, sizeof(int) * cl[x].n);
+                    bars += cl[x].n; g_ncuts++;
+                }
+                m = fn_eval();
+                logf_("funnel: cuts %d and %d together: every way in now shares the last %.0f", g_ncuts - 2, g_ncuts - 1, m);
+                continue;
+            }
         }
         if (!bestn) break;
         for (int q = 0; q < bestn; q++) g_fn_blk[bestseg[q]] = 1;
@@ -3183,10 +3229,11 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             float cx = 0, cy = 0, cz = 0;
             for (int q = 0; q < n; q++) { cx += g_fn_pos[g_cuts[k].cell[q]].x; cy += g_fn_pos[g_cuts[k].cell[q]].y; cz += g_fn_pos[g_cuts[k].cell[q]].z; }
             cx /= n; cy /= n; cz /= n;
-            float half = 0.5f * g_fn_step * n + 1000.f, lo = 1e9f, hi = -1e9f; int ok = 1;
+            /* the narrowest opening along the line or 250 in front or behind it (a doorway is narrow
+               only in its frame: the rooms either side are wide open, and those don't count) */
+            float half = 0.5f * g_fn_step * n + 1000.f, lo = 1e9f, hi = -1e9f, dep = 0; int ok = 1, found = 0;
             for (int depth = -1; depth <= 1 && ok; depth++)
             {
-                /* the free run through the middle, at this depth */
                 int fr[64]; int m = 0;
                 for (float t = -half; t <= half + 1.f && m < 64; t += 250.f)
                 {
@@ -3196,15 +3243,16 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                 }
                 if (!ok) break;
                 int mid = m / 2;
-                if (!fr[mid]) { int b = -1; for (int d = 1; d < 6 && b < 0; d++) { if (mid - d >= 0 && fr[mid - d]) b = mid - d; else if (mid + d < m && fr[mid + d]) b = mid + d; } if (b < 0) { ok = 0; break; } mid = b; }
+                if (!fr[mid]) { int b = -1; for (int d = 1; d < 6 && b < 0; d++) { if (mid - d >= 0 && fr[mid - d]) b = mid - d; else if (mid + d < m && fr[mid + d]) b = mid + d; } if (b < 0) continue; mid = b; }
                 int a = mid, z = mid;
                 while (a > 0 && fr[a - 1]) a--;
                 while (z < m - 1 && fr[z + 1]) z++;
-                if (a == 0 || z == m - 1) { ok = 0; break; }   /* no wall seen: not a way to close */
+                if (a == 0 || z == m - 1) continue;   /* no wall seen at this depth: open floor */
                 float l2 = -half + 250.f * a, h2 = -half + 250.f * z;
-                lo = lo > 1e8f ? l2 : fmaxf(lo, l2); hi = hi < -1e8f ? h2 : fminf(hi, h2);
+                if (!found || h2 - l2 < hi - lo) { lo = l2; hi = h2; dep = depth * 250.f; found = 1; }
             }
-            if (!ok || hi < lo || hi - lo > 3500.f) { g_cut_state[k] = 2; logf_("funnel: cut %d: no closable opening found there, left out", k); continue; }
+            if (!ok || !found || hi - lo > 3000.f) { g_cut_state[k] = 2; logf_("funnel: cut %d: no closable opening found there, left out", k); continue; }
+            if (h) cy += dep; else cx += dep;
             int nb = 0;
             for (float t = lo; nb < 14; t += 500.f)
             {
