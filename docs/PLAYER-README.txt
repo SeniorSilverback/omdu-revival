@@ -199,7 +199,10 @@ The server window takes a few commands (type them and press Enter; "help" lists 
                                   other Sabotage team, at difficulty 0-9: the bots' build coin
                                   x(0.5 + 0.5 x difficulty), so 1 normal, 2 x1.5, 4 x2.5, and
                                   their trap tiers: 0 all first tier, 1 the leader's own tiers
-                                  and parts, each step above one tier higher (up to the top)
+                                  and parts (a middle tier for traps the leader doesn't have),
+                                  each step above one tier higher (up to the top). Bots bring
+                                  their own trap deck (barricade, brimstone, tar, spikes, arrow
+                                  wall, wall blades, ceiling ballista) and the leader's guardians
                                   (default 1, kept until changed; bots 0 = off; experimental)
   accounts                        list the accounts on the server
   sabotage reset <account name>   clear that account's Sabotage rating

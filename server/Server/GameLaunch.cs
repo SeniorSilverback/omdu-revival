@@ -281,10 +281,14 @@ public static class GameLaunch
                             && BotHeroes.Contains(i.Name, StringComparer.OrdinalIgnoreCase)).OrderBy(_ => Random.Shared.Next()).ToList();
                     if (heroes.Count == 0) heroes = GameData.Items.Values.Where(i => i.Kind == GameData.ItemKind.Hero && i.Guid != lead.HeroGuid).OrderBy(_ => Random.Shared.Next()).ToList();
                     List<Decks.Card> cards = (lead.LobbyDeckOverride ?? l.DeckOf(lead)?.Cards ?? new List<Decks.Card>()).Where(c => Progression.Owns(c.ItemGuid)).ToList();
+                    // The bots' own deck (what their building needs, whatever the leader brings), with the
+                    // leader's guardians for the one they place.
+                    List<Decks.Card> botCards = BotDeck();
+                    botCards.AddRange(cards.Where(c => GameData.Items.TryGetValue(c.ItemGuid, out var gi) && gi.Kind == GameData.ItemKind.Guardian));
                     for (int i = 0; i < TestBots + (l.IsSabotage ? TestBotsTheirs : 0) && i < heroes.Count; i++)
                     {
                         string id = $"OMDUBOT{i + 1}";
-                        List<string> loadout = LoadoutLines(heroes[i], cards, tierOverride, 0, 0, tierShift: BotTierShift(BotDifficulty));
+                        List<string> loadout = LoadoutLines(heroes[i], botCards, tierOverride, 0, 0, tierShift: BotTierShift(BotDifficulty), bot: true);
                         loadout[0] = $"PlayerName={BotPlayerName(heroes[i].Name)}";
                         loadout.RemoveAll(x => x.StartsWith("AccountSUID="));
                         Ini.ReplaceSection(charData, $"RCharacterData_{id} RCharacterData", loadout);
@@ -424,7 +428,27 @@ public static class GameLaunch
     // account would have them; each step above one more tier, up to the top tier.
     public static int BotTierShift(int difficulty) => difficulty <= 0 ? int.MinValue : difficulty - 1;
 
-    private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false, int tierShift = 0)
+    // The bots' deck: the traps their building is made for (the zigzag's barricades; brimstone at the
+    // front, tar in front of the wall traps, spikes after; arrow walls and wall blades on the corridor
+    // walls; a ceiling ballista over the way), so they never depend on what the leader brings.
+    static readonly string[] BotTraps =
+    {
+        "RItemTrapBarricade", "RItemTrapBrimstone", "RItemTrapTar", "RItemTrapSpikes",
+        "RItemTrapArrowWall", "RItemTrapWallBlades", "RItemTrapBallistaCeiling",
+    };
+    static List<Decks.Card> BotDeck()
+    {
+        var deck = new List<Decks.Card>();
+        foreach (string t in BotTraps)
+        {
+            var it = GameData.Items.Values.FirstOrDefault(i => i.Kind == GameData.ItemKind.Trap && i.Template == "SpitfireGame." + t);
+            if (it != null) deck.Add(new Decks.Card { ItemGuid = it.Guid, Slot = deck.Count });
+            else Log.Warn($"Bot deck: no trap {t} in the game data");
+        }
+        return deck;
+    }
+
+    private static List<string> LoadoutLines(GameData.ItemInfo hero, List<Decks.Card> cards, int? trapTier, ulong skin, ulong dye, bool noParts = false, int tierShift = 0, bool bot = false)
     {
         ServerConfig cfg = ServerConfig.Current;
         var bySlot = cards
@@ -473,6 +497,8 @@ public static class GameLaunch
                     .Select(p => p != 0 && GameData.Items.TryGetValue(p, out var part) ? part.Template : "")
                     .ToList();
                 int strength = trapTier.HasValue ? Math.Clamp(trapTier.Value, 1, 7) - 1 : (int)Progression.TrapStrength(it.Guid);
+                // a bot's trap the leader doesn't own: its middle tier
+                if (bot && !trapTier.HasValue && !Progression.Owns(it.Guid)) strength = (int)Progression.MaxStrength(it.Guid) / 2;
                 if (baseOnly) strength = 0;
                 else if (tierShift > 0) strength = Math.Min((int)Progression.MaxStrength(it.Guid), strength + tierShift);
                 lines.Add($"EquippableInventory={Item(it.Template, strength: strength, parts: parts)}");
