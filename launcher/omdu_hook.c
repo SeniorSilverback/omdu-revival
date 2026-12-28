@@ -3341,8 +3341,19 @@ static float fn_eval(void)
         float lim = g_fn_dr[g_fn_start[g]] + 0.5f * g_fn_step;   /* on one of its shortest walks (a grid has many of equal length) */
         for (int c = 0; c < g_fn_n; c++) if (g_fn_dg[g][c] + g_fn_dr[c] > lim) g_fn_common[c] = 0;
     }
+    /* the shared walk, counted where traps go: a step of floor that takes no barricade (stairs, a
+       stage) counts a fifth. A shared walk down stairs held no traps and lost wave 1 (Throne Room,
+       autotest), so the plan picks blocks that share the walk over trap floor */
+    int mc = -1;
+    for (int c = 0; c < g_fn_n; c++) if (g_fn_common[c] && (mc < 0 || g_fn_dr[c] > g_fn_dr[mc])) mc = c;
+    if (mc < 0) return 0;
     float m = 0;
-    for (int c = 0; c < g_fn_n; c++) if (g_fn_common[c] && g_fn_dr[c] > m) m = g_fn_dr[c];
+    for (int c = mc, n = 0; c >= 0 && n < FN_MAX; c = g_fn_pr[c], n++)
+    {
+        int p2 = g_fn_pr[c];
+        float d = p2 >= 0 ? g_fn_dr[c] - g_fn_dr[p2] : 0.f;
+        m += g_fn_code[c] == 0 ? d : 0.2f * d;
+    }
     return m;
 }
 /* how near a cell is to a spawn or the rift, in cells (cuts stay clear of both) */
@@ -4006,7 +4017,7 @@ static void pick_kill_zone(void)
         /* the game's floor grid (after any cuts): where every way in's walk is shared */
         nc = 0;
         for (int c = 0; c < g_fn_n; c++)
-            if (g_fn_common[c] && !g_fn_blk[c]) { ncom++; if (g_fn_dr[c] > mrg) mrg = g_fn_dr[c]; if (g_fn_dr[c] >= 1500.f && nc < 1600) { cand_cell[nc] = c; cand[nc++] = g_fn_pos[c]; } }
+            if (g_fn_common[c] && !g_fn_blk[c]) { ncom++; if (g_fn_dr[c] > mrg) mrg = g_fn_dr[c]; if (g_fn_dr[c] >= 1500.f && g_fn_code[c] == 0 && nc < 1600) {   /* (on trap floor: not stairs) */ cand_cell[nc] = c; cand[nc++] = g_fn_pos[c]; } }
         if (nc) { merged = 2; gridc = 1; logf_("route: on the floor grid the ways in share the last %.0f (%d cells)", mrg, ncom); }
         else { for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k]; logf_("route: on the floor grid the ways in only meet at the rift: one is defended"); }
     }
