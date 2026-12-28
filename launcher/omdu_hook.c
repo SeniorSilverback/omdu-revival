@@ -3560,7 +3560,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                 if (h) cy += dep; else cx += dep;
                 g_cut_s[k].x = h ? cx + lo : cx; g_cut_s[k].y = h ? cy : cy + lo; g_cut_s[k].z = cz - 40.f;
                 g_cut_ux[k] = h ? 1.f : 0.f; g_cut_uy[k] = h ? 0.f : 1.f; g_cut_len[k] = hi - lo;
-                logf_("funnel: cut %d: opening %.0f wide", k, hi - lo + 512.f);
+                logf_("funnel: cut %d: opening %.0f wide, from %.0f %.0f %.0f along %.0f %.0f", k, hi - lo + 512.f, g_cut_s[k].x, g_cut_s[k].y, g_cut_s[k].z, g_cut_ux[k], g_cut_uy[k]);
             }
         }
         /* one more towards the wall after the first (flush with it), then on along the line */
@@ -3582,7 +3582,11 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                 g_cut_t[k] = tact + 512.f;
                 return bar;
             }
-            logf_("funnel: %s %d: no barricade fits %.0f along: a hole is left", g_cuts[k].partial ? "wall" : "cut", k, t);
+            {
+                vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * t; c.y += g_cut_uy[k] * t;
+                logf_("funnel: %s %d: no barricade fits %.0f along (at %.0f %.0f %.0f, the game says %d): a hole is left",
+                      g_cuts[k].partial ? "wall" : "cut", k, t, c.x, c.y, c.z, spot_code(g_barr_tmpl, c));
+            }
             g_cut_t[k] = t + 512.f;
         }
         g_cut_state[k] = 2;
