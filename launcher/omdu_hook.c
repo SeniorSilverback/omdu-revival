@@ -3366,6 +3366,21 @@ static int fn_near_end(int c)
 }
 /* the run of floor across the way at c (along x if horiz, else y), wall to wall: up to 7 cells */
 #define FN_SEGMAX 16
+/* Can a row of barricades cover these points? A barricade is two points wide: a point that takes none
+   (broken planks, a ledge's edge) is covered by one on the point beside it, so it may sit next to one
+   that takes a barricade, never two in a row (Throne Room: the user blocks over the planks so). */
+static int fn_coverable(const int *pt, int n)
+{
+    for (int q = 0; q < n; q++)
+    {
+        int c = g_fn_code[pt[q]];
+        if (c == 0) continue;
+        if (c == 7 || c == 8 || c < 0) return 0;
+        int l = q > 0 && g_fn_code[pt[q - 1]] == 0, r = q + 1 < n && g_fn_code[pt[q + 1]] == 0;
+        if (!l && !r) return 0;
+    }
+    return 1;
+}
 static int fn_segment(int c, int horiz, int *out)
 {
     int n = 0, a = c, b = c, lim = (int)(3000.f / g_fn_step);
@@ -3374,8 +3389,8 @@ static int fn_segment(int c, int horiz, int *out)
     for (;;) { int v = fn_nb(a, dneg); if (v < 0 || g_fn_blk[v]) break; a = v; if (++n >= lim) return 0; }
     for (;;) { int v = fn_nb(b, dpos); if (v < 0 || g_fn_blk[v]) break; b = v; if (++n >= lim) return 0; }
     int k = 0;
-    for (int v = a; ; v = fn_nb(v, dpos)) { if (g_fn_code[v] != 0) return 0; out[k++] = v; if (v == b || k >= FN_SEGMAX) break; }   /* every point must take a barricade */
-    return k;
+    for (int v = a; ; v = fn_nb(v, dpos)) { out[k++] = v; if (v == b || k >= FN_SEGMAX) break; }
+    return fn_coverable(out, k) ? k : 0;
 }
 static int fn_bars(int n) { return (int)((n * g_fn_step + 499.f) / 500.f); }   /* barricades a run of n points takes */
 static int walked_near(vec3 c, float rad);
@@ -3587,7 +3602,7 @@ static void funnel_plan(void)
                         {
                             int s0 = side ? n - len : 0;
                             if (pos < s0 || pos >= s0 + len) continue;
-                            int bad = 0; for (int q = s0; q < s0 + len; q++) if (g_fn_code[run[q]] != 0) bad = 1;
+                            int bad = !fn_coverable(run + s0, len);
                             if (bad) continue;
                             /* no half-block strip between the barricades and a wall beside them: it takes
                                no trap and is no lane (the user: "half a block from the wall"). A strip
@@ -3880,7 +3895,8 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                 int code = spot_code(g_barr_tmpl, c);
                 logf_("funnel: %s %d: no barricade fits %.0f along (at %.0f %.0f %.0f, the game says %d): %s",
                       g_cuts[k].partial ? "wall" : "cut", k, t, c.x, c.y, c.z, code,
-                      code >= 3 && code <= 6 ? "the wall's there (no gap)" : code == 7 ? "it would close the last way to the rift: a gap is left" : "a gap is left");
+                      code >= 3 && code <= 6 ? (t <= g_cut_len[k] && walked_at(c.x, c.y, 200.f) > 0 ? "no-build floor minions walk: a gap is left" : "the wall's there (no gap)")
+                      : code == 7 ? "it would close the last way to the rift: a gap is left" : "a gap is left");
             }
             g_cut_t[k] = t + 512.f;
         }
