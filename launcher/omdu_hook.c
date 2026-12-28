@@ -61,12 +61,14 @@ typedef struct { void *data; int32_t num, max; } TArray;
 static uintptr_t g_base;
 static char g_log[MAX_PATH];
 
+static int g_log_port;   /* match servers share one log file: each line says which port wrote it */
 static void logf_(const char *fmt, ...)
 {
     FILE *f = fopen(g_log, "a");
     if (!f) return;
     SYSTEMTIME t; GetLocalTime(&t);
     fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d.%03d  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    if (g_log_port) fprintf(f, "[%d] ", g_log_port);
     va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a);
     fputc('\n', f);
     fclose(f);
@@ -1775,6 +1777,19 @@ static void bots_check(void)
                 if (!told++) logf_("autotest: bots only here; bot %d's go-break ready was %d, kept not ready", i, read_bool(pri, L"mGoBreakReady"));
                 write_bool(pri, L"mGoBreakReady", 0);
             }
+    }
+    /* every rift point lost, with the time and the wave: the autotest's account of where a run went wrong */
+    static int o_rp = -2;
+    if (o_rp == -2 && g_bot_gri) o_rp = find_prop(g_bot_gri, L"RiftPoints");
+    if (g_bot_gri && o_rp >= 0)
+    {
+        static int last_rift = -1;
+        int rp = *(int32_t *)((uint8_t *)g_bot_gri + o_rp);
+        if (rp != last_rift)
+        {
+            if (last_rift >= 0) logf_("rift: %d left (was %d), wave %d, %s", rp, last_rift, wave, on_break ? "build break" : "fighting");
+            last_rift = rp;
+        }
     }
     static ULONGLONG status_at;
     if (now >= status_at)
@@ -5519,7 +5534,12 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved)
         snprintf(g_preload_file, sizeof g_preload_file, "%s\\omdu_preload.txt", exe);
         snprintf(g_par_file, sizeof g_par_file, "%s\\omdu_par.txt", exe);
         /* A dedicated server (Sabotage's second team) logs to its own file. */
-        if (wcsstr(GetCommandLineW(), L" server ")) snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
+        if (wcsstr(GetCommandLineW(), L" server "))
+        {
+            snprintf(g_log, sizeof g_log, "%s\\omdu_hook_server.txt", exe);
+            const wchar_t *pp = wcsstr(GetCommandLineW(), L"-port=");
+            g_log_port = pp ? _wtoi(pp + 6) : 0;
+        }
         else
         {
             if (wcsstr(GetCommandLineW(), L" -omduclient")) { snprintf(g_log, sizeof g_log, "%s\\omdu_hook_client.txt", exe); g_title_test = 1; }
