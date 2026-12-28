@@ -2843,6 +2843,70 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
     return 0;
 }
 
+/* Several ways in (Banquet Hall: two lanes from two sets of warcamps that meet only in the rift's
+   room): the walked spots as a graph (neighbours within 700 on about the same floor) and the shortest
+   walk to the rift from each set of warcamps. A spot on every set's shortest walk (within 1500) is
+   passed by all the minions: the kill zone goes there, or one lane goes undefended. */
+static float g_kz_min_along = -1e9f;   /* maze rows before this are on one lane only: left out */
+static float g_wd[1200], g_wdr[1200];
+static void walk_dist(int s, float *D)
+{
+    static unsigned char done[1200];
+    for (int k = 0; k < g_nspots; k++) { D[k] = 1e30f; done[k] = 0; }
+    D[s] = 0;
+    for (;;)
+    {
+        int u = -1; float bu = 1e29f;
+        for (int k = 0; k < g_nspots; k++) if (!done[k] && D[k] < bu) { bu = D[k]; u = k; }
+        if (u < 0) break;
+        done[u] = 1;
+        for (int v = 0; v < g_nspots; v++)
+        {
+            if (done[v]) continue;
+            float dx = g_spots[v].x - g_spots[u].x, dy = g_spots[v].y - g_spots[u].y, d2 = dx * dx + dy * dy;
+            if (d2 > 700.f * 700.f || fabsf(g_spots[v].z - g_spots[u].z) > 250.f) continue;
+            float nd = bu + sqrtf(d2);
+            if (nd < D[v]) D[v] = nd;
+        }
+    }
+}
+static int nearest_spot(float x, float y, float maxd)
+{
+    int b = -1; float bd = maxd * maxd;
+    for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - x, dy = g_spots[k].y - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; b = k; } }
+    return b;
+}
+/* 1 in common[] for spots every set of warcamps' minions pass; g_wdr = walk to the rift. Returns
+   the number of sets of warcamps that walk to the rift (under 2: nothing marked) */
+static int lane_merge(unsigned char *common)
+{
+    if (g_nspots < 200 || g_kz_rift < 0) return 0;
+    float gx[4], gy[4]; int ng = 0;
+    for (int i = 0; i < g_nrifts; i++)
+    {
+        if (!g_rift_wc[i]) continue;
+        int j = 0;
+        for (; j < ng; j++) { float dx = g_rift_loc[i][0] - gx[j], dy = g_rift_loc[i][1] - gy[j]; if (dx * dx + dy * dy < 3000.f * 3000.f) break; }
+        if (j == ng && ng < 4) { gx[ng] = g_rift_loc[i][0]; gy[ng] = g_rift_loc[i][1]; ng++; }
+    }
+    if (ng < 2) return ng;
+    int rs = nearest_spot(g_rift_loc[g_kz_rift][0], g_rift_loc[g_kz_rift][1], 2500.f);
+    if (rs < 0) return 0;
+    walk_dist(rs, g_wdr);
+    for (int k = 0; k < g_nspots; k++) common[k] = g_wdr[k] < 1e29f;
+    int used = 0;
+    for (int j = 0; j < ng; j++)
+    {
+        int s0 = nearest_spot(gx[j], gy[j], 2500.f);
+        if (s0 < 0 || g_wdr[s0] > 1e29f) continue;   /* no walk seen from there yet */
+        walk_dist(s0, g_wd);
+        for (int k = 0; k < g_nspots; k++) if (g_wd[k] + g_wdr[k] > g_wdr[s0] + 1500.f) common[k] = 0;
+        used++;
+    }
+    logf_("route: %d sets of warcamps, %d walking to the rift seen", ng, used);
+    return used;
+}
+
 /* The kill zone: a point 35-65% of the way from where the minions come in to the rift (on the lane
    or where minions walked), the one with the most trap grids around (walls and ceilings double: a
    corridor), away from any fork. Its axis is the way the minions walk there: the main direction of
@@ -2878,11 +2942,21 @@ static void pick_kill_zone(void)
             zones[nzones++] = zp;
         }
     }
+    /* more than one way in: only where all of them have joined, and as far from the rift there as
+       leaves room for a maze (1500+ of walk to the rift) */
+    static unsigned char common[1200]; int merged = 0, ncom = 0; float mrg = 0;
+    if (lane_merge(common) >= 2)
+    {
+        nc = 0;
+        for (int k = 0; k < g_nspots; k++) if (common[k]) { ncom++; if (g_wdr[k] > mrg) mrg = g_wdr[k]; if (g_wdr[k] >= 1500.f && nc < 1600) cand[nc++] = g_spots[k]; }
+        if (nc) { merged = 1; logf_("route: the ways in meet %.0f of walk before the rift (%d spots all pass)", mrg, ncom); }
+        else { nc = 0; for (int k = 0; k < g_nspots && nc < 1600; k++) cand[nc++] = g_spots[k]; logf_("route: the ways in only meet at the rift: one is defended"); }
+    }
     float best = -1e9f, bp = 0; vec3 at = cand[0]; int found = 0;
     for (int k = 0; k < nc; k++)
     {
         float pr = entry_progress(cand[k]);
-        if (pr < 0.35f || pr > 0.65f) continue;
+        if (!merged && (pr < 0.35f || pr > 0.65f)) continue;
         /* only floor the minions really walk on: 4+ walked spots close by at the same height (a few
            sampled high up are fliers or jumps, and a lane point can sit on a ledge) */
         int dense = 0;
@@ -2910,7 +2984,8 @@ static void pick_kill_zone(void)
                 float ex = g_grids[s][g].loc.x - cand[k].x, ey = g_grids[s][g].loc.y - cand[k].y, ez = g_grids[s][g].loc.z - cand[k].z;
                 if (ex * ex + ey * ey < 900.f * 900.f && fabsf(ez) < 800.f) score += s ? 2.f : 1.f;
             }
-        score -= fabsf(pr - 0.5f) * 6.f;
+        if (merged) { int q = nearest_spot(cand[k].x, cand[k].y, 10.f); if (q >= 0) score += fminf(g_wdr[q], 4000.f) / 400.f; }   /* earlier: room for the maze (up to 4000 of walk) */
+        else score -= fabsf(pr - 0.5f) * 6.f;
         /* next to one of our guardian zones in front of the rift: the guardian becomes part of the maze */
         if (0 && nzones) { float zb = 0;   /* (pulling it to a guardian zone put it up on the entry ledge on The Baths: off for now) */ for (int z = 0; z < nzones; z++) { float zx = zones[z].x - cand[k].x, zy = zones[z].y - cand[k].y, zd = zx * zx + zy * zy;
                         if (zd < 1500.f * 1500.f && fabsf(zones[z].z - cand[k].z) < 600.f) { float b = 6.f * (1.f - sqrtf(zd) / 1500.f); if (b > zb) zb = b; } } score += zb; }
@@ -2927,15 +3002,38 @@ static void pick_kill_zone(void)
         if (dx * dx + dy * dy > 1500.f * 1500.f || fabsf(g_spots[k].z - at.z) > 400.f) continue;
         sxx += dx * dx; sxy += dx * dy; syy += dy * dy; nw++;
     }
-    if (nw >= 8)
+    int merged_axis = 0;
+    if (merged)
+    {
+        /* where all the ways in have joined, the walked spots around come from every way: the axis is
+           the shared walk on towards the rift instead (the shared spots 500-2000 further on) */
+        int q0 = nearest_spot(at.x, at.y, 10.f); float sx = 0, sy = 0; int ns = 0;
+        if (q0 >= 0)
+            for (int k = 0; k < g_nspots; k++)
+                if (common[k] && g_wdr[k] < g_wdr[q0] - 500.f && g_wdr[k] > g_wdr[q0] - 2000.f)
+                { float dx = g_spots[k].x - at.x, dy = g_spots[k].y - at.y, l = sqrtf(dx * dx + dy * dy); if (l > 1.f) { sx += dx / l; sy += dy / l; ns++; } }
+        float l = sqrtf(sx * sx + sy * sy);
+        if (ns >= 3 && l > 0.5f) { ax = sx / l; ay = sy / l; merged_axis = 1; }
+    }
+    if (nw >= 8 && !merged_axis)
     {
         float ang = 0.5f * atan2f(2.f * sxy, sxx - syy), px = cosf(ang), py = sinf(ang);
         if (px * ax + py * ay < 0) { px = -px; py = -py; }   /* pointing towards the rift */
         ax = px; ay = py;
     }
     g_kz_dx = ax; g_kz_dy = ay;
+    if (merged)
+    {
+        /* the maze starts where the ways in have joined: rows before that block one way only */
+        int q0 = nearest_spot(at.x, at.y, 10.f); float mn = 0;
+        for (int k = 0; k < g_nspots; k++)
+            if (common[k] && q0 >= 0 && g_wdr[k] >= g_wdr[q0])
+            { float a = (g_spots[k].x - at.x) * ax + (g_spots[k].y - at.y) * ay; if (a < mn) mn = a; }
+        g_kz_min_along = mn - 250.f;
+        logf_("grids: the ways in meet %.0f before the kill zone (maze rows from there on)", -mn);
+    }
     g_kz = at; g_has_kz = 1;
-    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way in, minions walking %.2f %.2f (%s; score %.1f; %d guardian zones in front)", at.x, at.y, at.z, bp * 100.f, ax, ay, nw >= 8 ? "from where they walked" : "entry to rift", best, nzones);
+    logf_("grids: kill zone at %.0f %.0f %.0f, %.0f%% of the way in, minions walking %.2f %.2f (%s; score %.1f; %d guardian zones in front)", at.x, at.y, at.z, bp * 100.f, ax, ay, merged_axis ? "the shared walk on" : nw >= 8 ? "from where they walked" : "entry to rift", best, nzones);
 }
 
 /* A channel, the way a player builds it: the kill zone's floor is closed with barricades across its
@@ -3204,6 +3302,13 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             }
             else row_ok[r] = 0;
         }
+        for (int r = 0; r < ZZ_ROWS; r++)
+            if (row_ok[r] && ZZ_ALONG(r) < g_kz_min_along)
+            {
+                if (g_row_on[r] && row_exact[r]) exact_ok--;
+                row_ok[r] = 0; g_row_on[r] = 0;
+                logf_("bots: zigzag row %d: before the ways in meet, left out", r);
+            }
         /* each row's gap goes where minions have walked: a gap no minion reaches (behind a door
            frame, in a dead corner) closes the way. With no walked spot at either end, no row. */
         for (int r = 0; r < ZZ_ROWS; r++)
