@@ -2981,7 +2981,11 @@ static void channel_setup(void)
    built one at a time once the maze's trap spots are full (the user's build: a bigger maze before
    spreading traps around). g_row_ok: the row can be built; g_row_on: it is part of the maze now. */
 #define ZZ_ROWS 6
-#define ZZ_ALONG(r) (-3000.f + 1000.f * (float)(r))
+/* each row's place along the kill zone: every 1000 from 3000 before its middle, unless the floor
+   there doesn't make a row (a door frame, the start of a room): then up to 500 further out */
+static float g_row_along[6] = { -3000.f, -2000.f, -1000.f, 0.f, 1000.f, 2000.f };
+#define ZZ_ALONG(r) (g_row_along[r])
+#define ZZ_CORRIDOR(r) (0.5f * (g_row_along[r] + g_row_along[(r) + 1]))   /* between row r and the next */
 static unsigned char g_row_ok[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_on[ZZ_ROWS] = { 0, 0, 1, 1, 1, 0 }, g_row_exp[ZZ_ROWS], g_row_flip[ZZ_ROWS];
 static float g_row_l[ZZ_ROWS], g_row_r[ZZ_ROWS];
 /* Opens the next expansion row, next to the maze, the entrance side first. 1 if one opened. */
@@ -3102,7 +3106,15 @@ static void *place_barricade(void *pawn, void *place, int p_item, int p_loc, int
             float along = ZZ_ALONG(r), lo, hi;
             int base = r >= 2 && r <= 4;
             g_row_on[r] = 0; g_row_exp[r] = 0;
-            if (row_opening(along, &lo, &hi))
+            int found = row_opening(along, &lo, &hi);
+            /* not here: a little further out (away from the maze's middle row) */
+            if (!found && r != 3)
+                for (int k = 1; k <= 2 && !found; k++)
+                {
+                    float a2 = along + (r > 3 ? 250.f : -250.f) * k;
+                    if (row_opening(a2, &lo, &hi)) { found = 1; along = g_row_along[r] = a2; logf_("bots: zigzag row %d: moved to %.0f along", r, a2); }
+                }
+            if (found)
             {
                 /* from the game: the end middles sit a half barricade off the walls */
                 row_l[r] = hi + 250.f; row_r[r] = lo - 250.f; row_exact[r] = 1;
@@ -3231,7 +3243,7 @@ static int floor_spot_at(int q, float *along, float *side, int *order, int *outs
             {
                 float sd = from + step * k;
                 if (sd > wl - 249.f || sd < wr + 249.f) break;
-                if (q == n++) { *along = ROW_ALONG(r) + 500.f; *side = sd; *order = ord + k; return 1; }
+                if (q == n++) { *along = ZZ_CORRIDOR(r); *side = sd; *order = ord + k; return 1; }
             }
             ord += cells;
         }
@@ -3300,7 +3312,7 @@ static float grid_dist2(vec3 g)
            has them in front of it for its whole reach (a trap beside a gap is only passed) */
         float bestc = 1e9f; int have = 0;
         for (int r = 0; r + 1 < ZZ_ROWS; r++)
-            if (g_row_on[r] && g_row_on[r + 1]) { float c = fabsf(along - (ZZ_ALONG(r) + 500.f)); if (c < bestc) bestc = c; have = 1; }
+            if (g_row_on[r] && g_row_on[r + 1]) { float c = fabsf(along - ZZ_CORRIDOR(r)); if (c < bestc) bestc = c; have = 1; }
         if (!have)   /* a single row: the floor just before and after it, where minions turn to its gap */
             for (int r = 0; r < ZZ_ROWS; r++)
                 if (g_row_on[r]) { float r0 = ZZ_ALONG(r), c = fminf(fabsf(along - (r0 - 500.f)), fabsf(along - (r0 + 500.f))); if (c < bestc) bestc = c; have = 1; }
