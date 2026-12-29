@@ -96,7 +96,7 @@ public static class Achievements
         new(1030, H, "ico_ach_oziel_souls", 500, Track.BestInMatch, "PeakGenericResource", "Oziel"),   // souls in 1 match: his soul resource (a generic resource), highest seen
         new(1031, K, "ico_ach_minion_100k", 100_000, Track.Lifetime, "MinionKills"),
         new(1032, K, "ico_ach_minion_hazards", 1_000, Track.Lifetime, "KillDmg_RDamageTypeDamageVolume"),   // any death by hazard damage, whatever pushed it in (a hero, a flip trap)
-        new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "KillBy_RTrapEnvironment*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
+        new(1033, K, "ico_ach_enviromental_5k", 5_000, Track.Lifetime, "Task_SilverKillWithEnvironmentalTraps|KillBy_RTrapEnvironment*+KillBy_RThrownObject*"),   // environmental traps (the map's own: chandeliers, boulders, ...)
         new(1034, I, "ico_ach_coin_billionI", 200_000_000, Track.Lifetime, "TrapCoinSpent"),
         new(1035, U, "ico_ach_unchained_hour", 60, Track.Lifetime, "UnchainedMinutes"),   // minutes Unchained (the hook times ESN_PlayerUnchainedStart/End)
         new(1036, U, "ico_ach_five_star_natural", 1, Track.HeroLifetime, "FiveStarNoUnchained"),   // a five-star Master/Rift Lord win without going Unchained (server-side; own Unchained time)
@@ -406,7 +406,12 @@ public static class Achievements
 
     private static ulong Value(Def d, PlayerState p)
     {
-        double Stat(string k) => p.LifetimeStats.GetValueOrDefault(k);
+        // A stat, "A+B" (a sum), "A*" (every stat matching), "A|B" (the larger: the game's own counter
+        // or ours). Patterns didn't work here before: environment, chandelier and boulder kills read 0.
+        double Part(string k) => k.Contains('*')
+            ? p.LifetimeStats.Where(kv => Glob(k).IsMatch(kv.Key)).Sum(kv => kv.Value)
+            : p.LifetimeStats.GetValueOrDefault(k);
+        double Stat(string k) => k.Split('|').Max(alt => alt.Split('+').Sum(Part));
         switch (d.Track)
         {
             case Track.Prologue: return 1;   // the Prologue always counts as done here
