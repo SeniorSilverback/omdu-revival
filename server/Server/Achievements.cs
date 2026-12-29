@@ -105,7 +105,7 @@ public static class Achievements
         new(1040, I, "ico_ach_combo_fifteen", 15, Track.BestInMatch, "BestCombo"),
         new(1041, K, "ico_ach_boss_kills", 500, Track.Lifetime, "NumBossKills"),
         new(1042, H, "ico_ach_tundra_shift", 250_000, Track.HeroLifetime, "Task_TundraRollDistance", "Tundra"),   // distance rolled (the game's own counter)
-        new(1043, H, "ico_ach_gabriella_q", 30, Track.BestInMatch, "Task_SorceressKillWithKineticPulse|PeakKillsAfterUse_*FireAllTraps*", "Gabriella"),   // most kills within 1s of Kinetic Pulse; untested
+        new(1043, H, "ico_ach_gabriella_q", 30, Track.BestInMatch, "Task_SorceressKillWithKineticPulse|PeakKillBurst_Weapon_Sorceress_m1", "Gabriella"),   // most kills with one Kinetic Pulse: her right click (Steam: ACH_GABRIELLA_SECONDARY); untested
         new(1044, S, "ico_ach_weekly_challenge_50star", 50, Track.ChallengeStars),
         new(1045, I, "ico_ach_endless_wave_15", 15, Track.EndlessWaves),
         new(1046, I, "ico_ach_endless_wave_25", 25, Track.EndlessWaves),
