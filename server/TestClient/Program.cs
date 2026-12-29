@@ -206,10 +206,22 @@ if (args.Length > 1 && args[1] == "--party-leader")
     Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(600);
     Thread.Sleep(1500);
     Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(3000);
+    if (args.Length > 2 && args[2] == "slow") Drain(8000);   // (the friend's Dashboard drops and comes back meanwhile)
     // The host's game ends: everyone's stats, by account number.
     string players = "S1~Kills:3,MinionKills:300,TrapKills:120,BestCombo:6,WaveCount:6,ConsumableUses0:0,ConsumableUses1:0;S2~Kills:9,MinionKills:250,TrapKills:90,BestCombo:4,ConsumableUses0:2,ConsumableUses1:0;";
     using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   host game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=win&rift=25&riftmax=25&secs=300&coin=26000&traps=40&wavesecs=378&stats=Kills:3,MinionKills:300,WaveCount:7,TotalDynamicScore:100000,ParTimeForStar:300&players={players}").Result.Length);
     Drain(4000);
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--friend-back")
+{
+    // The friend's Dashboard logs in again during the match; then the friend's game ends.
+    Send(new SteamLoginRequest { SteamID = 76561198000000042 }); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    int k = int.Parse(File.ReadAllText("/tmp/rj_key"));
+    using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={k}&result=unknown").Result.Length);
+    Drain(9000);
     tcp.Close();
     return;
 }
@@ -224,6 +236,7 @@ if (args.Length > 1 && args[1] == "--party-friend")
     Send(new RequestLobbySelectCharacter { LobbyID = lobbyId, SelectedCharacter = 100120, IsCharacterSelected = true }); Drain(1500);
     Send(new RequestLobbySelectReady { LobbyID = lobbyId, Ready = true }); Drain(1000);
     for (int i = 0; i < 20 && joinKey == 0; i++) Drain(500);   // wait for the start
+    if (args.Length > 2 && args[2] == "drop") { File.WriteAllText("/tmp/rj_key", joinKey.ToString()); Console.WriteLine("   FRIEND DASHBOARD DROPS"); tcp.Client.Close(); return; }
     // The friend's game ends first: its own report has no stats.
     using (var http = new System.Net.Http.HttpClient()) Console.WriteLine("   friend game-ended: " + http.GetStringAsync($"http://127.0.0.1:8302/game-ended?key={joinKey}&result=unknown").Result.Length);
     Drain(9000);

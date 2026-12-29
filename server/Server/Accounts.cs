@@ -174,8 +174,9 @@ public static class Accounts
 
     public static void Disconnected(Session s)
     {
-        Lobby.RemoveMember(s, "disconnected");
-        Party.Disconnected(s);
+        bool inGame = Lobby.KeepInGame(s);
+        if (!inGame) Lobby.RemoveMember(s, "disconnected");
+        if (!inGame) Party.Disconnected(s);   // (in a match: kept in the party too, for the next lobby)
         Chat.Forget(s);
         if (s.Account == null) return;
         if (Online.TryGetValue(s.Account.Suid, out Session cur) && cur == s) Online.TryRemove(s.Account.Suid, out _);
@@ -260,6 +261,8 @@ public static class Accounts
         Use(a);
         Online[a.Suid] = s;
         Log.Info($"{a.Name} logged in (account {a.Suid})");
+        Lobby.Reattach(s);
+        Party.Reattach(s);
         Social.PresenceChanged(a, ePlayerPresence.PlayerPresence_Online);
         yield return Reply.To(r, NewLoginResponse(r, eAuthLoginUserStatus.AuthLoginUserStatus_Success, a));
     }

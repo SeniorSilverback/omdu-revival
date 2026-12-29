@@ -221,6 +221,19 @@ public sealed class Party
     }
 
     // A player went offline.
+    // A Dashboard that dropped during a match kept its place in the party: the new one takes it.
+    public static void Reattach(Session s)
+    {
+        lock (Gate)
+        {
+            if (s.Party != null) return;
+            Party p = All.Values.FirstOrDefault(x => x.Members.Contains(s.AccountSUID));
+            if (p == null) return;
+            s.Party = p;
+            Log.Info($"Party {p.Id}: {s.Account?.Name ?? "a player"} is back");
+        }
+    }
+
     public static void Disconnected(Session s)
     {
         lock (Gate) s.Party?.Remove(s, kicked: false);

@@ -491,6 +491,37 @@ public sealed class Lobby
         else if (!l.InGame) l.PushAll(ss => l.Detail());
     }
 
+    // A Dashboard that drops while its player's game runs (a network blip, the Dashboard restarted)
+    // used to take the player out of the match's lobby, and the leader's closed it for everyone:
+    // the results then had nowhere to go and the Dashboard offered "rejoin", which started the map
+    // again alone. Now the player stays in the lobby until their game ends, and a Dashboard that
+    // logs in again is put back in their place (Reattach).
+    public static bool KeepInGame(Session s)
+    {
+        Lobby l = s.Lobby;
+        if (l == null || !l.InGame || l.Of(s) == null) return false;
+        Log.Info($"Lobby {l.Id}: {s.Account?.Name ?? "a player"}'s Dashboard dropped during the match; kept in the lobby for when it's back");
+        return true;
+    }
+
+    public static void Reattach(Session s)
+    {
+        foreach (Lobby l in All.Values)
+        {
+            if (!l.InGame) continue;
+            Member m;
+            lock (l.Members) m = l.Members.FirstOrDefault(x => x.Account != null && x.Account.Suid == s.AccountSUID && x.Session != s);
+            if (m == null) continue;
+            Session old = m.Session;
+            m.Session = s;
+            s.Lobby = l;
+            if (old != null) old.Lobby = null;
+            GameLaunch.Rebind(old, s);
+            Log.Info($"Lobby {l.Id}: {s.Account?.Name ?? "a player"}'s Dashboard is back during the match; results will go to it");
+            return;
+        }
+    }
+
     // Called (via the launcher) when a player's game has exited: return that player to the Dashboard
     // menus instead of offering to rejoin. The lobby closes once every player is back.
     public static IEnumerable<BotNetMessage> GameEnded(Session s, bool leave = true)

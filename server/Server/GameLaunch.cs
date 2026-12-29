@@ -33,6 +33,12 @@ public static class GameLaunch
         string.IsNullOrWhiteSpace(ServerConfig.Current.MatchGameRoot) ? GameRoot : ServerConfig.Current.MatchGameRoot;
 
     private static readonly ConcurrentDictionary<int, Session> Running = new();
+    // A player's Dashboard logged in again during the match: its results go to the new one.
+    public static void Rebind(Session old, Session now)
+    {
+        if (old == null) return;
+        foreach (var kv in Running) if (kv.Value == old) Running[kv.Key] = now;
+    }
     // The IP each match's player plays from: only that PC's launcher may report the match.
     private static readonly ConcurrentDictionary<int, System.Net.IPAddress> Reporters = new();
     public static System.Net.IPAddress ReporterOf(int joinKey) => Reporters.TryGetValue(joinKey, out var ip) ? ip : null;
