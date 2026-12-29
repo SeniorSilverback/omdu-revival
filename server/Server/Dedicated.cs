@@ -216,7 +216,16 @@ public static class Dedicated
     // Starts one game server and waits until it takes players.
     static async Task<bool> StartOne(Match m, Srv s, string launcher)
     {
-        try { if (File.Exists(s.LogPath)) File.Delete(s.LogPath); } catch { }
+        // A log of the same name still held open (a match server left running from an earlier server
+        // run: lobby numbers start over at 1001) can't be replaced, and this server's results would never
+        // be found ("a match server exited before the match ended"): a new name then.
+        try { if (File.Exists(s.LogPath)) File.Delete(s.LogPath); }
+        catch
+        {
+            string alt = Path.Combine(Path.GetDirectoryName(s.LogPath)!, Path.GetFileNameWithoutExtension(s.LogPath) + "_" + DateTime.Now.ToString("HHmmss") + ".log");
+            Log.Warn($"Lobby {m.LobbyId}: {Path.GetFileName(s.LogPath)} is in use (an old match server still running? close SpitfireGame.exe in Task Manager); using {Path.GetFileName(alt)}");
+            s.LogPath = alt;
+        }
         var psi = new ProcessStartInfo(launcher, (ServerConfig.Current.DedicatedShowConsole ? "-omdudedicatedshow " : "-omdudedicated ")
                                                  + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath), s.Bots, m.AutoTest))
         {
