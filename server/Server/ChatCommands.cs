@@ -41,6 +41,19 @@ public static class ChatCommands
         // For everyone: which release the server runs (the game's own is in its window title).
         if (line.Trim().Equals("/version", StringComparison.OrdinalIgnoreCase))
             return new() { $"This server runs OMDU Revival {BuildInfo.Version}. Your game's version is in its window title." };
+        // For everyone: a party invite by name (the friends list's menu can close before an option is
+        // picked, so its "Invite to Party" never gets sent).
+        {
+            string[] pw = line.TrimStart('/').Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (pw.Length >= 1 && pw[0].Equals("party", StringComparison.OrdinalIgnoreCase))
+            {
+                if (pw.Length < 2) return new() { "Usage: /party <player name> - invite them to your party." };
+                var msgs = Party.Handle(s, new ServerInviteToParty { PlayerName = pw[1].Trim() }).ToList();
+                foreach (var m in msgs) _ = s.Connection.Send(Reply.Push(s, m));
+                var ack = msgs.OfType<ServerAckInviteToParty>().FirstOrDefault();
+                return new() { ack == null ? "Party invite: no answer." : ack.Status == ePartyOperationStatus.Success ? $"Party invite sent to {pw[1].Trim()}." : $"Party invite to {pw[1].Trim()} not sent: {ack.Status}." };
+            }
+        }
         var cfg = ServerConfig.Current.ChatCommands;
         if (!cfg.Enabled) return new() { "Chat commands are turned off on this server." };
         if (!IsAdmin(s.Account)) return new() { "Chat commands are for this server's admins only." };
