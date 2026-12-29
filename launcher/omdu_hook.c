@@ -4142,10 +4142,14 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             {
                 vec3 c = g_cut_s[k]; c.x += g_cut_ux[k] * t; c.y += g_cut_uy[k] * t;
                 int code = spot_code(g_barr_tmpl, c);
+                /* something standing there (a minion, a hero, a dropped object): the spot is kept and
+                   filled as soon as it's free, like a blown-up barricade (closing the way is what
+                   matters most) */
+                if (code == 8 && t <= g_cut_len[k] && g_cut_np[k] < 16) { g_cut_pos[k][g_cut_np[k]++] = (vec3){ c.x, c.y, c.z + 40.f }; }
                 logf_("funnel: %s %d: no barricade fits %.0f along (at %.0f %.0f %.0f, the game says %d): %s",
                       g_cuts[k].partial ? "wall" : "cut", k, t, c.x, c.y, c.z, code,
                       code >= 3 && code <= 6 ? (t <= g_cut_len[k] && walked_at(c.x, c.y, 200.f) > 0 ? "no-build floor minions walk: a gap is left" : "the wall's there (no gap)")
-                      : code == 7 ? "it would close the last way to the rift: a gap is left" : "a gap is left");
+                      : code == 7 ? "it would close the last way to the rift: a gap is left" : code == 8 ? "something's in the way: filled as soon as it's free" : "a gap is left");
             }
             g_cut_t[k] = t + 512.f;
         }
