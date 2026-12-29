@@ -234,6 +234,7 @@ public static class Dedicated
         };
         Log.Info($"Lobby {m.LobbyId}: starting the {s.Name} on port {s.Port}: {psi.Arguments}");
         s.Proc = Process.Start(psi);
+        KillWithServer(s.Proc);
         var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, ServerConfig.Current.DedicatedStartSeconds));
         while (DateTime.UtcNow < deadline && !s.Proc.HasExited)
         {
@@ -434,6 +435,44 @@ public static class Dedicated
         StartAutoTest(l, new List<Lobby.Member>(), map.MapName, ports, runs);
         return null;
     }
+
+    // Match servers go when this server goes, however it ends (its window closed, a crash): their
+    // launchers are put in a job that Windows closes with this process, and each launcher already
+    // takes its match server with it. One left running kept its port and log open (a later match
+    // moved to 7778 and its results were lost).
+    static IntPtr _job;
+    static void KillWithServer(Process p)
+    {
+        if (!OperatingSystem.IsWindows() || p == null) return;
+        try
+        {
+            if (_job == IntPtr.Zero)
+            {
+                _job = CreateJobObjectW(IntPtr.Zero, null);
+                var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                info.BasicLimitInformation.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                int len = System.Runtime.InteropServices.Marshal.SizeOf(info);
+                IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(len);
+                System.Runtime.InteropServices.Marshal.StructureToPtr(info, ptr, false);
+                SetInformationJobObject(_job, 9, ptr, (uint)len);   // JobObjectExtendedLimitInformation
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr);
+            }
+            if (!AssignProcessToJobObject(_job, p.Handle)) Log.Warn("Match server: could not tie it to this server (it may stay open if the server window is closed)");
+        }
+        catch (Exception e) { Log.Warn($"Match server: could not tie it to this server: {e.Message}"); }
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern IntPtr CreateJobObjectW(IntPtr attr, string name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool SetInformationJobObject(IntPtr job, int cls, IntPtr info, uint len);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr proc);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct JOBOBJECT_BASIC_LIMIT_INFORMATION { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct IO_COUNTERS { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION { public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
 
     // A player's launcher says their game has closed. Returns false when the key is not from a
     // dedicated match (the normal report handling applies then).
