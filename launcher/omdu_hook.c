@@ -1141,7 +1141,7 @@ static void obj_dump(void *obj, const char *tag);
  * start and where it ended. Moved then back = pulled back (the server disagreed); never moved = the
  * move itself didn't happen. */
 typedef struct { float x, y, z; } mv3_t;
-static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; char flags[96]; void *mob; float maxdt; int states, cancel; char at0[96]; } g_mw[4];
+static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; char flags[96]; void *mob; float maxdt; int states, cancel, frames; char at0[96]; } g_mw[4];
 static int g_mw_logged;
 static void move_watch_start(void *item, const char *what)
 {
@@ -1168,7 +1168,7 @@ static void move_watch_start(void *item, const char *what)
             /* a mobility skill (Gabby's blink is one: a wind-up, then a push for 0.35 s): its own
                record of the move, sampled every frame (how far it says it went, the states it
                passed through, a cancel) and the hero's motion when it fired */
-            g_mw[i].mob = 0; g_mw[i].maxdt = 0; g_mw[i].states = 0; g_mw[i].cancel = 0; g_mw[i].at0[0] = 0;
+            g_mw[i].mob = 0; g_mw[i].frames = 0; g_mw[i].maxdt = 0; g_mw[i].states = 0; g_mw[i].cancel = 0; g_mw[i].at0[0] = 0;
             if (strstr(what, "Sorceress"))
             {
                 void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RMobilitySkill_0", 0);
@@ -1207,6 +1207,25 @@ static void move_watch_check(void)
             if (o_dt == -2) { o_dt = find_prop(m, L"DistanceTravelled"); o_st = find_prop(m, L"SkillState"); }
             if (o_dt > 0) { float dt = *(float *)((uint8_t *)m + o_dt); if (dt > g_mw[i].maxdt) g_mw[i].maxdt = dt; }
             if (o_st > 0) { int st = *((uint8_t *)m + o_st); if (st < 31) g_mw[i].states |= 1 << st; }
+            /* frame by frame for the first blinks: the skill's clocks and the hero's motion (the
+               first blink of a match fails: travelled 0 although it went through its states) */
+            {
+                static int o_w = -2, o_a, o_l, o_v, o_ph, o_act;
+                static int traced;
+                if (o_w == -2) { o_w = find_prop(m, L"CurrentWindUpDurationSeconds"); o_a = find_prop(m, L"CurrentMobilityActionDurationSeconds"); o_l = find_prop(m, L"CurrentLandingDurationSeconds");
+                                 o_v = find_prop(g_mw[i].pawn, L"Velocity"); o_ph = find_prop(g_mw[i].pawn, L"Physics"); o_act = 1; }
+                if (g_mw[i].frames < 60 && traced < 8)
+                {
+                    float *v = o_v > 0 ? (float *)((uint8_t *)g_mw[i].pawn + o_v) : 0;
+                    logf_("blink trace %d f%d +%llums: state %d, windup %.3f, action %.3f, landing %.3f, travelled %.0f, active %d; hero speed %.0f, physics %d, at %.0f %.0f",
+                          traced, g_mw[i].frames, now - g_mw[i].t0, o_st > 0 ? *((uint8_t *)m + o_st) : -1,
+                          o_w > 0 ? *(float *)((uint8_t *)m + o_w) : -1.f, o_a > 0 ? *(float *)((uint8_t *)m + o_a) : -1.f, o_l > 0 ? *(float *)((uint8_t *)m + o_l) : -1.f,
+                          o_dt > 0 ? *(float *)((uint8_t *)m + o_dt) : -1.f, read_bool(m, L"bIsActive"),
+                          v ? sqrtf(v[0] * v[0] + v[1] * v[1]) : -1.f, o_ph > 0 ? *((uint8_t *)g_mw[i].pawn + o_ph) : -1, a.x, a.y);
+                }
+                if (++g_mw[i].frames == 60) traced++;
+                (void)o_act;
+            }
             if (read_bool(m, L"bIsForceCanceling") == 1) g_mw[i].cancel |= 1;
             if (read_bool(m, L"bCancelMobilityActionFromPendingRequest") == 1) g_mw[i].cancel |= 2;
             (void)o_fc; (void)o_pc;
