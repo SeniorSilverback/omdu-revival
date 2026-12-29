@@ -3943,6 +3943,9 @@ static int decoy_spot_due(int g)
 }
 static int decoy_due(void)
 {
+    /* off for now: the blocks have to work first (the user: "we should not be focusing on decoys if
+       they can't even block off alt routes") */
+    if (1) return 0;
     if (!g_funnel || g_bot_last_wave < 1 || g_bot_on_break != 1) return 0;   /* (from the break after wave 1) */
     for (int k = 0; k < g_ncuts; k++) if (!g_cuts[k].partial && g_cut_state[k] != 2) return 0;   /* (the blocks; maze walls may come with them) */
     for (int g = 0; g < 2 * g_fn_ng && g < 8; g++) if (decoy_spot_due(g)) return 1;
