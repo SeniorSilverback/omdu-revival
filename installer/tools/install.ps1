@@ -82,9 +82,10 @@ $friendsMayJoin = $false
 if (-not $Join) {
     Say ""
     Say "How will you play?" Cyan
-    Say "  1  On this PC: the OMDU server runs here (you can let friends join you later)"
-    Say "  2  Join a friend: your friend runs the OMDU server and you connect to their PC"
-    $mode = Read-Host "Type 1 or 2 and press Enter"
+    Say "  1  On this PC: the OMDU server runs here. Pick this to play alone,"
+    Say "     or to be the host your friends join."
+    Say "  2  Join a friend: your friend already runs the OMDU server and you connect to their PC"
+    $mode = Read-Host "Type 1 or 2 and press Enter (not sure? 1)"
     if ($mode.Trim() -eq "2") {
         $Join = Read-Host "Your friend's address (their Tailscale address, their public IP, or a name like orcs.example.net)"
     }
@@ -96,11 +97,16 @@ if ($Join) {
     if (Test-Server $serverAddr) { Say "Found your friend's OMDU server at $serverAddr." Green }
     else { Say "Could not reach an OMDU server at $serverAddr right now (it may be off, or not reachable yet). Installing anyway." Yellow }
 } else {
-    $answer = Read-Host "Let friends connect to your server (Tailscale, your network, or the internet)? (y/n)"
+    Say ""
+    Say "Friends joining you (you can change this later in server\config.json):" Cyan
+    Say "  Playing alone? Type n and press Enter."
+    $answer = Read-Host "Let friends connect to your server (Tailscale, your home network, or the internet)? (y/n)"
     $friendsMayJoin = $answer.Trim().ToLower().StartsWith("y")
     $publicAddr = ""
     if ($friendsMayJoin) {
-        $publicAddr = (Read-Host "Friends over the internet (ports forwarded, no Tailscale): your public IP or DNS name. Press Enter to skip").Trim()
+        Say "  Only for friends over the internet with ports forwarded on your router (not Tailscale, not your home network)."
+        Say "  Don't know it, or not using that? Just press Enter: it can be added later as PublicAddress in server\config.json."
+        $publicAddr = (Read-Host "Your public IP or DNS name (or press Enter to skip)").Trim()
         if ($publicAddr -and $publicAddr -notmatch '^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+)$') {
             Say "That doesn't look like an address; skipped (set PublicAddress in server\config.json later)." Yellow
             $publicAddr = ""
