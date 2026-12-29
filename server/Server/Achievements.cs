@@ -139,7 +139,7 @@ public static class Achievements
         new(1074, I, "ico_ach_damage_gear_50000", 50_000, Track.Lifetime, "Dmg_gear_*"),   // damage by gear items (gear_firebracers, ...)
         new(1075, G, "ico_ach_login_day_30", 30, Track.LoginDays),
         new(1076, I, "ico_ach_oil_gallons_1000I", 200, Track.HeroLifetime, "Task_DamageMinionsWithOil"),   // oil (the game's own counter; the game counts 5 gallons a unit)
-        new(1077, K, "ico_ach_chandeliers_100", 100, Track.Lifetime, "KillByArch_*Chandelier*"),   // by archetype name; untested
+        new(1077, K, "ico_ach_chandeliers_100", 100, Track.Lifetime, "Task_KillWithChandeliers|KillBy_*Chandelier*"),   // the game's counter or ours (chandeliers are thrown objects: RThrownObjectChandelier)
         new(1078, K, "ico_ach_boulders_100", 100, Track.Lifetime, "KillBy_*Boulder*"),   // Boulder Chute and Brimstone Boulder Chute (by source class); untested
         new(1079, K, "ico_ach_soldiers_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnSoldier*"),   // kill tally (match servers)
         new(1080, K, "ico_ach_orcs_10000", 10_000, Track.HeroLifetime, "Kill_RAIPawnOrc*"),

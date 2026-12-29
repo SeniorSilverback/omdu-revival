@@ -429,6 +429,7 @@ static void hooked_fire_event(void *self, uint8_t id, void *actor, void *data)
                        || id == ESN_UNCHAINED_END || id == ESN_RIFT_POINT_SAVED || id == ESN_PORTAL_SPAWNED || id == ESN_PORTAL_DESTROYED
                        || id == ESN_STEALTH_CHANGED || id == ESN_PASSIVE_STACKS || id == ESN_GUARDIAN_PLACED
                        || id == ESN_TRAP_FORCE_TRIGGERED)) on_game_event(id, actor, data);
+    else if (id == ESN_RIFT_POINT_SAVED && data) on_game_event(id, data, data);   /* (may come with no actor: never counted) */
     if (id == KAT_PAWN_SPAWNED && actor && !g_chaos_ready && !g_early_hero && is_hero(actor))
     {
         g_early_hero = actor;
@@ -1359,6 +1360,13 @@ static void on_game_event(uint8_t id, void *actor, void *data)
     int mine = 0;
     if (id != ESN_MOB_DISABLED) mine = owner_pri(actor, pri, sizeof pri);
     if (!mine && (is_data || strstr(dc, "Pawn") || strstr(dc, "Controller") || strstr(dc, "ReplicationInfo"))) mine = owner_pri(data, pri, sizeof pri);
+    /* a rift point saved names its player as SourcePRI (REventDataRiftPointSaved) */
+    if (id == ESN_RIFT_POINT_SAVED && is_data)
+    {
+        int o = find_prop(data, L"SourcePRI");
+        void *r = o > 0 ? *(void **)((uint8_t *)data + o) : 0;
+        if (r && looks_like_object((uint64_t)(uintptr_t)r)) { obj_name(r, pri, sizeof pri); mine = !strncmp(pri, "RPlayerReplicationInfo_", 23); }
+    }
     if (logged[id]++ < 8) logf_("event %d: %s (%s), data %s (%s), player %s", id, ac, aa, dn, dc, pri);
     if (!mine) return;
     const char *what = strcmp(aa, "-") ? aa : ac;
