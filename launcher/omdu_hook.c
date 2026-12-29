@@ -5833,7 +5833,7 @@ static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
     move_watch_check();
-    mobility_fix();
+    if (0) mobility_fix();   /* (off: changing the wind-up didn't help, a blink then never moved; kept for the next try) */
     par_check();
     bots_check();
     bots_aim();
