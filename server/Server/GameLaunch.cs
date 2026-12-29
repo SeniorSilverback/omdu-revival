@@ -407,8 +407,8 @@ public static class GameLaunch
 
     // A player's Sabotage cards: their whole collection, which the game deals from during the match
     // ("Choose consumables", with rerolls). Decks have no Sabotage slots (the deck's last 5 slots are
-    // "VIP" consumables, which the Dashboard never shows). Basic and owned infinite cards count 1 and
-    // never run out; other cards count how many are owned, and are taken off after the match.
+    // "VIP" consumables, which the Dashboard never shows). Basic and owned infinite cards count 99 (the
+    // game counts down in the match) and are never taken off; other cards count how many are owned, and are taken off after the match.
     public static List<(string Template, uint Count)> SabotageCollection()
     {
         static string T(ulong g) => GameData.Items.TryGetValue(g, out var ci) && !string.IsNullOrEmpty(ci.Template) ? ci.Template : null;
@@ -418,7 +418,9 @@ public static class GameLaunch
         {
             string t = T(c.Guid);
             if (t == null) continue;
-            if (c.Infinite) { if (Consumables.Owns(c.Guid)) list.Add((t, 1)); continue; }
+            // (the game counts every card down as it's played: at 1, a basic card was gone after one use
+            // and its slot dealt as an empty card for the rest of the match; 99 never runs out)
+            if (c.Infinite) { if (Consumables.Owns(c.Guid)) list.Add((t, 99)); continue; }
             if (c.InfiniteVersions.Any(v => p.Owned.ContainsKey(v))) continue;     // the ∞ one is in the list instead
             uint n = Consumables.Count(c.Guid);
             if (n > 0) list.Add((t, Math.Min(n, 99u)));
