@@ -5830,19 +5830,22 @@ static void mobility_fix(void)
             if (m) skills[nsk++] = m;
         }
     }
-    static int o_st = -2;
+    static int o_st = -2, o_cw;
     for (int k = 0; k < nsk; k++)
     {
         uint8_t *m = (uint8_t *)skills[k];
-        if (o_st == -2) o_st = find_prop(m, L"SkillState");
+        if (o_st == -2) { o_st = find_prop(m, L"SkillState"); o_cw = find_prop(m, L"CurrentWindUpDurationSeconds"); }
         if (!(*(uint32_t *)(m + 0x190) & 1)) continue;          /* no intent taken */
         if (o_st > 0 && m[o_st] != 0) continue;                  /* only while winding up, before the move reads it */
         float *dt = (float *)(m + 0x18c);
         if (*dt < 1.f)
         {
             static int said;
-            if (said++ < 20) logf_("mobility: a player's move came in with travel time %.0f ms (clock rounding on one PC): set to 6", *dt);
+            if (said++ < 20) logf_("mobility: a player's move came in with travel time %.0f ms (clock rounding on one PC): set to 6, wind-up skipped", *dt);
             *dt = 6.f;
+            /* and the wind-up the server started (a positive time skips it: the good blinks had
+               -1.03 left; a wind-up run here put the server's move 0.3 s behind the player's) */
+            if (o_cw > 0 && *(float *)(m + o_cw) > 0.f) *(float *)(m + o_cw) = -1.f;
         }
     }
 }
