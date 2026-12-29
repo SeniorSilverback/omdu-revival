@@ -1134,12 +1134,13 @@ static void list_fields(void *obj, const char *why)
    UseableFired -> Use_<item>, TotemSpawned -> Spawn_<totem>, MobDisabled -> Disable_<by>,
    Unchained start/end -> UnchainedSeconds, RiftPointSaved -> RiftPointsSaved.
    The first few of each are logged in full (actor, data, owner). */
+static int read_bool(void *obj, const wchar_t *name);
 /* ---- Movement abilities (Gabby's blink failed mid-fight, "teleports in place"): for each hero
  * ability fired, where its hero is for the next 1.5 s, logged once: the furthest it got from the
  * start and where it ended. Moved then back = pulled back (the server disagreed); never moved = the
  * move itself didn't happen. */
 typedef struct { float x, y, z; } mv3_t;
-static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; } g_mw[4];
+static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; char flags[96]; } g_mw[4];
 static int g_mw_logged;
 static void move_watch_start(void *item, const char *what)
 {
@@ -1158,6 +1159,14 @@ static void move_watch_start(void *item, const char *what)
         {
             g_mw[i].pawn = pawn; g_mw[i].off_loc = ol; g_mw[i].start = *(mv3_t *)((uint8_t *)pawn + ol);
             g_mw[i].maxd = 0; g_mw[i].t0 = GetTickCount64(); snprintf(g_mw[i].what, sizeof g_mw[i].what, "%s", what);
+            /* the hero's state when it fired: a blink that stays put with one of these on has its reason */
+            static const wchar_t *fl[] = { L"bTeleportDisabled", L"bAbilitiesDisabled", L"bDisabled", L"bInCombat", L"bCanRunActions", L"bRagdollTumbling", L"bPlayingRagdollRecovery", L"bJumpDisabled" };
+            int len = 0; g_mw[i].flags[0] = 0;
+            for (int f = 0; f < 8; f++)
+            {
+                int v = read_bool(pawn, fl[f]);
+                if (v == 1 && len < (int)sizeof g_mw[i].flags - 24) len += snprintf(g_mw[i].flags + len, sizeof g_mw[i].flags - len, " %ls", fl[f] + 1);
+            }
             return;
         }
 }
@@ -1173,7 +1182,7 @@ static void move_watch_check(void)
         if (now - g_mw[i].t0 >= 1500)
         {
             if (g_mw[i].maxd > 150.f || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress"))
-                if (g_mw_logged++ < 60) logf_("move: %s, furthest %.0f from the start, ended %.0f from it", g_mw[i].what, g_mw[i].maxd, d);
+                if (g_mw_logged++ < 60) logf_("move: %s, furthest %.0f from the start, ended %.0f from it (on at the start:%s)", g_mw[i].what, g_mw[i].maxd, d, g_mw[i].flags[0] ? g_mw[i].flags : " nothing");
             g_mw[i].pawn = 0;
         }
     }
