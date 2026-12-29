@@ -3098,6 +3098,7 @@ static void *place_fork_block(void *pawn, void *place, int p_item, int p_loc, in
 static void *g_nav_obj, *g_nav_hvp, *g_nav_snap;
 static void *g_barr_tmpl;   /* a bot's barricade trap template (for the game's placement answers) */
 static int spot_code(void *tmpl, vec3 c);
+static int spot_snap(void *tmpl, vec3 c, vec3 *out);
 static void *g_nav_tr; static int g_nav_te = -1, g_nav_ts, g_nav_tret;
 static void *g_nav_ft; static int g_nav_fe = -1, g_nav_fs, g_nav_fr;
 static int g_nav_hs = -1, g_nav_he, g_nav_hd, g_nav_hr, g_nav_sp = -1, g_nav_sl, g_nav_su, g_nav_sr;
@@ -3198,6 +3199,7 @@ static unsigned char g_fn_ok[FN_MAX], g_fn_edge[FN_MAX], g_fn_blk[FN_MAX]; stati
 static float g_fn_dr[FN_MAX], g_fn_dg[4][FN_MAX];
 static int g_fn_pr[FN_MAX], g_fn_start[4], g_fn_ng, g_fn_rift = -1;
 static unsigned char g_fn_common[FN_MAX];
+static float g_fn_snapoff[FN_MAX][2];   /* how far off its line the game snaps a barricade at a point (-1 not asked) */
 #define FN_MAXCUT 16
 static struct { int n, horiz, partial; int cell[24]; } g_cuts[FN_MAXCUT];   /* partial: a wall from one side (cell[0] at the wall) */
 static int g_fm_path[400], g_fm_n;   /* the shared route through the kill zone (after the funnel and its walls) */
@@ -3364,14 +3366,6 @@ static void badcuts_load(void)
     while (fgets(line, sizeof line, f) && g_bad_n < 64)
         if (line[0] != '#' && sscanf(line, "%f %f", &g_bad_x[g_bad_n], &g_bad_y[g_bad_n]) == 2) g_bad_n++;
     fclose(f);
-}
-static void badcuts_add(float x, float y)
-{
-    badcuts_load();
-    if (g_bad_n < 64) { g_bad_x[g_bad_n] = x; g_bad_y[g_bad_n] = y; g_bad_n++; }
-    char fn[MAX_PATH]; if (!badcuts_file(fn, sizeof fn)) return;
-    FILE *f = fopen(fn, "a"); if (!f) return;
-    fprintf(f, "%.0f %.0f\n", x, y); fclose(f);
 }
 static int badcut_near(float x, float y)
 {
@@ -3609,7 +3603,7 @@ static void funnel_plan(void)
         for (int k = 0; k < g_nspots; k++) { float dx = g_spots[k].x - p.x, dy = g_spots[k].y - p.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; p.z = g_spots[k].z; } }
         for (int j = 0; j < ng; j++) { float dx = gx[j] - p.x, dy = gy[j] - p.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; p.z = gz[j]; } }
         vec3 s;
-        g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0; g_fn_code[c] = -1;
+        g_fn_ok[c] = 0; g_fn_edge[c] = 0; g_fn_blk[c] = 0; g_fn_code[c] = -1; g_fn_snapoff[c][0] = g_fn_snapoff[c][1] = -1.f;
         if (nav_snap(p, &s) && fabsf(s.x - p.x) <= step * 0.52f && fabsf(s.y - p.y) <= step * 0.52f && fabsf(s.z - p.z) < 700.f)
         {
             g_fn_ok[c] = 1; g_fn_pos[c] = s; nok++;
@@ -3689,6 +3683,20 @@ static void funnel_plan(void)
                 int nb_ = fn_bars(n), bad = 0;
                 for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
                 { vec3 mid = g_fn_pos[seg[n / 2]]; if (badcut_near(mid.x, mid.y)) bad = 1; }
+                /* where the game would really put the block's barricades: one snapped well off the
+                   line (the trap grid's own steps) would close another passage or leave a gap */
+                if (!bad) for (int q = 0; q < n && !bad; q++)
+                {
+                    int cc = seg[q];
+                    if (g_fn_code[cc] != 0) continue;
+                    if (g_fn_snapoff[cc][h] < 0.f)   /* (asked once per point and direction) */
+                    {
+                        vec3 sp, at = g_fn_pos[cc];
+                        g_fn_snapoff[cc][h] = spot_snap(g_barr_tmpl, at, &sp) != 0 ? 0.f : h ? fabsf(sp.y - at.y) : fabsf(sp.x - at.x);
+                    }
+                    if (g_fn_snapoff[cc][h] > 220.f) bad = 2;
+                }
+                if (bad == 2) { static int said; if (said++ < 12) logf_("funnel: a block at %.0f %.0f left out: the trap grid would put its barricades %s", g_fn_pos[seg[n / 2]].x, g_fn_pos[seg[n / 2]].y, "well off its line"); }
                 if (bad || bars + nb_ > 18) continue;
                 for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 1;
                 float m2 = fn_eval();
@@ -3898,21 +3906,6 @@ static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, 
             vec3 a = o_loc >= 0 ? *(vec3 *)((uint8_t *)trap + o_loc) : c;
             *tact = (a.x - g_cut_s[k].x) * g_cut_ux[k] + (a.y - g_cut_s[k].y) * g_cut_uy[k];
             *where = a;
-            /* landed well off the line (the trap grid snapped it away): it would close something else.
-               Sold back, the block given up and kept out of later plans. */
-            float off = -(a.x - g_cut_s[k].x) * g_cut_uy[k] + (a.y - g_cut_s[k].y) * g_cut_ux[k];
-            if (fabsf(off) > 220.f && !g_cuts[k].partial)
-            {
-                void *sell = find_func(pawn, L"ServerSellTrapRequest");
-                int o_t = sell ? fn_parm_off(sell, L"trapObj") : -1;
-                if (sell && o_t >= 0) { uint8_t sp[256] = {0}; *(void **)(sp + o_t) = trap; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sell, sp, 0); }
-                vec3 mid = g_fn_pos[g_cuts[k].cell[g_cuts[k].n / 2]];
-                badcuts_add(mid.x, mid.y);
-                logf_("funnel: cut %d: its barricade landed %.0f off the line (at %.0f %.0f): %s, the block given up and left out of later plans",
-                      k, fabsf(off), a.x, a.y, sell && o_t >= 0 ? "sold back" : "can't sell it");
-                g_cut_state[k] = 2; g_cut_np[k] = 0;
-                return (void *)-1;
-            }
             return trap;
         }
     }
@@ -4487,6 +4480,29 @@ static int spot_code(void *tmpl, vec3 c)
     *(void **)(q + o_t) = tmpl; *(vec3 *)(q + o_pos) = c;
     if (o_team >= 0) *(int32_t *)(q + o_team) = g_kz_team;
     ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mgr, fn, q, 0);
+    return q[o_ret];
+}
+/* The same, and where the game would really put it: GetTrapPlacement's trapPos is an out parameter
+   (flags Parm|OutParm), set to the spot snapped to the trap grid. A barricade asked for on a line can
+   land up to ~400 to the side (Throne Room's loop exit: into the next passage). */
+static int spot_snap(void *tmpl, vec3 c, vec3 *out)
+{
+    static void *mgr, *fn; static int o_t = -2, o_pos, o_team, o_ret;
+    if (o_t == -2)
+    {
+        mgr = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RTrapGridManager_0", 0);
+        fn = mgr ? find_func(mgr, L"GetTrapPlacement") : 0;
+        o_t = fn ? fn_parm_off(fn, L"trapTemplateInfo") : -1;
+        o_pos = fn ? fn_parm_off(fn, L"trapPos") : -1;
+        o_team = fn ? fn_parm_off(fn, L"trapGridTeam") : -1; o_ret = fn ? fn_parm_off(fn, L"ReturnValue") : -1;
+    }
+    *out = c;
+    if (o_t < 0 || o_pos < 0 || o_ret < 0 || !tmpl) return -1;
+    uint8_t q[256] = {0};
+    *(void **)(q + o_t) = tmpl; *(vec3 *)(q + o_pos) = c;
+    if (o_team >= 0) *(int32_t *)(q + o_team) = g_kz_team;
+    ((process_event_t)(g_base + RVA_PROCESS_EVENT))(mgr, fn, q, 0);
+    *out = *(vec3 *)(q + o_pos);
     return q[o_ret];
 }
 static int spot_free(vec3 c)
