@@ -5807,31 +5807,42 @@ static void peaks_write(void *glog)
    move together, as in every blink that worked. */
 static void mobility_fix(void)
 {
-    static ULONGLONG next; ULONGLONG now = GetTickCount64();
-    if (now < next) return;
-    next = now + 1000;
-    /* the server's copy only (a match server, or the host's game): the player's own game keeps its */
+    /* What really goes wrong (SpitfireGame.exe 0xe66420, the server taking a player's "intent"): it
+       works out the packet's travel time as (its clock, a whole number of ms) minus (the player's time
+       stamp, a float of the same clock). On one PC the true time is ~0 ms, and a float of a clock in the
+       hundreds of millions of ms is only exact to 16 ms: the result comes out between -8 and +7 at
+       random (the trace: -8 and -6 failed, 6, 7, 7 worked). Below zero, the server's move never starts
+       (travelled 0): the hero is put back. Over the internet the true time (30+ ms) hid it. Here a
+       negative time is made a small positive one while the skill is still winding up, before the move
+       reads it. (Every hero's mobility skill: Gabby, Midnight, Temper.) */
     static int is_server = -1;
     if (is_server < 0) { const wchar_t *cl = GetCommandLineW(); is_server = wcsstr(cl, L" server ") || wcsstr(cl, L"\"server ") || wcsstr(cl, L"?listen") || wcsstr(cl, L"?Listen"); }
     if (!is_server) return;
-    static int o_w = -2;
-    static void *done[32];
-    for (int n = 0; n < 32; n++)
+    static void *skills[32]; static int nsk; static ULONGLONG next;
+    ULONGLONG now = GetTickCount64();
+    if (now >= next)
     {
-        wchar_t nm[40]; swprintf(nm, 40, L"RMobilitySkill_%d", n);
-        void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
-        if (!m || done[n] == m) continue;
-        if (o_w == -2) o_w = find_prop(m, L"WindUpDurationSeconds");
-        if (o_w <= 0) return;
-        done[n] = m;
-        float *w = (float *)((uint8_t *)m + o_w);
-        /* (a wind-up of 0 isn't enough: the server only moves the hero by "catching up" with the
-           player's game, by the time its wind-up comes out below zero (the good blinks: -1.03, a jump
-           of ~2000 at once, then on). Negative, it always catches up.) */
-        if (*w > 0.f && read_bool(m, L"bEnforceWindUpOnClient") == 0)
+        next = now + 1000; nsk = 0;
+        for (int n = 0; n < 32; n++)
         {
-            logf_("mobility: %ls: wind-up %.2f s on the server set to -1 (the player's game doesn't wait for it; the server catches up instead)", nm, *w);
-            *w = -1.f;
+            wchar_t nm[40]; swprintf(nm, 40, L"RMobilitySkill_%d", n);
+            void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+            if (m) skills[nsk++] = m;
+        }
+    }
+    static int o_st = -2;
+    for (int k = 0; k < nsk; k++)
+    {
+        uint8_t *m = (uint8_t *)skills[k];
+        if (o_st == -2) o_st = find_prop(m, L"SkillState");
+        if (!(*(uint32_t *)(m + 0x190) & 1)) continue;          /* no intent taken */
+        if (o_st > 0 && m[o_st] != 0) continue;                  /* only while winding up, before the move reads it */
+        float *dt = (float *)(m + 0x18c);
+        if (*dt < 1.f)
+        {
+            static int said;
+            if (said++ < 20) logf_("mobility: a player's move came in with travel time %.0f ms (clock rounding on one PC): set to 6", *dt);
+            *dt = 6.f;
         }
     }
 }
@@ -5844,7 +5855,7 @@ static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
     move_watch_check();
-    if (0) mobility_fix();   /* (off: changing the wind-up didn't help, a blink then never moved; kept for the next try) */
+    mobility_fix();
     par_check();
     bots_check();
     bots_aim();
