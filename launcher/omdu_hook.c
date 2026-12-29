@@ -1319,6 +1319,14 @@ static void on_game_event(uint8_t id, void *actor, void *data)
         char in[64] = "-", sn[64] = "-";
         if (item) { arch_name(item, in, sizeof in); if (!strcmp(in, "-")) class_name(item, in, sizeof in); }
         if (src) class_name(src, sn, sizeof sn);
+        /* nobody's hit on it (Gabriella's Mesmerize on a fresh minion does no damage): the player who
+           used an ability or item within the last second, the latest */
+        if (!who)
+        {
+            ULONGLONG now = GetTickCount64(), best = 0;
+            for (int i = 0; i < 16; i++)
+                if (g_uses[i].at && now - g_uses[i].at <= BURST_MS && g_uses[i].at > best) { best = g_uses[i].at; snprintf(pri, sizeof pri, "%s", g_uses[i].pri); who = 1; }
+        }
         if (logged[id]++ < 10) logf_("event 38: %s disabled, last hit %s_m%d (by %s), debuffs %d, player %s", ac, in, fm, sn, deb, pri);
         if (!who) return;
         burst_disable(pri);
