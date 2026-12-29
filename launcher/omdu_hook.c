@@ -3625,9 +3625,61 @@ static void funnel_plan(void)
             { float dx = a.x - g_rift_loc[g_kz_rift][0], dy = a.y - g_rift_loc[g_kz_rift][1]; if (dx * dx + dy * dy < 1500.f * 1500.f) nearkey = 1; }
             for (int j = 0; j < ng && !nearkey; j++) { float dx = a.x - gx[j], dy = a.y - gy[j]; if (dx * dx + dy * dy < 1500.f * 1500.f) nearkey = 1; }
             if (nearkey || walked_at(a.x, a.y, 180.f) > 0) continue;
+            /* only the strips beside trap floor (the planks' stone edges): a whole stretch of stone floor
+               is a way the minions just haven't taken yet (Throne Room: the walk down from the left
+               loop to the rift was walled off, the block went beside it and did nothing) */
+            int beside = 0, ci = c % g_fn_w, cj = c / g_fn_w;
+            for (int dj = -1; dj <= 1 && !beside; dj++)
+                for (int di = -1; di <= 1; di++)
+                {
+                    int ii = ci + di, jj = cj + dj;
+                    if ((!di && !dj) || ii < 0 || jj < 0 || ii >= g_fn_w || jj >= g_fn_h) continue;
+                    int v = jj * g_fn_w + ii;
+                    if (g_fn_ok[v] && g_fn_code[v] == 0) { beside = 1; break; }
+                }
+            if (!beside) continue;
+            int across = 0;   /* (and no wider than a strip: stone on the far side too is a stone floor) */
+            for (int d = 0; d < 4; d++)
+            {
+                int ii = ci + (d == 0) - (d == 1), jj = cj + (d == 2) - (d == 3);
+                if (ii < 0 || jj < 0 || ii >= g_fn_w || jj >= g_fn_h) continue;
+                int v = jj * g_fn_w + ii, v2 = (jj + (d == 2) - (d == 3)) * g_fn_w + ii + (d == 0) - (d == 1);
+                if (g_fn_ok[v] && g_fn_code[v] != 0 && g_fn_code[v] != 8 && v2 >= 0 && v2 < g_fn_n && g_fn_ok[v2] && g_fn_code[v2] != 0 && g_fn_code[v2] != 8) across = 1;
+            }
+            if (across) continue;
             g_fn_ok[c] = 0; nfree -= 0; nok--; nwall++;
         }
     if (nwall) logf_("funnel: %d floor points take no barricade and no minion has walked them (%ld steps on record): walls to the plan", nwall, g_wk_total);
+    /* Floor the minions have walked is floor, whatever the probe said (Throne Room: the ramp from the
+       left loop down to the rift had no points, so the plan thought that way closed and its block went
+       beside it, doing nothing): such a point gets the height of the floor points around it. */
+    walked_load();
+    int nadd = 0;
+    if (g_wk_total >= 300)
+        for (int c = 0; c < g_fn_n; c++)
+        {
+            if (g_fn_ok[c]) continue;
+            float px = x0 + step * (c % g_fn_w), py = y0 + step * (c / g_fn_w);
+            if (walked_at(px, py, 150.f) < 2) continue;
+            float zs = 0; int nz = 0, ci = c % g_fn_w, cj = c / g_fn_w;
+            for (int dj = -2; dj <= 2; dj++)
+                for (int di = -2; di <= 2; di++)
+                {
+                    int ii = ci + di, jj = cj + dj;
+                    if (ii < 0 || jj < 0 || ii >= g_fn_w || jj >= g_fn_h) continue;
+                    int v = jj * g_fn_w + ii;
+                    if (g_fn_ok[v] && g_fn_ok[v] != 2) { zs += g_fn_pos[v].z; nz++; }
+                }
+            if (!nz) continue;
+            g_fn_ok[c] = 2;   /* (2: from the walk record; counted as floor below) */
+            g_fn_pos[c] = (vec3){ px, py, zs / nz };
+            vec3 q = g_fn_pos[c]; q.z -= 40.f;
+            int code = spot_code(g_barr_tmpl, q);
+            g_fn_code[c] = (signed char)(code < 0 ? 3 : code);
+            nok++; nadd++;
+        }
+    for (int c = 0; c < g_fn_n; c++) if (g_fn_ok[c] == 2) g_fn_ok[c] = 1;
+    if (nadd) logf_("funnel: %d points the probe missed but minions walk: floor", nadd);
     /* neighbouring floor points are linked (a wall between two is at least a point thick: off the floor) */
     for (int c = 0; c < g_fn_n; c++)
     {
@@ -4125,9 +4177,11 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                         int r = yaw % 16384;
                         if (r > 4096 && r < 12288)   /* (about 45 degrees off the axes) */
                         {
-                            float d1x = 0.7071f, d1y = 0.7071f, d2x = -0.7071f, d2y = 0.7071f;
-                            float p1 = fabsf(d1x * g_cut_ux[k] + d1y * g_cut_uy[k]), p2 = fabsf(d2x * g_cut_ux[k] + d2y * g_cut_uy[k]);
-                            float nx = p1 >= p2 ? d1x : d2x, ny = p1 >= p2 ? d1y : d2y;
+                            /* the barricade faces across the way it closes: its line runs at right
+                               angles to its facing (the user's pair at the corridor head: turned 225,
+                               the two along -0.71 0.71) */
+                            float ang = (float)yaw * 6.2831853f / 65536.f;
+                            float nx = -sinf(ang), ny = cosf(ang);
                             if (nx * g_cut_ux[k] + ny * g_cut_uy[k] < 0) { nx = -nx; ny = -ny; }
                             float rest = g_cut_len[k] - tact;
                             g_cut_s[k] = *where; g_cut_s[k].z -= 40.f;
