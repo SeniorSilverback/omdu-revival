@@ -3199,6 +3199,7 @@ static unsigned char g_fn_ok[FN_MAX], g_fn_edge[FN_MAX], g_fn_blk[FN_MAX]; stati
 static float g_fn_dr[FN_MAX], g_fn_dg[4][FN_MAX];
 static int g_fn_pr[FN_MAX], g_fn_start[4], g_fn_ng, g_fn_rift = -1;
 static unsigned char g_fn_common[FN_MAX];
+static vec3 g_door_decoy[8]; static int g_door_decoy_ok[8];   /* decoy spots, two per way in (planned) */
 static float g_fn_snapoff[FN_MAX][2];   /* how far off its line the game snaps a barricade at a point (-1 not asked) */
 #define FN_MAXCUT 16
 static struct { int n, horiz, partial; int cell[24]; } g_cuts[FN_MAXCUT];   /* partial: a wall from one side (cell[0] at the wall) */
@@ -3826,6 +3827,37 @@ static void funnel_plan(void)
         g_funnel = 1;
         g_nforks = 0;   /* forks came from the old walks: the cuts decide the way now */
         for (int g = 0; g < g_fn_ng; g++) logf_("funnel: way in %d walks %.0f to the rift now", g, g_fn_dr[g_fn_start[g]]);
+        /* One decoy barricade per way in, for the sappers (they go for the nearest barricade on their
+           way): on the route the minions take now, a few thousand in from the door, on trap floor,
+           well away from every block so its blast hits none of them (the user's picture: one out on
+           each way, near the openings). */
+        for (int g = 0; g < g_fn_ng && g < 4; g++)
+        {
+            g_door_decoy_ok[2 * g] = g_door_decoy_ok[2 * g + 1] = 0;
+            float walked = 0, next = 2500.f; int prev = -1, j = 0, longest = 1;
+            for (int o = 0; o < g_fn_ng; o++) if (g_fn_dr[g_fn_start[o]] > g_fn_dr[g_fn_start[g]]) longest = 0;
+            int want = longest && g_fn_ng > 1 ? 2 : 1;   /* a second one only on the longest way in */
+            for (int c = g_fn_start[g], n = 0; c >= 0 && n < FN_MAX && j < want; prev = c, c = g_fn_pr[c], n++)
+            {
+                if (prev >= 0) walked += g_fn_step;
+                if (walked < next) continue;
+                if (g_fn_dr[c] < 4000.f) break;            /* not by the rift */
+                if (g_fn_code[c] != 0) continue;
+                int nearcut = 0;
+                for (int k = 0; k < g_ncuts && !nearcut; k++)
+                    for (int q = 0; q < g_cuts[k].n; q++)
+                    {
+                        float dx = g_fn_pos[g_cuts[k].cell[q]].x - g_fn_pos[c].x, dy = g_fn_pos[g_cuts[k].cell[q]].y - g_fn_pos[c].y;
+                        if (dx * dx + dy * dy < 1800.f * 1800.f) { nearcut = 1; break; }
+                    }
+                for (int o = 0; o < 2 * g + j && !nearcut; o++)   /* (and apart from the other decoys) */
+                    if (g_door_decoy_ok[o]) { float dx = g_door_decoy[o].x - g_fn_pos[c].x, dy = g_door_decoy[o].y - g_fn_pos[c].y; if (dx * dx + dy * dy < 3000.f * 3000.f) nearcut = 1; }
+                if (nearcut) continue;
+                g_door_decoy[2 * g + j] = g_fn_pos[c]; g_door_decoy_ok[2 * g + j] = 1; j++;
+                logf_("funnel: way in %d: a decoy barricade for the sappers at %.0f %.0f (%.0f in from the door)", g, g_fn_pos[c].x, g_fn_pos[c].y, walked);
+                next = walked + 6000.f;   /* a second one further on, on a long way in */
+            }
+        }
     }
     else logf_("funnel: no cut makes the ways in share more of their walk");
 }
@@ -3922,12 +3954,44 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
             if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: rebuilt decoy %d of cut %d at %.0f %.0f", q, k, c.x, c.y); return *(void **)(pp + p_ret); }
         }
+    /* the decoys out on the ways in, once every funnel block is up (and again when blown up) */
+    {
+        int alldone = 1;
+        for (int k = 0; k < g_ncuts; k++) if (!g_cuts[k].partial && g_cut_state[k] != 2) alldone = 0;
+        static int tries[8];
+        for (int g = 0; alldone && g < 2 * g_fn_ng && g < 8; g++)
+        {
+            if (!g_door_decoy_ok[g] || tries[g] > 6) continue;
+            static const float sl[5][2] = { {0, 0}, {256, 0}, {-256, 0}, {0, 256}, {0, -256} };
+            int standing = 0;
+            for (int i = 0; i < 5 && !standing; i++)
+            {
+                vec3 c = g_door_decoy[g]; c.x += sl[i][0]; c.y += sl[i][1]; c.z -= 40.f;
+                if (spot_code(g_barr_tmpl, c) == 8) standing = 1;   /* (something there already: ours) */
+            }
+            if (standing && tries[g] > 0) continue;
+            for (int i = 0; i < 5; i++)
+            {
+                vec3 c = g_door_decoy[g]; c.x += sl[i][0]; c.y += sl[i][1]; c.z -= 40.f;
+                uint8_t pp[96] = {0};
+                *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
+                ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
+                if (*(void **)(pp + p_ret))
+                {
+                    *where = c; tries[g]++;
+                    logf_("funnel: way in %d: decoy barricade %s at %.0f %.0f", g / 2, tries[g] > 1 ? "rebuilt" : "up", c.x, c.y);
+                    return *(void **)(pp + p_ret);
+                }
+            }
+            tries[g]++;
+        }
+    }
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cuts[k].partial || g_cut_state[k] != 2 || g_decoy_tried[k] >= 2 || g_cut_np[k] < 1) continue;
         /* decoys only for a block the minions have blown a hole in (sappers come that way): on the
            others they're coin wasted (the user: "doesn't need double layers, it's just a waste") */
-        if (!g_cut_hit[k]) continue;
+        if (!g_cut_hit[k] || 1) continue;   /* (replaced by one decoy out on each way in, below) */
         /* which side the gates are on: the side whose floor is the longer walk to the rift */
         float L = g_cut_len[k], px = -g_cut_uy[k], py = g_cut_ux[k];
         float mx = g_cut_s[k].x + g_cut_ux[k] * 0.5f * L, my = g_cut_s[k].y + g_cut_uy[k] * 0.5f * L;
