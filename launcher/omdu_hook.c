@@ -3342,6 +3342,43 @@ static int walked_at(float x, float y, float r)
     for (int i = 0; i < g_wk_n; i++) { float dx = g_wk_x[i] - x, dy = g_wk_y[i] - y; if (dx * dx + dy * dy <= r * r && g_wk_c[i] > best) best = g_wk_c[i]; }
     return best;
 }
+/* Blocks the game wouldn't build where planned: a barricade asked for on the line landed well off
+   it (the trap grid there snaps it elsewhere: Throne Room's loop exit, where it closed the wrong way).
+   Each such block's middle is kept per map (omdu_badcuts_<map>.txt) and the plan leaves it out. */
+static float g_bad_x[64], g_bad_y[64]; static int g_bad_n = -1;
+static int badcuts_file(char *out, size_t n)
+{
+    if (!walked_file(out, n)) return 0;
+    char *b = strstr(out, "omdu_walked_"); if (!b) return 0;
+    char rest[128]; snprintf(rest, sizeof rest, "%s", b + 12);
+    snprintf(b, n - (b - out), "omdu_badcuts_%s", rest);
+    return 1;
+}
+static void badcuts_load(void)
+{
+    if (g_bad_n >= 0) return;
+    g_bad_n = 0;
+    char fn[MAX_PATH]; if (!badcuts_file(fn, sizeof fn)) return;
+    FILE *f = fopen(fn, "r"); if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof line, f) && g_bad_n < 64)
+        if (line[0] != '#' && sscanf(line, "%f %f", &g_bad_x[g_bad_n], &g_bad_y[g_bad_n]) == 2) g_bad_n++;
+    fclose(f);
+}
+static void badcuts_add(float x, float y)
+{
+    badcuts_load();
+    if (g_bad_n < 64) { g_bad_x[g_bad_n] = x; g_bad_y[g_bad_n] = y; g_bad_n++; }
+    char fn[MAX_PATH]; if (!badcuts_file(fn, sizeof fn)) return;
+    FILE *f = fopen(fn, "a"); if (!f) return;
+    fprintf(f, "%.0f %.0f\n", x, y); fclose(f);
+}
+static int badcut_near(float x, float y)
+{
+    badcuts_load();
+    for (int i = 0; i < g_bad_n; i++) { float dx = g_bad_x[i] - x, dy = g_bad_y[i] - y; if (dx * dx + dy * dy < 450.f * 450.f) return 1; }
+    return 0;
+}
 /* Where the minions really walk: every 2 s of fighting each minion's floor-grid point gets counted,
    written to omdu_trail_<map>_<port>.txt ("x y count") each wave. Drawn over the floor map it shows
    the route they take, the kill zone or not. */
@@ -3651,6 +3688,7 @@ static void funnel_plan(void)
                 for (int q = 0; q < n; q++) tried[seg[q]][h] = 1;
                 int nb_ = fn_bars(n), bad = 0;
                 for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
+                { vec3 mid = g_fn_pos[seg[n / 2]]; if (badcut_near(mid.x, mid.y)) bad = 1; }
                 if (bad || bars + nb_ > 18) continue;
                 for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 1;
                 float m2 = fn_eval();
@@ -3860,6 +3898,21 @@ static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, 
             vec3 a = o_loc >= 0 ? *(vec3 *)((uint8_t *)trap + o_loc) : c;
             *tact = (a.x - g_cut_s[k].x) * g_cut_ux[k] + (a.y - g_cut_s[k].y) * g_cut_uy[k];
             *where = a;
+            /* landed well off the line (the trap grid snapped it away): it would close something else.
+               Sold back, the block given up and kept out of later plans. */
+            float off = -(a.x - g_cut_s[k].x) * g_cut_uy[k] + (a.y - g_cut_s[k].y) * g_cut_ux[k];
+            if (fabsf(off) > 220.f && !g_cuts[k].partial)
+            {
+                void *sell = find_func(pawn, L"ServerSellTrapRequest");
+                int o_t = sell ? fn_parm_off(sell, L"trapObj") : -1;
+                if (sell && o_t >= 0) { uint8_t sp[256] = {0}; *(void **)(sp + o_t) = trap; ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, sell, sp, 0); }
+                vec3 mid = g_fn_pos[g_cuts[k].cell[g_cuts[k].n / 2]];
+                badcuts_add(mid.x, mid.y);
+                logf_("funnel: cut %d: its barricade landed %.0f off the line (at %.0f %.0f): %s, the block given up and left out of later plans",
+                      k, fabsf(off), a.x, a.y, sell && o_t >= 0 ? "sold back" : "can't sell it");
+                g_cut_state[k] = 2; g_cut_np[k] = 0;
+                return (void *)-1;
+            }
             return trap;
         }
     }
@@ -3982,12 +4035,14 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         {
             g_cut_back[k] = 2;
             void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, g_cut_back_t(k), &tact, where);
+            if (bar == (void *)-1) return 0;
             if (bar) { if (g_cut_np[k] < 16) g_cut_pos[k][g_cut_np[k]++] = *where; return bar; }
         }
         while (g_cut_t[k] <= g_cut_len[k] + 200.f)
         {
             float t = g_cut_t[k];
             void *bar = cut_try(pawn, place, p_item, p_loc, p_ret, item, k, t, &tact, where);
+            if (bar == (void *)-1) return 0;   /* (sold back: the block is given up) */
             ULONGLONG nw = GetTickCount64();
             if (!bar && g_cut_np[k] > 0 && t <= g_cut_len[k] && (!g_cut_wait[k] || nw < g_cut_wait[k]))
             {
