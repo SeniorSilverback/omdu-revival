@@ -1141,7 +1141,7 @@ static void obj_dump(void *obj, const char *tag);
  * start and where it ended. Moved then back = pulled back (the server disagreed); never moved = the
  * move itself didn't happen. */
 typedef struct { float x, y, z; } mv3_t;
-static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; char flags[96]; } g_mw[4];
+static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0; int off_loc; char flags[96]; void *mob; float maxdt; int states, cancel; char at0[96]; } g_mw[4];
 static int g_mw_logged;
 static void move_watch_start(void *item, const char *what)
 {
@@ -1165,6 +1165,21 @@ static void move_watch_start(void *item, const char *what)
         {
             g_mw[i].pawn = pawn; g_mw[i].off_loc = ol; g_mw[i].start = *(mv3_t *)((uint8_t *)pawn + ol);
             g_mw[i].maxd = 0; g_mw[i].t0 = GetTickCount64(); snprintf(g_mw[i].what, sizeof g_mw[i].what, "%s", what);
+            /* a mobility skill (Gabby's blink is one: a wind-up, then a push for 0.35 s): its own
+               record of the move, sampled every frame (how far it says it went, the states it
+               passed through, a cancel) and the hero's motion when it fired */
+            g_mw[i].mob = 0; g_mw[i].maxdt = 0; g_mw[i].states = 0; g_mw[i].cancel = 0; g_mw[i].at0[0] = 0;
+            if (strstr(what, "Sorceress"))
+            {
+                void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RMobilitySkill_0", 0);
+                int oo = m ? find_prop(m, L"OwnerPawn") : -1;
+                if (m && oo > 0 && *(void **)((uint8_t *)m + oo) == pawn) g_mw[i].mob = m;
+                int ov = find_prop(pawn, L"Velocity"), oa = find_prop(pawn, L"Acceleration"), oph = find_prop(pawn, L"Physics"), orr = find_prop(pawn, L"Rotation");
+                float *v = ov > 0 ? (float *)((uint8_t *)pawn + ov) : 0, *ac = oa > 0 ? (float *)((uint8_t *)pawn + oa) : 0;
+                snprintf(g_mw[i].at0, sizeof g_mw[i].at0, "speed %.0f, input %.0f, physics %d, facing %d",
+                         v ? sqrtf(v[0] * v[0] + v[1] * v[1]) : -1.f, ac ? sqrtf(ac[0] * ac[0] + ac[1] * ac[1]) : -1.f,
+                         oph > 0 ? *((uint8_t *)pawn + oph) : -1, orr > 0 ? (*(int32_t *)((uint8_t *)pawn + orr + 4) & 65535) * 360 / 65536 : -1);
+            }
             /* the hero's state when it fired: a blink that stays put with one of these on has its reason */
             static const wchar_t *fl[] = { L"bTeleportDisabled", L"bAbilitiesDisabled", L"bDisabled", L"bInCombat", L"bCanRunActions", L"bRagdollTumbling", L"bPlayingRagdollRecovery", L"bJumpDisabled" };
             int len = 0; g_mw[i].flags[0] = 0;
@@ -1185,10 +1200,26 @@ static void move_watch_check(void)
         mv3_t a = *(mv3_t *)((uint8_t *)g_mw[i].pawn + g_mw[i].off_loc);
         float dx = a.x - g_mw[i].start.x, dy = a.y - g_mw[i].start.y, d = sqrtf(dx * dx + dy * dy);
         if (d > g_mw[i].maxd) g_mw[i].maxd = d;
+        if (g_mw[i].mob)
+        {
+            void *m = g_mw[i].mob;
+            static int o_dt = -2, o_st, o_fc, o_pc;
+            if (o_dt == -2) { o_dt = find_prop(m, L"DistanceTravelled"); o_st = find_prop(m, L"SkillState"); }
+            if (o_dt > 0) { float dt = *(float *)((uint8_t *)m + o_dt); if (dt > g_mw[i].maxdt) g_mw[i].maxdt = dt; }
+            if (o_st > 0) { int st = *((uint8_t *)m + o_st); if (st < 31) g_mw[i].states |= 1 << st; }
+            if (read_bool(m, L"bIsForceCanceling") == 1) g_mw[i].cancel |= 1;
+            if (read_bool(m, L"bCancelMobilityActionFromPendingRequest") == 1) g_mw[i].cancel |= 2;
+            (void)o_fc; (void)o_pc;
+        }
         if (now - g_mw[i].t0 >= 1500)
         {
-            if (g_mw[i].maxd > 150.f || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress"))
-                if (g_mw_logged++ < 60) logf_("move: %s, furthest %.0f from the start, ended %.0f from it (on at the start:%s)", g_mw[i].what, g_mw[i].maxd, d, g_mw[i].flags[0] ? g_mw[i].flags : " nothing");
+            if ((g_mw[i].maxd > 150.f || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress")) && g_mw_logged++ < 60)
+            {
+                logf_("move: %s, furthest %.0f from the start, ended %.0f from it (on at the start:%s)%s%s", g_mw[i].what, g_mw[i].maxd, d, g_mw[i].flags[0] ? g_mw[i].flags : " nothing",
+                                              g_mw[i].at0[0] ? "; " : "", g_mw[i].at0);
+                if (g_mw[i].mob) logf_("move:   its mobility skill: travelled %.0f, states seen %#x%s%s", g_mw[i].maxdt, g_mw[i].states,
+                                       g_mw[i].cancel & 1 ? ", force-cancelled" : "", g_mw[i].cancel & 2 ? ", cancelled by a pending request" : "");
+            }
             g_mw[i].pawn = 0;
         }
     }
