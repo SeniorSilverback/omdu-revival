@@ -3551,14 +3551,16 @@ static void funnel_plan(void)
                 }
                 for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 0;
                 if (m2 < 0) continue;   /* a door would be shut out */
-                float gain = (u0 - u2) / nb_;
+                /* more shared walk over trap floor is the point; less walk apart counts half */
+                float gain = ((m2 - m) + 0.5f * (u0 - u2)) / nb_;
                 if (gain < 400.f || ncl >= 512) continue;
                 cl[ncl].n = n; cl[ncl].h = h; memcpy(cl[ncl].seg, seg, sizeof(int) * n); cl[ncl].gain = gain; cl[ncl].dist = dmin; ncl++;
                 if (gain > best) best = gain;
             }
         }
         int bi = -1;
-        for (int k = 0; k < ncl; k++) if (cl[k].gain >= best * 0.8f && (bi < 0 || cl[k].dist < cl[bi].dist)) bi = k;
+        /* the best per barricade; of near ties (within 5%), the one nearest the route the doors take after */
+        for (int k = 0; k < ncl; k++) if (cl[k].gain >= best * 0.95f && (bi < 0 || cl[k].dist < cl[bi].dist)) bi = k;
         if (bi < 0) break;
         for (int q = 0; q < cl[bi].n; q++) g_fn_blk[cl[bi].seg[q]] = 1;
         m = fn_eval();
