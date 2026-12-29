@@ -3931,6 +3931,23 @@ static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, 
     }
     return 0;
 }
+/* Decoys come last (the user: block the other ways, maze the chokepoint, trap it, then more maze and
+   the decoys; sappers hardly come in wave 1, so not before wave 2). */
+static int g_maze_full;   /* (defined with the maze below) */
+static int g_decoy_turn, g_ddecoy_tries[8]; static vec3 g_ddecoy_at[8];
+static int decoy_spot_due(int g)
+{
+    if (!g_door_decoy_ok[g] || g_ddecoy_tries[g] > 6) return 0;
+    if (g_ddecoy_tries[g] == 0) return 1;
+    return spot_code(g_barr_tmpl, g_ddecoy_at[g]) == 0;   /* (it's gone: the spot is free again) */
+}
+static int decoy_due(void)
+{
+    if (!g_funnel || g_bot_last_wave < 1 || g_bot_on_break != 1) return 0;   /* (from the break after wave 1) */
+    for (int k = 0; k < g_ncuts; k++) if (!g_cuts[k].partial && g_cut_state[k] != 2) return 0;   /* (the blocks; maze walls may come with them) */
+    for (int g = 0; g < 2 * g_fn_ng && g < 8; g++) if (decoy_spot_due(g)) return 1;
+    return 0;
+}
 static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, vec3 *where)
 {
     /* holes first: a barricade of a cut or wall that's gone (blown up by the minions) goes back */
@@ -3954,22 +3971,12 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
             if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: rebuilt decoy %d of cut %d at %.0f %.0f", q, k, c.x, c.y); return *(void **)(pp + p_ret); }
         }
-    /* the decoys out on the ways in, once every funnel block is up (and again when blown up) */
-    {
-        int alldone = 1;
-        for (int k = 0; k < g_ncuts; k++) if (!g_cuts[k].partial && g_cut_state[k] != 2) alldone = 0;
-        static int tries[8];
-        for (int g = 0; alldone && g < 2 * g_fn_ng && g < 8; g++)
+    /* the decoys out on the ways in: last of all (decoy_due), and again when one is blown up */
+    if (g_decoy_turn)
+        for (int g = 0; g < 2 * g_fn_ng && g < 8; g++)
         {
-            if (!g_door_decoy_ok[g] || tries[g] > 6) continue;
+            if (!decoy_spot_due(g)) continue;
             static const float sl[5][2] = { {0, 0}, {256, 0}, {-256, 0}, {0, 256}, {0, -256} };
-            int standing = 0;
-            for (int i = 0; i < 5 && !standing; i++)
-            {
-                vec3 c = g_door_decoy[g]; c.x += sl[i][0]; c.y += sl[i][1]; c.z -= 40.f;
-                if (spot_code(g_barr_tmpl, c) == 8) standing = 1;   /* (something there already: ours) */
-            }
-            if (standing && tries[g] > 0) continue;
             for (int i = 0; i < 5; i++)
             {
                 vec3 c = g_door_decoy[g]; c.x += sl[i][0]; c.y += sl[i][1]; c.z -= 40.f;
@@ -3978,14 +3985,13 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
                 ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
                 if (*(void **)(pp + p_ret))
                 {
-                    *where = c; tries[g]++;
-                    logf_("funnel: way in %d: decoy barricade %s at %.0f %.0f", g / 2, tries[g] > 1 ? "rebuilt" : "up", c.x, c.y);
+                    *where = c; g_ddecoy_at[g] = c; g_ddecoy_tries[g]++;
+                    logf_("funnel: way in %d: decoy barricade %s at %.0f %.0f", g / 2, g_ddecoy_tries[g] > 1 ? "rebuilt" : "up", c.x, c.y);
                     return *(void **)(pp + p_ret);
                 }
             }
-            tries[g]++;
+            g_ddecoy_tries[g]++;
         }
-    }
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cuts[k].partial || g_cut_state[k] != 2 || g_decoy_tried[k] >= 2 || g_cut_np[k] < 1) continue;
@@ -4152,14 +4158,15 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
     }
     return 0;
 }
+/* From the break after wave 1, more maze walls wait until the round's traps are in (the user: block
+   the other ways, maze the chokepoint, trap it, then build the maze up); set while choosing. */
+static int g_walls_later;
 static int cuts_pending(void)
 {
     for (int k = 0; k < g_ncuts; k++)
     {
-        if (g_cut_state[k] != 2 && cut_due(k)) return 1;
+        if (g_cut_state[k] != 2 && cut_due(k) && (!g_cuts[k].partial || !g_walls_later)) return 1;
         for (int q = 0; q < g_cut_np[k]; q++) { vec3 c = g_cut_pos[k][q]; c.z -= 40.f; if (spot_code(g_barr_tmpl, c) == 0) return 1; }
-        if (!g_cuts[k].partial && g_cut_state[k] == 2 && g_cut_np[k] > 0 && g_decoy_tried[k] < 2) return 1;
-        for (int q = 0; q < g_decoy_n[k]; q++) { vec3 c = g_decoy_pos[k][q]; c.z -= 40.f; if (spot_code(g_barr_tmpl, c) == 0) return 1; }
     }
     return 0;
 }
@@ -5277,8 +5284,10 @@ static void bot_place_trap(int i, void *bot, void *pawn)
     if (!g_has_kz) return;
     /* the channel's barricades come first: other traps would take their spots; from round 2 also
        the barricades closing a fork */
+    g_walls_later = g_bot_last_wave >= 1;
     if (g_has_kz && (cuts_pending() || !g_maze_full || (!g_forks_done && g_bot_last_wave >= 1)))
         for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 24) { ri = c; break; }
+    g_walls_later = 0;
     /* then the best kind that may still go this round: killers first (up to 8 a round), others (4)
        and slowers (2) once those are placed or failing; same worth: in turn */
     for (int want = 3; want >= 1 && ri < 0; want--)
@@ -5293,6 +5302,13 @@ static void bot_place_trap(int i, void *bot, void *pawn)
         }
     /* without a kill zone, barricades as before (a few in the open) */
     for (int t = 0; t < nrb && ri < 0 && !g_has_kz && !g_maze_full; t++) { int c = g_trap_rb_next[i]++ % nrb; if (g_rb_barr[i][c] && g_trap_fails[i][c] < 6 && g_type_placed[i][c] < 14) { ri = c; break; } }
+    /* the round's traps are in: more maze */
+    if (ri < 0 && g_has_kz && g_bot_last_wave >= 1 && cuts_pending())
+        for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c] && g_type_placed[i][c] < 24) { ri = c; break; }
+    /* nothing else left to place this round: the decoys */
+    g_decoy_turn = 0;
+    if (ri < 0 && g_has_kz && decoy_due())
+        for (int c = 0; c < nrb; c++) if (g_rb_barr[i][c]) { ri = c; g_decoy_turn = 1; break; }
     if (ri < 0) return;   /* every trap type keeps failing this round */
     void *rb = rbs[ri];
     void *getitem = find_func(rb, L"GetItem"), *place = find_func(pawn, L"PlaceTrap");
