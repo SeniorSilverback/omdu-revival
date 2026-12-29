@@ -5788,6 +5788,36 @@ static void peaks_write(void *glog)
     }
 }
 
+/* Gabby's blink (and any hero's mobility skill with bEnforceWindUpOnClient off): the player's game
+   moves the hero at once, without the 0.3 s wind-up. The match server waits out the wind-up unless it
+   takes it off as "packet travel time"; when it doesn't (often the first blinks of a match), its move
+   comes 0.3 s after the player's, the hero is held still through it (speed 0, travelled 0, the trace)
+   and the player's game is put back: "teleports in place". With no wind-up on the server either, both
+   move together, as in every blink that worked. */
+static void mobility_fix(void)
+{
+    static ULONGLONG next; ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 1000;
+    static int o_w = -2;
+    static void *done[32];
+    for (int n = 0; n < 32; n++)
+    {
+        wchar_t nm[40]; swprintf(nm, 40, L"RMobilitySkill_%d", n);
+        void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, nm, 0);
+        if (!m || done[n] == m) continue;
+        if (o_w == -2) o_w = find_prop(m, L"WindUpDurationSeconds");
+        if (o_w <= 0) return;
+        done[n] = m;
+        float *w = (float *)((uint8_t *)m + o_w);
+        if (*w > 0.f && read_bool(m, L"bEnforceWindUpOnClient") == 0)
+        {
+            logf_("mobility: %ls: wind-up %.2f s taken off (the player's game doesn't wait for it, the server has to match)", nm, *w);
+            *w = 0.f;
+        }
+    }
+}
+
 /* FEngineLoop::Tick, once per frame on the game thread: runs the check above first. */
 #define RVA_ENGINE_TICK_FN 0xd0c4f0
 typedef void (*engine_tick_fn_t)(void *);
@@ -5796,6 +5826,7 @@ static void hooked_engine_tick(void *loop)
 {
     rift_hud_check();
     move_watch_check();
+    mobility_fix();
     par_check();
     bots_check();
     bots_aim();
