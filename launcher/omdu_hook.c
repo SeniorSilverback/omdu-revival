@@ -1214,16 +1214,21 @@ static void move_watch_check(void)
                 static int traced;
                 if (o_w == -2) { o_w = find_prop(m, L"CurrentWindUpDurationSeconds"); o_a = find_prop(m, L"CurrentMobilityActionDurationSeconds"); o_l = find_prop(m, L"CurrentLandingDurationSeconds");
                                  o_v = find_prop(g_mw[i].pawn, L"Velocity"); o_ph = find_prop(g_mw[i].pawn, L"Physics"); o_act = 1; }
-                if (g_mw[i].frames < 60 && traced < 8)
+                if (g_mw[i].frames < 24 && traced < 8)
                 {
                     float *v = o_v > 0 ? (float *)((uint8_t *)g_mw[i].pawn + o_v) : 0;
+                    static int o_sd = -2, o_cd, o_dir;
+                    if (o_sd == -2) { o_sd = find_prop(m, L"SkillDesiredData"); o_cd = find_prop(m, L"CachedDestinationLocation"); o_dir = find_prop(m, L"DirectionForMobilityAction"); }
+                    float *sd = o_sd > 0 ? (float *)((uint8_t *)m + o_sd) : 0, *cd = o_cd > 0 ? (float *)((uint8_t *)m + o_cd) : 0;
+                    logf_("blink trace %d f%d: desired %.0f %.0f %.0f, cached dest %.0f %.0f %.0f, direction %d", traced, g_mw[i].frames,
+                          sd ? sd[0] : 0, sd ? sd[1] : 0, sd ? sd[2] : 0, cd ? cd[0] : 0, cd ? cd[1] : 0, cd ? cd[2] : 0, o_dir > 0 ? *((uint8_t *)m + o_dir) : -1);
                     logf_("blink trace %d f%d +%llums: state %d, windup %.3f, action %.3f, landing %.3f, travelled %.0f, active %d; hero speed %.0f, physics %d, at %.0f %.0f",
                           traced, g_mw[i].frames, now - g_mw[i].t0, o_st > 0 ? *((uint8_t *)m + o_st) : -1,
                           o_w > 0 ? *(float *)((uint8_t *)m + o_w) : -1.f, o_a > 0 ? *(float *)((uint8_t *)m + o_a) : -1.f, o_l > 0 ? *(float *)((uint8_t *)m + o_l) : -1.f,
                           o_dt > 0 ? *(float *)((uint8_t *)m + o_dt) : -1.f, read_bool(m, L"bIsActive"),
                           v ? sqrtf(v[0] * v[0] + v[1] * v[1]) : -1.f, o_ph > 0 ? *((uint8_t *)g_mw[i].pawn + o_ph) : -1, a.x, a.y);
                 }
-                if (++g_mw[i].frames == 60) traced++;
+                if (++g_mw[i].frames == 24) traced++;
                 (void)o_act;
             }
             if (read_bool(m, L"bIsForceCanceling") == 1) g_mw[i].cancel |= 1;
