@@ -5799,6 +5799,10 @@ static void mobility_fix(void)
     static ULONGLONG next; ULONGLONG now = GetTickCount64();
     if (now < next) return;
     next = now + 1000;
+    /* the server's copy only (a match server, or the host's game): the player's own game keeps its */
+    static int is_server = -1;
+    if (is_server < 0) { const wchar_t *cl = GetCommandLineW(); is_server = wcsstr(cl, L" server ") || wcsstr(cl, L"\"server ") || wcsstr(cl, L"?listen") || wcsstr(cl, L"?Listen"); }
+    if (!is_server) return;
     static int o_w = -2;
     static void *done[32];
     for (int n = 0; n < 32; n++)
@@ -5810,10 +5814,13 @@ static void mobility_fix(void)
         if (o_w <= 0) return;
         done[n] = m;
         float *w = (float *)((uint8_t *)m + o_w);
+        /* (a wind-up of 0 isn't enough: the server only moves the hero by "catching up" with the
+           player's game, by the time its wind-up comes out below zero (the good blinks: -1.03, a jump
+           of ~2000 at once, then on). Negative, it always catches up.) */
         if (*w > 0.f && read_bool(m, L"bEnforceWindUpOnClient") == 0)
         {
-            logf_("mobility: %ls: wind-up %.2f s taken off (the player's game doesn't wait for it, the server has to match)", nm, *w);
-            *w = 0.f;
+            logf_("mobility: %ls: wind-up %.2f s on the server set to -1 (the player's game doesn't wait for it; the server catches up instead)", nm, *w);
+            *w = -1.f;
         }
     }
 }
