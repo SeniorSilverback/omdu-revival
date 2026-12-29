@@ -465,7 +465,9 @@ public static class Achievements
         {
             if (k == "Damage") return st.Get("MobDamageDealt") + st.Get("PlayerDamageDealt");
             int bar = k.IndexOf('|');
-            if (bar > 0) k = hasTasks ? k[..bar] : k[(bar + 1)..];
+            /* the game's counter only when it sent that one (Hogarth's CATCH! counter never came, so
+               the biggest-hit stat beside it was never used) */
+            if (bar > 0) k = hasTasks && k[..bar].Split('/')[0].Split('+').All(x => x.Contains('*') || st.Has(x)) ? k[..bar] : k[(bar + 1)..];
             return k.Split('+').Sum(Scaled);
         }
         PlayerState.Mutate(p =>
