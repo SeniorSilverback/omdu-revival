@@ -3873,6 +3873,7 @@ static float g_cut_back_t(int k) { return g_cut_first[k] - 512.f; }
 /* Decoys (the user): zappers go for the nearest barricade on their way, so two spare barricades a few
    trap squares in front of each finished block, on the gates' side, draw them off the block itself.
    Rebuilt like the block's own when blown up. */
+static int g_cut_hit[FN_MAXCUT];   /* a barricade of the block was destroyed and patched */
 static vec3 g_decoy_pos[FN_MAXCUT][2]; static int g_decoy_n[FN_MAXCUT], g_decoy_tried[FN_MAXCUT];
 static void *cut_try(void *pawn, void *place, int p_item, int p_loc, int p_ret, void *item, int k, float t, float *tact, vec3 *where)
 {
@@ -3909,7 +3910,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             uint8_t pp[96] = {0};
             *(void **)(pp + p_item) = item; *(vec3 *)(pp + p_loc) = c;
             ((process_event_t)(g_base + RVA_PROCESS_EVENT))(pawn, place, pp, 0);
-            if (*(void **)(pp + p_ret)) { *where = c; logf_("funnel: patched a hole in %s %d at %.0f %.0f", g_cuts[k].partial ? "wall" : "cut", k, c.x, c.y); return *(void **)(pp + p_ret); }
+            if (*(void **)(pp + p_ret)) { *where = c; g_cut_hit[k] = 1; logf_("funnel: patched a hole in %s %d at %.0f %.0f", g_cuts[k].partial ? "wall" : "cut", k, c.x, c.y); return *(void **)(pp + p_ret); }
         }
     for (int k = 0; k < g_ncuts; k++)
         for (int q = 0; q < g_decoy_n[k]; q++)
@@ -3924,6 +3925,9 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
     for (int k = 0; k < g_ncuts; k++)
     {
         if (g_cuts[k].partial || g_cut_state[k] != 2 || g_decoy_tried[k] >= 2 || g_cut_np[k] < 1) continue;
+        /* decoys only for a block the minions have blown a hole in (sappers come that way): on the
+           others they're coin wasted (the user: "doesn't need double layers, it's just a waste") */
+        if (!g_cut_hit[k]) continue;
         /* which side the gates are on: the side whose floor is the longer walk to the rift */
         float L = g_cut_len[k], px = -g_cut_uy[k], py = g_cut_ux[k];
         float mx = g_cut_s[k].x + g_cut_ux[k] * 0.5f * L, my = g_cut_s[k].y + g_cut_uy[k] * 0.5f * L;
