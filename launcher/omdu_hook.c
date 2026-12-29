@@ -1169,11 +1169,16 @@ static void move_watch_start(void *item, const char *what)
                record of the move, sampled every frame (how far it says it went, the states it
                passed through, a cancel) and the hero's motion when it fired */
             g_mw[i].mob = 0; g_mw[i].frames = 0; g_mw[i].maxdt = 0; g_mw[i].states = 0; g_mw[i].cancel = 0; g_mw[i].at0[0] = 0;
-            if (strstr(what, "Sorceress"))
+            /* any hero's mobility skill (Gabby's blink; the user: Midnight's and Temper's fail the
+               same way): the RMobilitySkill whose owner is this hero */
             {
-                void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, L"RMobilitySkill_0", 0);
-                int oo = m ? find_prop(m, L"OwnerPawn") : -1;
-                if (m && oo > 0 && *(void **)((uint8_t *)m + oo) == pawn) g_mw[i].mob = m;
+                for (int n = 0; n < 32 && !g_mw[i].mob; n++)
+                {
+                    wchar_t mn[40]; swprintf(mn, 40, L"RMobilitySkill_%d", n);
+                    void *m = ((find_object_t)(g_base + RVA_STATIC_FIND_OBJECT))(0, (void *)-1, mn, 0);
+                    int oo = m ? find_prop(m, L"OwnerPawn") : -1;
+                    if (m && oo > 0 && *(void **)((uint8_t *)m + oo) == pawn) g_mw[i].mob = m;
+                }
                 int ov = find_prop(pawn, L"Velocity"), oa = find_prop(pawn, L"Acceleration"), oph = find_prop(pawn, L"Physics"), orr = find_prop(pawn, L"Rotation");
                 float *v = ov > 0 ? (float *)((uint8_t *)pawn + ov) : 0, *ac = oa > 0 ? (float *)((uint8_t *)pawn + oa) : 0;
                 snprintf(g_mw[i].at0, sizeof g_mw[i].at0, "speed %.0f, input %.0f, physics %d, facing %d",
@@ -1214,7 +1219,7 @@ static void move_watch_check(void)
                 static int traced;
                 if (o_w == -2) { o_w = find_prop(m, L"CurrentWindUpDurationSeconds"); o_a = find_prop(m, L"CurrentMobilityActionDurationSeconds"); o_l = find_prop(m, L"CurrentLandingDurationSeconds");
                                  o_v = find_prop(g_mw[i].pawn, L"Velocity"); o_ph = find_prop(g_mw[i].pawn, L"Physics"); o_act = 1; }
-                if (g_mw[i].frames < 14 && traced < 8)
+                if (g_mw[i].frames < 14 && traced < 16)
                 {
                     float *v = o_v > 0 ? (float *)((uint8_t *)g_mw[i].pawn + o_v) : 0;
                     static int o_sd = -2, o_cd, o_dir;
@@ -1243,7 +1248,7 @@ static void move_watch_check(void)
         }
         if (now - g_mw[i].t0 >= 1500)
         {
-            if ((g_mw[i].maxd > 150.f || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress")) && g_mw_logged++ < 60)
+            if ((g_mw[i].maxd > 150.f || g_mw[i].mob || strstr(g_mw[i].what, "Shift") || strstr(g_mw[i].what, "Blink") || strstr(g_mw[i].what, "Sorceress")) && g_mw_logged++ < 60)
             {
                 logf_("move: %s, furthest %.0f from the start, ended %.0f from it (on at the start:%s)%s%s", g_mw[i].what, g_mw[i].maxd, d, g_mw[i].flags[0] ? g_mw[i].flags : " nothing",
                                               g_mw[i].at0[0] ? "; " : "", g_mw[i].at0);
