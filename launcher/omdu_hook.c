@@ -1148,7 +1148,7 @@ static void move_watch_start(void *item, const char *what)
     if (!item) return;
     {
         static int dumped;
-        if (!dumped && strstr(what, "QAbility_Sorceress")) { dumped = 1; obj_dump(item, "QAbility_Sorceress"); }
+        if (0 && !dumped && strstr(what, "QAbility_Sorceress")) { dumped = 1; obj_dump(item, "QAbility_Sorceress"); }   /* (debug: off) */
     }
     if (g_mw_logged >= 60) return;
     /* an RAbility isn't an actor: its hero is mInstigator (an item's is Instigator) */
@@ -1219,7 +1219,7 @@ static void move_watch_check(void)
                 static int traced;
                 if (o_w == -2) { o_w = find_prop(m, L"CurrentWindUpDurationSeconds"); o_a = find_prop(m, L"CurrentMobilityActionDurationSeconds"); o_l = find_prop(m, L"CurrentLandingDurationSeconds");
                                  o_v = find_prop(g_mw[i].pawn, L"Velocity"); o_ph = find_prop(g_mw[i].pawn, L"Physics"); o_act = 1; }
-                if (g_mw[i].frames < 14 && traced < 16)
+                if (0 && g_mw[i].frames < 14 && traced < 16)   /* (frame trace: off; turn on to debug a movement skill) */
                 {
                     float *v = o_v > 0 ? (float *)((uint8_t *)g_mw[i].pawn + o_v) : 0;
                     static int o_sd = -2, o_cd, o_dir;
@@ -6215,7 +6215,7 @@ static void install_remote_rift_hud(void)
 /* The game window's title shows the OMDU Revival version, so a player can check at a glance that the
    game and the server (/version in chat) are on the same release. Raise with each release, with the
    server's BuildInfo.Version. */
-#define OMDU_VERSION L"0.4.10"
+#define OMDU_VERSION L"0.4.11"
 static int g_title_test;   /* the second game window of a Sabotage test */
 static BOOL CALLBACK title_one(HWND w, LPARAM lp)
 {
