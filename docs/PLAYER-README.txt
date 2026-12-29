@@ -156,7 +156,7 @@ Don't turn Defender off. If it flags the file, allow only this one file:
   3. If it was removed, run Install.bat again to put it back.
 
 SHA-256 fingerprints of the files in this package:
-  x3daudio1_7.dll      3f04fa9d520d79fe53a0911f32be09c241fcfe1e26e38a73e01f33311f12a824
+  x3daudio1_7.dll      5a29e04a7ae5980b3bbdd9be337f5c6e85ea27ac5bb7e3136db3db925279f189
   SpitfireOMDU64.exe   9DBEA591A1E6E12EA0B636DBCBE56C15CF67DA6871D97EA65382B9B51D9FB057
   SpitfireOMDU32.exe   8E1BDA745F9BEFF5A9B12CD2A2EC324FA7CC70B8A288DB9DCA9CD0ADABC3568F
 (Install.bat copies SpitfireOMDU64.exe to the game as Binaries\Win64\SpitfireOMDU.exe.)
@@ -227,6 +227,7 @@ to start with. Type /help for the list:
   /reset all                      start your account over, Prologue included
   /reset keepprologue             start over, but keep the Prologue and tutorials done
   /version                        the server's OMDU Revival version (anyone can use it)
+  /party <player name>            invite a friend to your party (anyone can use it; the same as the friends list's Invite to Party)
   /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue  /unlockheroes  /bots   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
