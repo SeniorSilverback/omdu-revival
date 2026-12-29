@@ -1135,6 +1135,7 @@ static void list_fields(void *obj, const char *why)
    Unchained start/end -> UnchainedSeconds, RiftPointSaved -> RiftPointsSaved.
    The first few of each are logged in full (actor, data, owner). */
 static int read_bool(void *obj, const wchar_t *name);
+static void obj_dump(void *obj, const char *tag);
 /* ---- Movement abilities (Gabby's blink failed mid-fight, "teleports in place"): for each hero
  * ability fired, where its hero is for the next 1.5 s, logged once: the furthest it got from the
  * start and where it ended. Moved then back = pulled back (the server disagreed); never moved = the
@@ -1144,7 +1145,12 @@ static struct { void *pawn; char what[64]; mv3_t start; float maxd; ULONGLONG t0
 static int g_mw_logged;
 static void move_watch_start(void *item, const char *what)
 {
-    if (g_mw_logged >= 60 || !item) return;
+    if (!item) return;
+    {
+        static int dumped;
+        if (!dumped && strstr(what, "QAbility_Sorceress")) { dumped = 1; obj_dump(item, "QAbility_Sorceress"); }
+    }
+    if (g_mw_logged >= 60) return;
     /* an RAbility isn't an actor: its hero is mInstigator (an item's is Instigator) */
     int oi = find_prop(item, L"Instigator");
     if (oi <= 0) oi = find_prop(item, L"mInstigator");
@@ -2066,6 +2072,72 @@ static int read_bool(void *obj, const wchar_t *name)
     return (*(uint32_t *)((uint8_t *)obj + off) & mask) != 0;
 }
 
+
+/* One-off dump of an object and what it points to (its action data, segments, conditions), with
+   values, to omdu_dump_<name>.txt: how an ability is put together, read from the running game
+   (Gabby's blink: what decides where she lands). */
+static void obj_dump_rec(FILE *f, void *obj, int depth, void **seen, int *nseen)
+{
+    if (!obj || !looks_like_object((uint64_t)(uintptr_t)obj) || *nseen >= 400) return;
+    for (int i = 0; i < *nseen; i++) if (seen[i] == obj) return;
+    seen[(*nseen)++] = obj;
+    char on[96], oc[64]; obj_name(obj, on, sizeof on); class_name(obj, oc, sizeof oc);
+    fprintf(f, "%*s%s [%s]\n", depth * 2, "", on, oc);
+    if (g_off_next < 0 || g_off_children < 0) return;
+    void *cls = *(void **)((uint8_t *)obj + 0x50);
+    void *kids[64]; int nk = 0;
+    for (int d = 0; cls && d < 8; d++)
+    {
+        char cn[64]; obj_name(cls, cn, sizeof cn);
+        if (!strcmp(cn, "Object") || !strcmp(cn, "Actor") || !strcmp(cn, "Component")) break;
+        void *fp = *(void **)((uint8_t *)cls + g_off_children);
+        for (int i = 0; fp && i < 300 && looks_like_object((uint64_t)(uintptr_t)fp); i++, fp = *(void **)((uint8_t *)fp + g_off_next))
+        {
+            char pn[64], pc[64]; obj_name(fp, pn, sizeof pn); class_name(fp, pc, sizeof pc);
+            if (!strstr(pc, "Property")) continue;
+            int off = *(int32_t *)((uint8_t *)fp + 0x8c);
+            if (off <= 0 || off > 0x4000) continue;
+            uint8_t *v = (uint8_t *)obj + off;
+            char val[200] = "";
+            if (!strcmp(pc, "FloatProperty")) snprintf(val, sizeof val, "%g", *(float *)v);
+            else if (!strcmp(pc, "IntProperty")) snprintf(val, sizeof val, "%d", *(int32_t *)v);
+            else if (!strcmp(pc, "ByteProperty")) snprintf(val, sizeof val, "%u", *v);
+            else if (!strcmp(pc, "BoolProperty")) { wchar_t w[64]; mbstowcs(w, pn, 63); w[63] = 0; snprintf(val, sizeof val, "%d", read_bool(obj, w)); }
+            else if (!strcmp(pc, "StructProperty")) snprintf(val, sizeof val, "(%g %g %g)", ((float *)v)[0], ((float *)v)[1], ((float *)v)[2]);
+            else if (!strcmp(pc, "ObjectProperty") || !strcmp(pc, "ClassProperty") || !strcmp(pc, "ComponentProperty"))
+            {
+                void *o2 = *(void **)v;
+                if (o2 && looks_like_object((uint64_t)(uintptr_t)o2)) { char n2[96], c2[64]; obj_name(o2, n2, sizeof n2); class_name(o2, c2, sizeof c2); snprintf(val, sizeof val, "%s [%s]", n2, c2); if (nk < 64 && c2[0] == 'R' && strncmp(c2, "RPawn", 5) && strncmp(c2, "RGame", 5) && strncmp(c2, "RPlayer", 7) && strncmp(c2, "RAI", 3)) kids[nk++] = o2; }
+                else snprintf(val, sizeof val, "none");
+            }
+            else if (!strcmp(pc, "ArrayProperty"))
+            {
+                TArray *ar = (TArray *)v; int len = snprintf(val, sizeof val, "%d:", ar->num);
+                for (int k = 0; k < ar->num && k < 12 && ar->data; k++)
+                {
+                    void *e = ((void **)ar->data)[k];
+                    if (e && looks_like_object((uint64_t)(uintptr_t)e)) { char n2[64]; obj_name(e, n2, sizeof n2); if (len < (int)sizeof val - 40) len += snprintf(val + len, sizeof val - len, " %s", n2); if (nk < 64) kids[nk++] = e; }
+                    else break;
+                }
+            }
+            else continue;
+            fprintf(f, "%*s  %s.%s = %s\n", depth * 2, "", cn, pn, val);
+        }
+        cls = *(void **)((uint8_t *)cls + 0x78);
+    }
+    if (depth < 5) for (int k = 0; k < nk; k++) obj_dump_rec(f, kids[k], depth + 1, seen, nseen);
+}
+static void obj_dump(void *obj, const char *tag)
+{
+    char fn[MAX_PATH]; snprintf(fn, sizeof fn, "%s", g_log);
+    char *b = strrchr(fn, '\\'); if (!b) return;
+    snprintf(b + 1, sizeof fn - (b + 1 - fn), "omdu_dump_%s.txt", tag);
+    FILE *f = fopen(fn, "w"); if (!f) return;
+    static void *seen[400]; int ns = 0;
+    obj_dump_rec(f, obj, 0, seen, &ns);
+    fclose(f);
+    logf_("dump: %s written (%d objects)", fn, ns);
+}
 static void write_bool(void *obj, const wchar_t *name, int v)
 {
     int off = find_prop(obj, name);
