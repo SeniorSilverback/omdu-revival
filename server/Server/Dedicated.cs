@@ -88,8 +88,10 @@ public static class Dedicated
 
     // The game server's command line (after SpitfireGame.exe).
     // A server with only test bots waits for nobody (PlayerReadyCount=0: the game starts with no players).
-    public static string ServerArgs(string mapName, int players, int port, string logName, int bots = 0) =>
-        $"server {mapName}?PlayerReadyCount={(players == 0 && bots > 0 ? 0 : Math.Max(1, players))} -seekfreeloadingpcconsole -port={port} -log={logName}";
+    // -omduautotest: the hook's stand-in player that never readies (full build breaks) is for the
+    // autotest only; a bots-only server in a player's Sabotage match (the other team) readies as normal.
+    public static string ServerArgs(string mapName, int players, int port, string logName, int bots = 0, bool autoTest = false) =>
+        $"server {mapName}?PlayerReadyCount={(players == 0 && bots > 0 ? 0 : Math.Max(1, players))} -seekfreeloadingpcconsole -port={port} -log={logName}" + (autoTest ? " -omduautotest" : "");
 
     // Starts the match's game server(s) and, once they are ready, sends every player to theirs.
     // Runs in the background; on failure the players are returned to the Dashboard.
@@ -216,7 +218,7 @@ public static class Dedicated
     {
         try { if (File.Exists(s.LogPath)) File.Delete(s.LogPath); } catch { }
         var psi = new ProcessStartInfo(launcher, (ServerConfig.Current.DedicatedShowConsole ? "-omdudedicatedshow " : "-omdudedicated ")
-                                                 + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath), s.Bots))
+                                                 + ServerArgs(m.Map, s.Members.Count, s.Port, Path.GetFileName(s.LogPath), s.Bots, m.AutoTest))
         {
             UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(launcher),

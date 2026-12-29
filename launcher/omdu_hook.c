@@ -1839,7 +1839,7 @@ static void bots_check(void)
        before wave 1, 30 s after each), as with players who don't press ready. */
     {
         static int bots_only = -1;
-        if (bots_only < 0) bots_only = wcsstr(GetCommandLineW(), L"PlayerReadyCount=0") != 0;
+        if (bots_only < 0) bots_only = wcsstr(GetCommandLineW(), L"PlayerReadyCount=0") != 0 && wcsstr(GetCommandLineW(), L"-omduautotest") != 0;   /* (the other team's bots-only server in a player's match readies as normal) */
         /* The game counts only RPlayerControllers when it checks whether everyone is ready (CheckGoReady,
            via AllPlayerPRIControllers), and a break with nobody ends at once. One stand-in player
            controller that never readies makes every break run its time. */
