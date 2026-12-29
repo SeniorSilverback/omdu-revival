@@ -3683,20 +3683,7 @@ static void funnel_plan(void)
                 int nb_ = fn_bars(n), bad = 0;
                 for (int q = 0; q < n; q++) if (fn_near_end(seg[q])) bad = 1;
                 { vec3 mid = g_fn_pos[seg[n / 2]]; if (badcut_near(mid.x, mid.y)) bad = 1; }
-                /* where the game would really put the block's barricades: one snapped well off the
-                   line (the trap grid's own steps) would close another passage or leave a gap */
-                if (!bad) for (int q = 0; q < n && !bad; q++)
-                {
-                    int cc = seg[q];
-                    if (g_fn_code[cc] != 0) continue;
-                    if (g_fn_snapoff[cc][h] < 0.f)   /* (asked once per point and direction) */
-                    {
-                        vec3 sp, at = g_fn_pos[cc];
-                        g_fn_snapoff[cc][h] = spot_snap(g_barr_tmpl, at, &sp) != 0 ? 0.f : h ? fabsf(sp.y - at.y) : fabsf(sp.x - at.x);
-                    }
-                    if (g_fn_snapoff[cc][h] > 220.f) bad = 2;
-                }
-                if (bad == 2) { static int said; if (said++ < 12) logf_("funnel: a block at %.0f %.0f left out: the trap grid would put its barricades %s", g_fn_pos[seg[n / 2]].x, g_fn_pos[seg[n / 2]].y, "well off its line"); }
+
                 if (bad || bars + nb_ > 18) continue;
                 for (int q = 0; q < n; q++) g_fn_blk[seg[q]] = 1;
                 float m2 = fn_eval();
@@ -3940,7 +3927,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         /* which side the gates are on: the side whose floor is the longer walk to the rift */
         float L = g_cut_len[k], px = -g_cut_uy[k], py = g_cut_ux[k];
         float mx = g_cut_s[k].x + g_cut_ux[k] * 0.5f * L, my = g_cut_s[k].y + g_cut_uy[k] * 0.5f * L;
-        int ca = fn_at(mx + px * 768.f, my + py * 768.f), cb = fn_at(mx - px * 768.f, my - py * 768.f);
+        int ca = fn_at(mx + px * 1536.f, my + py * 1536.f), cb = fn_at(mx - px * 1536.f, my - py * 1536.f);
         float da = ca >= 0 && g_fn_ok[ca] ? g_fn_dr[ca] : -1.f, db = cb >= 0 && g_fn_ok[cb] ? g_fn_dr[cb] : -1.f;
         if (da > 1e29f) da = -1.f;
         if (db > 1e29f) db = -1.f;
@@ -3948,7 +3935,7 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
         float sgn = da >= db ? 1.f : -1.f;
         int j = g_decoy_tried[k]++;
         float along = (j == 0 ? 0.25f : 0.75f) * L;
-        static const float off[3] = { 768.f, 1024.f, 512.f };
+        static const float off[3] = { 1536.f, 1280.f, 1792.f };   /* ~3 squares out, clear of the block (the user: "a few full trap squares closer to the gates") */
         static const float sl[3] = { 0.f, 256.f, -256.f };
         for (int i = 0; i < 3; i++)
             for (int m = 0; m < 3; m++)
@@ -4048,7 +4035,33 @@ static void *place_cut(void *pawn, void *place, int p_item, int p_loc, int p_ret
             {
                 g_cut_wait[k] = 0;
                 if (g_cut_np[k] < 16) g_cut_pos[k][g_cut_np[k]++] = *where;
-                if (!g_cut_back[k]) { g_cut_back[k] = 1; g_cut_first[k] = tact; }
+                if (!g_cut_back[k])
+                {
+                    g_cut_back[k] = 1; g_cut_first[k] = tact;
+                    /* The trap grid here may run at 45 degrees (Throne Room's left corridor head: the
+                       user's two barricades sit on a diagonal). The first barricade's turn shows it;
+                       the rest of the block then goes along the barricade's own line, through it. */
+                    static int o_rot = -2; if (o_rot == -2) o_rot = find_prop(bar, L"Rotation");
+                    if (o_rot >= 0)
+                    {
+                        int yaw = ((int32_t *)((uint8_t *)bar + o_rot))[1] & 0xffff;
+                        int r = yaw % 16384;
+                        if (r > 4096 && r < 12288)   /* (about 45 degrees off the axes) */
+                        {
+                            float d1x = 0.7071f, d1y = 0.7071f, d2x = -0.7071f, d2y = 0.7071f;
+                            float p1 = fabsf(d1x * g_cut_ux[k] + d1y * g_cut_uy[k]), p2 = fabsf(d2x * g_cut_ux[k] + d2y * g_cut_uy[k]);
+                            float nx = p1 >= p2 ? d1x : d2x, ny = p1 >= p2 ? d1y : d2y;
+                            if (nx * g_cut_ux[k] + ny * g_cut_uy[k] < 0) { nx = -nx; ny = -ny; }
+                            float rest = g_cut_len[k] - tact;
+                            g_cut_s[k] = *where; g_cut_s[k].z -= 40.f;
+                            g_cut_ux[k] = nx; g_cut_uy[k] = ny;
+                            g_cut_first[k] = 0.f; tact = 0.f;
+                            g_cut_len[k] = rest > 512.f ? rest : 512.f;
+                            logf_("funnel: cut %d: the trap grid runs diagonally here (barricade turned %d); the block follows it from %.0f %.0f along %.2f %.2f",
+                                  k, yaw * 360 / 65536, where->x, where->y, nx, ny);
+                        }
+                    }
+                }
                 g_cut_t[k] = tact + 512.f;
                 return bar;
             }
@@ -4485,7 +4498,7 @@ static int spot_code(void *tmpl, vec3 c)
 /* The same, and where the game would really put it: GetTrapPlacement's trapPos is an out parameter
    (flags Parm|OutParm), set to the spot snapped to the trap grid. A barricade asked for on a line can
    land up to ~400 to the side (Throne Room's loop exit: into the next passage). */
-static int spot_snap(void *tmpl, vec3 c, vec3 *out)
+__attribute__((unused)) static int spot_snap(void *tmpl, vec3 c, vec3 *out)
 {
     static void *mgr, *fn; static int o_t = -2, o_pos, o_team, o_ret;
     if (o_t == -2)
