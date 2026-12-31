@@ -74,9 +74,7 @@ public static class Decks
 
     private static void Save()
     {
-        string tmp = _path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_decks, Json));
-        File.Move(tmp, _path, overwrite: true);
+        SaveFile.Write(_path, JsonSerializer.Serialize(_decks, Json));
     }
 
     // The starter deck, filled with the starter items (config Progression.StarterDeck).

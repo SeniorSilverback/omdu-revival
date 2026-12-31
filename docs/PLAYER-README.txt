@@ -80,6 +80,17 @@ Each friend:
   3. Runs Play OMDU.bat while the host's server is running. The first time, the Dashboard asks
      for a name for your account.
 
+On the same home network (LAN), no Tailscale needed:
+  - The host runs Install.bat, types 1, answers y to "Let friends connect", and just presses
+    Enter at the public IP question (that's only for friends over the internet). The server
+    gives each player on your network the address they reached it at by itself.
+  - Each friend runs Install.bat, types 2 and enters the host PC's local address (for example
+    192.168.1.20; on the host, "ipconfig" in a command prompt shows it as IPv4 Address). The
+    installer says "Found your friend's OMDU server" when it can reach it.
+  - Windows Firewall on the host must allow dotnet and SpitfireGame.exe. If you clicked the
+    prompt away, or Windows has your network set to Public, add allow rules for both or set the
+    network to Private.
+
 In the game:
   - Add each other as friends: Friends panel -> add by name.
   - Parties: "Invite to party" in the friends list makes a party of up to 3. When the party
@@ -228,6 +239,8 @@ to start with. Type /help for the list:
   /reset keepprologue             start over, but keep the Prologue and tutorials done
   /version                        the server's OMDU Revival version (anyone can use it)
   /party <player name>            invite a friend to your party (anyone can use it; the same as the friends list's Invite to Party)
+  /name <new name>                rename your own account: 3 to 16 letters, digits, spaces, _ or -
+                                  (anyone can use it; restart the Dashboard to see it everywhere)
   /online  /kick  /ban  /unban  /banip  /unbanip  /bans  /skipprologue  /unlockheroes  /bots   the server window's commands above
   /reset achievements             clear all achievements and the counters only they use
                                   (ones for things you still have, like map stars, complete again)
@@ -273,7 +286,21 @@ restores the game.
 - The match doesn't start or ends at once: look at the files below and send them to whoever
   helps you.
 - "Steam authentication failed" at login: the server log says why. Steam must be running; if your
-  IP address changed, restart Steam. An account the host banned gets "Banned".
+  IP address changed, restart Steam. If the log says Steam issued the ticket to another address
+  than the login comes from, a VPN or an internet provider that shares addresses can cause it:
+  the host can set "LoginIpMatch": false in server\config.json. An account the host banned gets
+  "Banned".
+- The game crashes when loading or joining a match: in Steam, right-click the game -> Properties
+  -> Installed Files -> "Verify integrity of game files", then try again (players have found
+  missing game files this way). If the game only starts after a few tries, please send the logs
+  below from right after a failed start, before trying again.
+- Matches end in a disconnect, results go missing, or the server log shows "Access to the path ...
+  is denied": the OMDU-Revival folder is probably on a Desktop or Documents folder that OneDrive
+  syncs, or that Windows Security's "Controlled folder access" protects. Move the whole folder
+  somewhere like C:\Games\OMDU-Revival and run Install.bat from there (Install.bat warns about this).
+- To change your name: type /name <new name> in any chat box, or (with the server closed) change
+  "Name" in server\accounts.json. "PlayerName" in config.json is only the first account's
+  starting name and does nothing later.
 - Match servers: the match server's log is
   Documents\My Games\Orcs Must Die Unchained\SpitfireGame\Logs\OMDUMatch_<number>.log, and its
   hook log Binaries\Win64\omdu_hook_server.txt. "DedicatedShowConsole": true shows its window.
@@ -284,6 +311,7 @@ Logs:
   - Launcher:   OrcsMustDieUnchained\Binaries\omdu_launcher.log
   - Hook:       OrcsMustDieUnchained\Binaries\Win64\omdu_hook.txt
   - Game:       Documents\My Games\Orcs Must Die Unchained\SpitfireGame\Logs\Launch.log
+  - Dashboard:  OrcsMustDieUnchained\Dashboard\Bin\SpitfireDashboard_Data\output_log.txt
 
 
 8. WHAT WORKS, AND KNOWN LIMITS
@@ -299,8 +327,10 @@ Works:
   - Daily quests and the daily login calendar.
   - Endless mode with wave stars and milestone rewards; the weekly challenges in rotation.
   - Achievements (124 of the 137 are tracked; the hook counts kills, hits, damage, pickups,
-    ability uses and more in each match), title rewards, the post-match stats page and map
-    leaderboards.
+    ability uses and more in each match), title rewards and the post-match stats page.
+  - Leaderboards: map (Survival and Endless) and weekly challenge boards rank every account on
+    the server, separately for 1, 2 and 3 player matches, with the friends and guild filters and
+    Find Me. Scores from before this version count as solo.
   - Profile items (avatars, backgrounds, badges, titles): the Standard and starter ones are
     free; Premium and event ones come from the Grand Vanity Chest (half the time instead of a
     skin or dye); some titles are achievement rewards; community, staff and founder items are
@@ -321,7 +351,6 @@ Works:
 Known limits:
   - Sabotage is new and in testing (see section 3). Leaving a Sabotage match counts as a loss.
   - Chaos Keys are not part of the daily login rewards.
-  - Map leaderboards show only your own best score.
   - Achievements now count with the game's own counters. Many hero-specific ones (distances,
     ability counts) haven't been seen in a real match yet: tell us if one doesn't move.
   - Test bots ("bots" command) are for testing: only 8 heroes have bot behaviours in the game

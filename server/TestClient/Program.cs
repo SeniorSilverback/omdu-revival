@@ -53,9 +53,9 @@ void Drain(int ms) {
         if (m is PushPlayerChallengeProgress cp) Console.WriteLine($"   challenge {cp.ChallengeID} progress: {cp.Status}, {cp.StarsEarned} stars, viewed {cp.ViewedChallenge}");
         if (m is ResponseLobbyDeckList ldl) Console.WriteLine($"   lobby decks: {string.Join(" | ", ldl.Decks.Select(d => $"{d.Name} ({d.Items.Count} items, slots {string.Join(",", d.Items.Select(i => i.DeckSlot))})"))}");
         if (m is DataGameResults gr) Console.WriteLine($"   RESULTS: score {gr.PVEScore}, stars {gr.StarsEarned}, waves {gr.PVEMaxWaveReached}; player score {gr.TeamStats?.FirstOrDefault()?.PlayerStats?.FirstOrDefault()?.Score} kill {gr.TeamStats?.FirstOrDefault()?.PlayerStats?.FirstOrDefault()?.KillScore} combo {gr.TeamStats?.FirstOrDefault()?.PlayerStats?.FirstOrDefault()?.ComboBonusScore} time x{gr.TeamStats?.FirstOrDefault()?.PlayerStats?.FirstOrDefault()?.TimeBonusScoreMultiplier}");
-        if (m is ResponseLeaderboardInfo ml) Console.WriteLine($"   map leaderboard: {ml.Status} {string.Join(",", ml.PlayerList.Select(x => $"{x.Username} {x.Score} {x.StarsEarned}* wave {x.Wave}"))}");
-        if (m is ResponseChallengeLeaderboardInfo cl) Console.WriteLine($"   challenge leaderboard: {cl.Status} {string.Join(",", cl.PlayerList.Select(x => $"{x.Username} {x.Score} {x.StarsEarned}*"))}");
-        if (m is ResponseCurrentChallengeLeaderboardInfo cc) Console.WriteLine($"   current challenge board: {cc.Status} {cc.Player?.Score} (challenge {cc.CurrentChallengeDefinition?.ChallengeID})");
+        if (m is ResponseLeaderboardInfo ml) Console.WriteLine($"   map leaderboard: {ml.Status} {string.Join(", ", ml.PlayerList.Select(x => $"#{x.Rank} {x.Username} [{x.GuildTag}] {x.Score} {x.StarsEarned}* wave {x.Wave} {x.PlayedOn}"))}");
+        if (m is ResponseChallengeLeaderboardInfo cl) Console.WriteLine($"   challenge leaderboard: {cl.Status} {string.Join(", ", cl.PlayerList.Select(x => $"#{x.Rank} {x.Username} {x.Score} {x.StarsEarned}*"))}");
+        if (m is ResponseCurrentChallengeLeaderboardInfo cc) Console.WriteLine($"   current challenge board: {cc.Status} #{cc.Player?.Rank} {cc.Player?.Score} (challenge {cc.CurrentChallengeDefinition?.ChallengeID}, map {cc.CurrentChallengeDefinition?.GameMapID})");
         if (m is ResponsePreviousChallengeLeaderboardInfo pc) Console.WriteLine($"   previous challenge board: {pc.Status} (challenge {pc.PreviousChallengeDefinition?.ChallengeID})");
         if (m is DataLobbyDetail ld) Console.WriteLine($"   lobby: {ld.CurrentState} hero {ld.Members[0].SelectedCharacter} deck {ld.Members[0].SelectedDeckGUID} ({ld.Members[0].SelectedDeck.Items.Count} cards) ready {ld.Members[0].Ready}");
         if (m is ResponseLobbyDeckList dl) Console.WriteLine($"   lobby decks: {dl.Decks.Count}");
@@ -260,6 +260,35 @@ if (args.Length > 1 && args[1] == "--cards")
     Console.WriteLine($"   messages after buying: {string.Join(",", allMsgs)}");
     foreach (ulong id in allMsgs.ToList()) { Send(new RequestClaimMessageItems { PlayerMessageID = id }); Drain(1000); }
     foreach (string id in (Environment.GetEnvironmentVariable("CLAIM") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) { Send(new RequestClaimMessageItems { PlayerMessageID = ulong.Parse(id) }); Drain(1000); }
+    tcp.Close();
+    return;
+}
+if (args.Length > 1 && args[1] == "--lb")
+{
+    // Leaderboards: every account on the server, per party size, filters and FindMe.
+    Send(new SteamLoginRequest()); Drain(800);
+    Send(new RequestPostLoginPackets()); Drain(1500);
+    ulong map = ulong.Parse(Environment.GetEnvironmentVariable("LBMAP") ?? "1001");
+    foreach (var (n, f, st, who) in new (ushort, eLeaderboardFilter, eLeaderboardSearchType, string)[] {
+        (1, eLeaderboardFilter.None, eLeaderboardSearchType.Top, ""), (2, eLeaderboardFilter.None, eLeaderboardSearchType.Top, ""),
+        (3, eLeaderboardFilter.None, eLeaderboardSearchType.Top, ""), (1, eLeaderboardFilter.Friends, eLeaderboardSearchType.Top, ""),
+        (1, eLeaderboardFilter.None, eLeaderboardSearchType.Player, "Orc Slayer"), (1, eLeaderboardFilter.None, eLeaderboardSearchType.Player, "Nobody") })
+    {
+        Console.WriteLine($"== map board {n} players, filter {f}, {st} {who}");
+        Send(new RequestLeaderboardInfo { MapID = map, LeaderboardType = eLeaderboardType.ByScore, Filter = f, SearchType = st, PlayerCount = n, PlayerName = who }); Drain(800);
+    }
+    Send(new RequestCurrentChallengeLeaderboardInfo { PlayerCount = 1 }); Drain(800);
+    if (challenge != null || Environment.GetEnvironmentVariable("LBCH") != null)
+    {
+        ulong cm = ulong.Parse(Environment.GetEnvironmentVariable("LBCH") ?? challenge.GameMapID.ToString());
+        Console.WriteLine($"== challenge board map {cm}");
+        Send(new RequestChallengeLeaderboardInfo { MapID = cm, Filter = eLeaderboardFilter.None, SearchType = eLeaderboardSearchType.Top, PlayerCount = 1, PlayerName = "" }); Drain(800);
+    }
+    foreach (string c in new[] { "/name ab", "/name Bad*Name", "/name Friend One", "/name Silverback", "/name Orc Slayer" })
+    {
+        Console.WriteLine($"== typed: {c}");
+        Send(new RequestSendChat { ChatID = 1, ChatString = c }); Drain(1000);
+    }
     tcp.Close();
     return;
 }

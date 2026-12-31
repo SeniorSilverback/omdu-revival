@@ -10,6 +10,26 @@ $files = Join-Path $root "game-files"
 
 function Say($text, $color = "Gray") { Write-Host $text -ForegroundColor $color }
 
+# ---------------------------------------------------------------- where this folder is
+# The server saves every account and match result in its folder. OneDrive can lock files it syncs,
+# and Windows Security's "Controlled folder access" blocks programs writing to Desktop and
+# Documents, so results can get lost there.
+$oneDrives = @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) | Where-Object { $_ }
+$inOneDrive = ($root -match '\\OneDrive( - [^\\]+)?\\') -or ($oneDrives | Where-Object { $root.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+$cfa = $false
+try { $cfa = (Get-MpPreference -ErrorAction Stop).EnableControlledFolderAccess -eq 1 } catch {}
+$inProtected = $cfa -and (@([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("MyDocuments")) |
+    Where-Object { $_ -and $root.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+if ($inOneDrive -or $inProtected) {
+    Say ""
+    if ($inOneDrive) { Say "Note: this folder is synced by OneDrive ($root)." Yellow }
+    else { Say "Note: this folder is in a place Windows Security's Controlled folder access protects ($root)." Yellow }
+    Say "  The server saves your progress and match results here, and Windows may block that." Yellow
+    Say "  Best: close this window, move the OMDU-Revival folder somewhere like C:\Games\OMDU-Revival, and run Install.bat from there." Yellow
+    $go = Read-Host "Press Enter to install from here anyway, or type q to stop"
+    if ($go.Trim().ToLower() -eq "q") { exit 0 }
+}
+
 # ---------------------------------------------------------------- find the game
 function Find-Game {
     $roots = @()

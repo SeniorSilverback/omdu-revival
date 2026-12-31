@@ -73,6 +73,9 @@ public sealed class PlayerState
     public Dictionary<ulong, ChallengeRecord> ChallengeBest { get; set; } = new();
     // Best score per Survival / Endless map (the map leaderboards).
     public Dictionary<ulong, ChallengeRecord> MapBest { get; set; } = new();
+    // Bests per map and party size ("map:players"); the two above are the older solo-only ones.
+    public Dictionary<string, ChallengeRecord> ChallengeBests { get; set; } = new();
+    public Dictionary<string, ChallengeRecord> MapBests { get; set; } = new();
     public string ChallengeViewedWeek { get; set; } = "";
     public sealed class ChallengeRecord
     {
@@ -342,9 +345,7 @@ public sealed class PlayerState
 
     private static void Save()
     {
-        string tmp = _path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
-        File.Move(tmp, _path, overwrite: true);
+        SaveFile.Write(_path, JsonSerializer.Serialize(Current, Json));
     }
 
     public static List<ulong> SlotsFor(ulong trapGear)

@@ -82,9 +82,7 @@ public static partial class Guilds
 
     private static void Save()
     {
-        string tmp = _path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_store, Json));
-        File.Move(tmp, _path, overwrite: true);
+        SaveFile.Write(_path, JsonSerializer.Serialize(_store, Json));
     }
 
     // ---------------------------------------------------------------- lookups

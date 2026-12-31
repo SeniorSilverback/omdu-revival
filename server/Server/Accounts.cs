@@ -66,13 +66,30 @@ public static class Accounts
 
     private static void Save()
     {
-        string tmp = _path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_store, Json));
-        File.Move(tmp, _path, overwrite: true);
+        SaveFile.Write(_path, JsonSerializer.Serialize(_store, Json));
     }
 
     public static List<Account> All() { lock (Gate) return _store.Accounts.ToList(); }
     public static Account BySuid(ulong suid) { lock (Gate) return _store.Accounts.FirstOrDefault(a => a.Suid == suid); }
+    // A player renames their own account (chat /name). Same rules as a new account's name.
+    // Returns null when done, else why not.
+    public static string Rename(Account a, string name)
+    {
+        name = (name ?? "").Trim();
+        if (a == null) return "No account.";
+        if (name.Length < 3) return "Names need at least 3 characters.";
+        if (name.Length > 16) return "Names can be at most 16 characters.";
+        if (!Regex.IsMatch(name, @"^[A-Za-z0-9 _\-]+$")) return "Names can only use letters, digits, spaces, _ and -.";
+        lock (Gate)
+        {
+            if (_store.Accounts.Any(x => x != a && string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))) return $"Someone on this server is already called {name}.";
+            Log.Info($"Account {a.Suid} renamed: {a.Name} -> {name}");
+            a.Name = name;
+            Save();
+        }
+        return null;
+    }
+
     public static Account ByName(string name) { lock (Gate) return _store.Accounts.FirstOrDefault(a => string.Equals(a.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase)); }
 
     private static string Dir(Account a) => a.Folder == "" ? AppContext.BaseDirectory : Path.Combine(AppContext.BaseDirectory, a.Folder);

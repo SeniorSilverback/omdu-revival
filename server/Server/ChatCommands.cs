@@ -30,6 +30,8 @@ public static class ChatCommands
         "/bots <yours> [theirs] [difficulty 0-9] - test: bot players on your team and the other Sabotage team (0 = off)",
         "/banip <ip>; /unbanip <ip>; /bans - list bans   (<who> = account name or number)",
         "/version - the server's OMDU Revival version (anyone can use this one)",
+        "/name <new name> - rename your own account (anyone can use this one)",
+        "/party <player> - invite a player to your party (anyone can use this one)",
     };
 
     // Resets waiting for "/reset ... confirm": account -> (which reset, asked when).
@@ -52,6 +54,18 @@ public static class ChatCommands
                 foreach (var m in msgs) _ = s.Connection.Send(Reply.Push(s, m));
                 var ack = msgs.OfType<ServerAckInviteToParty>().FirstOrDefault();
                 return new() { ack == null ? "Party invite: no answer." : ack.Status == ePartyOperationStatus.Success ? $"Party invite sent to {pw[1].Trim()}." : $"Party invite to {pw[1].Trim()} not sent: {ack.Status}." };
+            }
+        }
+        // For everyone: rename your own account.
+        {
+            string[] nw = line.TrimStart('/').Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (nw.Length >= 1 && (nw[0].Equals("name", StringComparison.OrdinalIgnoreCase) || nw[0].Equals("rename", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (nw.Length < 2) return new() { "Usage: /name <new name> - 3 to 16 letters, digits, spaces, _ or -." };
+                string old = s.Account?.Name ?? "";
+                if (Accounts.Rename(s.Account, nw[1]) is string why) return new() { why };
+                s.Name = s.Account.Name;
+                return new() { $"Renamed from {old} to {s.Account.Name}. Restart the Dashboard to see it everywhere." };
             }
         }
         var cfg = ServerConfig.Current.ChatCommands;

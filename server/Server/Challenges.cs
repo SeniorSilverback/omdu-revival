@@ -189,86 +189,122 @@ public static class Challenges
 
     public static void Viewed() => PlayerState.Mutate(p => p.ChallengeViewedWeek = WeekKey(DateTime.Now));
 
-    // Keeps the best score for the challenge. Returns true for a new best.
-    public static bool RecordScore(ulong mapId, uint score, uint stars, ulong hero)
+    // ---------------------------------------------------------------- leaderboards
+    // Best scores are kept per map and party size (the Dashboard's 1 / 2 / 3 player boards), for
+    // every account on this server. Scores saved before party sizes were kept count as solo.
+
+    static string Key(ulong mapId, uint players) => $"{mapId}:{players}";
+    public static uint PartySize(int players) => (uint)Math.Clamp(players, 1, 3);
+
+    static PlayerState.ChallengeRecord BestOf(PlayerState p, bool challenge, ulong mapId, uint players)
+    {
+        var bySize = challenge ? p.ChallengeBests : p.MapBests;
+        if (bySize.TryGetValue(Key(mapId, players), out var b)) return b;
+        if (players == 1 && (challenge ? p.ChallengeBest : p.MapBest).TryGetValue(mapId, out var old)) return old;
+        return null;
+    }
+
+    // Keeps the best score. Returns true for a new best.
+    static bool Record(bool challenge, ulong mapId, uint players, uint score, uint stars, uint waves, ulong hero)
     {
         bool best = false;
         PlayerState.Mutate(p =>
         {
-            p.ChallengeBest.TryGetValue(mapId, out var old);
+            var old = BestOf(p, challenge, mapId, players);
+            var bySize = challenge ? p.ChallengeBests : p.MapBests;
             if (old == null || score > old.Score)
             {
-                p.ChallengeBest[mapId] = new PlayerState.ChallengeRecord
-                {
-                    Score = score, Stars = Math.Max(stars, old?.Stars ?? 0), Hero = hero, When = DateTime.Now.ToString("yyyy-MM-dd"),
-                };
-                best = true;
-            }
-            else if (stars > old.Stars) old.Stars = stars;
-        });
-        return best;
-    }
-
-    // The map leaderboards (Survival and Endless): the player's best score on the map.
-    public static void RecordMapScore(ulong mapId, uint score, uint stars, uint waves, ulong hero)
-    {
-        PlayerState.Mutate(p =>
-        {
-            p.MapBest.TryGetValue(mapId, out var old);
-            if (old == null || score > old.Score)
-                p.MapBest[mapId] = new PlayerState.ChallengeRecord
+                bySize[Key(mapId, players)] = new PlayerState.ChallengeRecord
                 {
                     Score = score, Stars = Math.Max(stars, old?.Stars ?? 0), Hero = hero, Waves = Math.Max(waves, old?.Waves ?? 0),
                     When = DateTime.Now.ToString("yyyy-MM-dd"),
                 };
-            else { old.Stars = Math.Max(old.Stars, stars); old.Waves = Math.Max(old.Waves, waves); }
+                best = true;
+            }
+            else
+            {
+                old.Stars = Math.Max(old.Stars, stars); old.Waves = Math.Max(old.Waves, waves);
+                bySize[Key(mapId, players)] = old;
+            }
         });
+        return best;
+    }
+
+    public static bool RecordScore(ulong mapId, uint score, uint stars, ulong hero, uint players = 1)
+        => Record(true, mapId, PartySize((int)players), score, stars, 0, hero);
+
+    // The map leaderboards (Survival and Endless).
+    public static void RecordMapScore(ulong mapId, uint score, uint stars, uint waves, ulong hero, uint players = 1)
+        => Record(false, mapId, PartySize((int)players), score, stars, waves, hero);
+
+    // Every account's best on the map, ranked. Filter: friends and/or guild of the asking account.
+    // Search: Top = the best 100; Player = the rows around that player (FindMe).
+    static (List<LeaderboardPlayerInfoForNetwork> Rows, eLeaderboardOperationResult Status) Board(
+        bool challenge, ulong mapId, uint players, eLeaderboardFilter filter, eLeaderboardSearchType search, string name, uint fallbackWaves)
+    {
+        ulong me = Accounts.CurrentSuid;
+        HashSet<ulong> only = null;
+        if (filter is eLeaderboardFilter.Friends or eLeaderboardFilter.FriendsAndGuild)
+            (only ??= new HashSet<ulong> { me }).UnionWith(Accounts.FriendsOf(me));
+        if (filter is eLeaderboardFilter.Guild or eLeaderboardFilter.FriendsAndGuild && Guilds.IdOf(me) is ulong g && g != 0)
+            (only ??= new HashSet<ulong> { me }).UnionWith(Guilds.MembersOf(g));
+        if (filter == eLeaderboardFilter.Guild && only == null) only = new HashSet<ulong> { me };
+
+        var rows = new List<LeaderboardPlayerInfoForNetwork>();
+        foreach (Accounts.Account a in Accounts.All())
+        {
+            if (only != null && !only.Contains(a.Suid)) continue;
+            var b = Accounts.With(a, () => BestOf(PlayerState.Current, challenge, mapId, players));
+            if (b == null || b.Score == 0) continue;
+            rows.Add(new LeaderboardPlayerInfoForNetwork
+            {
+                AccountSUID = a.Suid, Username = a.Name, GuildTag = Guilds.TagOf(a.Suid), GuildName = Guilds.NameOf(a.Suid),
+                IsRobotEmployee = false, PlayedOn = b.When ?? "", FounderLevel = "",
+                Wave = b.Waves > 0 ? b.Waves : fallbackWaves, Score = b.Score, StarsEarned = b.Stars,
+            });
+        }
+        rows = rows.OrderByDescending(x => x.Score).ThenBy(x => x.PlayedOn).ToList();
+        for (int i = 0; i < rows.Count; i++) rows[i].Rank = (uint)i + 1;
+
+        if (search == eLeaderboardSearchType.Player)
+        {
+            string who = string.IsNullOrWhiteSpace(name) ? Accounts.CurrentName : name.Trim();
+            int at = rows.FindIndex(x => string.Equals(x.Username, who, StringComparison.OrdinalIgnoreCase));
+            if (at < 0) return (new List<LeaderboardPlayerInfoForNetwork>(), eLeaderboardOperationResult.NoPlayerEntryFoundForFilter);
+            int from = Math.Max(0, at - 5);
+            rows = rows.Skip(from).Take(11).ToList();
+        }
+        else rows = rows.Take(100).ToList();
+        return (rows, rows.Count > 0 ? eLeaderboardOperationResult.Success : eLeaderboardOperationResult.NoPlayerEntryFoundForFilter);
     }
 
     public static ResponseLeaderboardInfo MapLeaderboard(RequestLeaderboardInfo r)
     {
-        bool has = PlayerState.Current.MapBest.TryGetValue(r.MapID, out var b);
         var map = GameData.FindMap(r.MapID);
-        var list = new List<LeaderboardPlayerInfoForNetwork>();
-        if (has)
-            list.Add(new LeaderboardPlayerInfoForNetwork
-            {
-                AccountSUID = Accounts.CurrentSuid, Username = Accounts.CurrentName, GuildTag = "", GuildName = "",
-                IsRobotEmployee = false, PlayedOn = b.When ?? "", FounderLevel = "",
-                Wave = b.Waves > 0 ? b.Waves : map?.NumWaves ?? 0, Score = b.Score, Rank = 1, StarsEarned = b.Stars,
-            });
-        return new ResponseLeaderboardInfo
-        {
-            Status = has ? eLeaderboardOperationResult.Success : eLeaderboardOperationResult.NoPlayerEntryFoundForFilter,
-            PlayerList = list,
-        };
-    }
-
-    private static LeaderboardPlayerInfoForNetwork Entry(Challenge c)
-    {
-        if (c == null || !PlayerState.Current.ChallengeBest.TryGetValue(c.MapId, out var r)) return null;
-        return new LeaderboardPlayerInfoForNetwork
-        {
-            AccountSUID = Accounts.CurrentSuid, Username = Accounts.CurrentName, GuildTag = "", GuildName = "",
-            IsRobotEmployee = false, PlayedOn = r.When ?? "", FounderLevel = "",
-            Wave = c.waves, Score = r.Score, Rank = 1, StarsEarned = r.Stars,
-        };
+        var (rows, status) = Board(false, r.MapID, PartySize(r.PlayerCount), r.Filter, r.SearchType, r.PlayerName, map?.NumWaves ?? 0);
+        return new ResponseLeaderboardInfo { Status = status, PlayerList = rows };
     }
 
     public static ResponseChallengeLeaderboardInfo Leaderboard(RequestChallengeLeaderboardInfo r)
     {
-        var e = Entry(ByMap(r.MapID));
-        return new ResponseChallengeLeaderboardInfo
-        {
-            Status = e != null ? eLeaderboardOperationResult.Success : eLeaderboardOperationResult.NoPlayerEntryFoundForFilter,
-            PlayerList = e != null ? new List<LeaderboardPlayerInfoForNetwork> { e } : new List<LeaderboardPlayerInfoForNetwork>(),
-        };
+        Challenge c = ByMap(r.MapID);
+        if (c == null) return new ResponseChallengeLeaderboardInfo { Status = eLeaderboardOperationResult.NoPlayerEntryFoundForFilter, PlayerList = new() };
+        var (rows, status) = Board(true, c.MapId, PartySize(r.PlayerCount), r.Filter, r.SearchType, r.PlayerName, c.waves);
+        return new ResponseChallengeLeaderboardInfo { Status = status, PlayerList = rows };
     }
 
-    public static ResponseCurrentChallengeLeaderboardInfo CurrentLeaderboard()
+    // The asking player's own entry (rank among everyone on this server) for the challenge pages.
+    private static LeaderboardPlayerInfoForNetwork Entry(Challenge c, uint players)
+    {
+        if (c == null) return null;
+        var (rows, _) = Board(true, c.MapId, PartySize((int)players), eLeaderboardFilter.None, eLeaderboardSearchType.Player, Accounts.CurrentName, c.waves);
+        return rows.FirstOrDefault(x => x.AccountSUID == Accounts.CurrentSuid);
+    }
+
+    public static ResponseCurrentChallengeLeaderboardInfo CurrentLeaderboard(uint players = 1)
     {
         Challenge c = Active;
-        var e = Entry(c);
+        var e = Entry(c, players);
         return new ResponseCurrentChallengeLeaderboardInfo
         {
             Status = c == null ? eLeaderboardOperationResult.ActiveChallengeNotFound
@@ -278,10 +314,10 @@ public static class Challenges
         };
     }
 
-    public static ResponsePreviousChallengeLeaderboardInfo PreviousLeaderboard()
+    public static ResponsePreviousChallengeLeaderboardInfo PreviousLeaderboard(uint players = 1)
     {
         Challenge c = All.Count > 1 ? Previous : null;
-        var e = Entry(c);
+        var e = Entry(c, players);
         return new ResponsePreviousChallengeLeaderboardInfo
         {
             Status = c == null ? eLeaderboardOperationResult.PreviousChallengeNotFound

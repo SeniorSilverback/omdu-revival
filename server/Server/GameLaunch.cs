@@ -59,6 +59,7 @@ public static class GameLaunch
         Running[joinKey] = s;
         if (Net.V4(s.Connection.RemoteAddress) is System.Net.IPAddress ip) Reporters[joinKey] = ip;
         Matches[joinKey] = (l.MapId, m.HeroGuid);
+        MatchPlayers[joinKey] = Challenges.PartySize(party?.Count(x => x.Account != null) ?? 1);
         if (m.Account != null) MatchAccounts[joinKey] = m.Account;
         if (l.KeystoneId != 0 && (party ?? new List<Lobby.Member> { m }).FirstOrDefault()?.Account is Accounts.Account owner)
         {
@@ -83,6 +84,8 @@ public static class GameLaunch
 
     // Map and hero of each launched match, for the results.
     private static readonly ConcurrentDictionary<int, (ulong Map, ulong Hero)> Matches = new();
+    // How many players were in each match (the leaderboards keep solo, 2 and 3 player bests apart).
+    private static readonly ConcurrentDictionary<int, uint> MatchPlayers = new();
     private static readonly ConcurrentDictionary<int, Accounts.Account> MatchAccounts = new();
 
     private static readonly ConcurrentDictionary<int, Party> PartyByHost = new();
@@ -656,6 +659,7 @@ public static class GameLaunch
         uint skullsEarned = 0;
         PostGame.Summary summary = null;
         MatesFor.TryRemove(joinKey, out List<PostGame.Mate> mates);
+        uint partySize = MatchPlayers.TryRemove(joinKey, out uint np) ? np : 1;
         stats ??= new MatchStats();
         if (stats.Count > 0)
         {
@@ -774,11 +778,11 @@ public static class GameLaunch
             if (chaosRun == null && won && Chaos.MaybeDrop(match.Map) is Chaos.Key found)
                 summary.FoundKey = found;
             if (chaosRun == null && !sabotage && challenge == null && summary.Score.FromGame && (won || endless))
-                Challenges.RecordMapScore(match.Map, summary.Score.Total, stars, endless ? wavesCleared : 0, match.Hero);
+                Challenges.RecordMapScore(match.Map, summary.Score.Total, stars, endless ? wavesCleared : 0, match.Hero, partySize);
             if (challenge != null)
             {
                 // Only wins go on the leaderboard.
-                bool best = won && Challenges.RecordScore(match.Map, summary.Score.Total, stars, match.Hero);
+                bool best = won && Challenges.RecordScore(match.Map, summary.Score.Total, stars, match.Hero, partySize);
                 Log.Info($"  weekly challenge {challenge.name}: {(won ? $"{stars} stars" : "lost")}{(best ? ", new personal best" : "")}");
             }
         }

@@ -60,8 +60,8 @@ public sealed class SteamTicket
         if (t.AppId != OmduAppId) return $"ticket is for app {t.AppId}";
         if (t.Expires < DateTime.UtcNow) return $"ticket expired {t.Expires:u} (restart Steam to get a new one)";
         if (ServerConfig.Current.LoginIpMatch && remote != null && !IPAddress.IsLoopback(remote) && !Net.IsPrivate(remote) && !remote.Equals(t.ExternalIp))
-            return $"ticket was issued to another IP address than this login comes from (restart Steam if your IP changed, " +
-                   "or set LoginIpMatch to false in config.json)";
+            return $"Steam issued the ticket to {t.ExternalIp} but the login comes from {remote} (restart Steam if the IP changed; " +
+                   "a VPN or an internet provider that shares addresses can also cause this; or set LoginIpMatch to false in config.json)";
         return null;
     }
 
